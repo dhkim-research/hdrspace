@@ -90,6 +90,7 @@ struct RunOptions {
     bool help = false;
     bool verbose = false;
     bool correct = true;
+    bool correctOverride = false;
     bool fisheye = false;
     bool bloomPrevent = false;
     bool rawgrid = false;
@@ -114,6 +115,15 @@ struct RunOptions {
     bool outputOverride = false;
     bool vfileOverride = false;
     bool dualFisheye = false;
+    bool responseOverride = false;
+    bool jpegLimitsOverride = false;
+    bool exposureAdjust = false;     // JPEG: re-estimate exposures (hdrgen without -e)
+    bool exposureAdjustOverride = false;
+    bool cleanBadPixels = false;     // JPEG: hdrgen's bad-pixel cleaning
+    bool cleanBadPixelsOverride = false;
+    bool exifTimeOverride = false;
+    bool jpegDecodeOverride = false;
+    bool hdrgenPreset = false;       // JPEG: every hdrgen step, as hdrgen -a runs it (-hdrgen)
 
     std::string colorspace = "rad";
     std::string demosaic = "ahd";
@@ -125,6 +135,11 @@ struct RunOptions {
     std::string foText;
     std::string outputPath;
     std::string vfilePath;
+    std::string responsePath;      // JPEG frames: hdrgen .rsp file, "srgb" or "fit"
+    std::string writeResponsePath; // JPEG frames: save the response used as .rsp
+    std::string jpegLimits = "clip"; // JPEG frames: upper weight limit, clip or hdrgen
+    std::string exifTime = "shutterspeed"; // EXIF exposure time: shutterspeed or exposuretime
+    std::string jpegDecode = "standard";   // JPEG frames: standard or hdrgen decoding
     std::string singleFisheyeProjection;
     std::string projectionReferenceCal;
     std::string projectionView = "-vta -vp 0 0 0 -vd 0 0 1 -vu 0 1 0 -vh 180 -vv 180";
@@ -512,8 +527,8 @@ std::string profileDirectory() {
     throw std::runtime_error("Unable to locate mergehdr profiles.");
 }
 
-std::string resolveVignettingFilePath(const std::string &value,
-        const std::string &configPath = std::string()) {
+std::string resolveProfileFilePath(const std::string &value, const std::string &configPath,
+        const std::string &what) {
     if (value.empty())
         return std::string();
 
@@ -551,8 +566,13 @@ std::string resolveVignettingFilePath(const std::string &value,
     }
 
     throw std::runtime_error(
-        "Vignetting file does not exist: " + value +
+        what + " does not exist: " + value +
         " (checked the given path, the config directory, and the mergehdr profiles directory).");
+}
+
+std::string resolveVignettingFilePath(const std::string &value,
+        const std::string &configPath = std::string()) {
+    return resolveProfileFilePath(value, configPath, "Vignetting file");
 }
 
 VignettingTable loadVignettingTable(const std::string &path) {
@@ -2317,12 +2337,71 @@ std::string buildCommandLine(const GlobalOptions &global, const RunOptions &opts
     return joinStrings(parts, " ");
 }
 
+// "shutterspeed" (default) or "exposuretime"; "shutter" and "exposure" are accepted as well
+std::string canonicalExifTime(const std::string &value) {
+    const std::string v = lowerCopy(trimCopy(value));
+    if (v.empty() || v == "shutter" || v == "shutterspeed" || v == "shutterspeedvalue")
+        return "shutterspeed";
+    if (v == "exposure" || v == "exposuretime")
+        return "exposuretime";
+    throw std::runtime_error("exif_time expects 'shutterspeed' or 'exposuretime', got '" + value + "'.");
+}
+
+std::string canonicalJpegDecode(const std::string &value) {
+    const std::string v = lowerCopy(trimCopy(value));
+    if (v.empty() || v == "standard")
+        return "standard";
+    if (v == "hdrgen")
+        return "hdrgen";
+    throw std::runtime_error("jpeg_decode expects 'standard' or 'hdrgen', got '" + value + "'.");
+}
+
+std::string canonicalJpegLimits(const std::string &value) {
+    const std::string v = lowerCopy(trimCopy(value));
+    if (v.empty() || v == "clip")
+        return "clip";
+    if (v == "hdrgen")
+        return "hdrgen";
+    throw std::runtime_error("jpeg_limits expects 'clip' or 'hdrgen', got '" + value + "'.");
+}
+
+/// mergehdrcore arguments for the JPEG options and the EXIF time (also used for RAW frames)
+std::vector<std::string> jpegCoreArguments(const RunOptions &opts, bool jpegInput) {
+    std::vector<std::string> args;
+    if (canonicalExifTime(opts.exifTime) == "exposuretime") {
+        args.push_back("--exiftime");
+        args.push_back("exposuretime");
+    }
+    if (!jpegInput)
+        return args;
+    args.push_back("--response");
+    args.push_back(opts.responsePath);
+    args.push_back("--jpeglimits");
+    args.push_back(canonicalJpegLimits(opts.jpegLimits));
+    if (canonicalJpegDecode(opts.jpegDecode) == "hdrgen") {
+        args.push_back("--jpegdecode");
+        args.push_back("hdrgen");
+    }
+    if (opts.exposureAdjust)
+        args.push_back("--jpegexposureadjust");
+    if (opts.cleanBadPixels)
+        args.push_back("--jpegcleanbadpixels");
+    if (!opts.writeResponsePath.empty()) {
+        args.push_back("--writeresponse");
+        args.push_back(opts.writeResponsePath);
+    }
+    return args;
+}
+
 std::string buildCoreStep(const RunOptions &opts, const std::vector<float> &xyzcamValues,
                           const std::vector<float> &rawMultipliers, const std::vector<float> &cscale,
-                          const ResolvedRawLevels &levels) {
+                          const ResolvedRawLevels &levels, bool jpegInput = false) {
     std::vector<std::string> parts;
     parts.push_back("mergehdrcore");
-    if (opts.rawgrid) {
+    for (const std::string &arg : jpegCoreArguments(opts, jpegInput))
+        parts.push_back(arg);
+    if (jpegInput) {
+    } else if (opts.rawgrid) {
         parts.push_back("--rawgrid");
     } else {
         parts.push_back("--demosaic");
@@ -2330,8 +2409,10 @@ std::string buildCoreStep(const RunOptions &opts, const std::vector<float> &xyzc
         if (opts.demosaicFirst)
             parts.push_back("--demosaicfirst");
     }
-    parts.push_back("--mergestyle");
-    parts.push_back(canonicalMergeWeight(opts.mergeWeight));
+    if (!jpegInput) {
+        parts.push_back("--mergestyle");
+        parts.push_back(canonicalMergeWeight(opts.mergeWeight));
+    }
     parts.push_back("--format");
     parts.push_back("hdr");
     parts.push_back("--colormode");
@@ -2343,10 +2424,12 @@ std::string buildCoreStep(const RunOptions &opts, const std::vector<float> &xyzc
     parts.push_back("--effectiveexposure");
     parts.push_back("--exposurescale");
     parts.push_back((boost::format("%1$.12g") % (opts.scale * std::pow(10.0, opts.nd))).str());
-    parts.push_back("--saturation");
-    parts.push_back((boost::format("%1$.12g") % std::max(0.5, std::min(0.999999, 1.0 - opts.saturation))).str());
-    parts.push_back("--range");
-    parts.push_back((boost::format("%1$.12g") % opts.rangeValue).str());
+    if (!jpegInput) {
+        parts.push_back("--saturation");
+        parts.push_back((boost::format("%1$.12g") % std::max(0.5, std::min(0.999999, 1.0 - opts.saturation))).str());
+        parts.push_back("--range");
+        parts.push_back((boost::format("%1$.12g") % opts.rangeValue).str());
+    }
     if (!opts.correct)
         parts.push_back("--nominal");
     if (!opts.crop.empty()) {
@@ -2372,7 +2455,7 @@ std::string buildCoreStep(const RunOptions &opts, const std::vector<float> &xyzc
         parts.push_back("--xyzcam");
         parts.push_back(xyzText.str());
     }
-    if (opts.badpixelsOverride) {
+    if (!jpegInput && opts.badpixelsOverride) {
         parts.push_back("--badpixels");
         parts.push_back(opts.badpixelsText);
     }
@@ -2406,7 +2489,7 @@ std::string buildCoreStep(const RunOptions &opts, const std::vector<float> &xyzc
         parts.push_back("--fo");
         parts.push_back(opts.foText);
     }
-    parts.push_back("<RAW_IMAGES>");
+    parts.push_back(jpegInput ? "<JPEG_IMAGES>" : "<RAW_IMAGES>");
     return joinStrings(parts, " ");
 }
 
@@ -3641,6 +3724,18 @@ std::vector<float> resolveXYZCamValues(const RunOptions &opts, const std::vector
     return values;
 }
 
+// JPEG frames are in sRGB primaries with a D65 white, unless a matrix fitted to them is given
+std::vector<float> jpegXYZCamValues(const RunOptions &opts) {
+    if (!opts.xyzcamText.empty())
+        return resolveXYZCamValues(opts, std::vector<FrameInfo>());
+    const Eigen::Matrix3f xyzToRgb = primariesToXYZ(parseColorSpaceSpec("srgb")).inverse();
+    std::vector<float> values(9);
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            values[3 * i + j] = xyzToRgb(i, j);
+    return values;
+}
+
 ResolvedRawLevels resolveRawLevels(bool blackOverride, int blacklevel,
         bool whiteOverride, int whitepoint, const std::vector<std::string> &files);
 
@@ -3718,6 +3813,18 @@ void applyConfigDefaults(RunOptions &opts, const ConfigValues &cfg) {
         opts.cscaleText = trimCopy(find("cscale")->second);
     if (!opts.vfileOverride && find("vfile") != cfg.values.end())
         opts.vfilePath = trimCopy(find("vfile")->second);
+    if (!opts.responseOverride && find("response") != cfg.values.end())
+        opts.responsePath = trimCopy(find("response")->second);
+    if (!opts.jpegLimitsOverride && find("jpeg_limits") != cfg.values.end())
+        opts.jpegLimits = trimCopy(find("jpeg_limits")->second);
+    if (!opts.exposureAdjustOverride && find("exposure_adjust") != cfg.values.end())
+        opts.exposureAdjust = parseBoolValue(find("exposure_adjust")->second);
+    if (!opts.cleanBadPixelsOverride && find("clean_bad_pixels") != cfg.values.end())
+        opts.cleanBadPixels = parseBoolValue(find("clean_bad_pixels")->second);
+    if (!opts.exifTimeOverride && find("exif_time") != cfg.values.end())
+        opts.exifTime = trimCopy(find("exif_time")->second);
+    if (!opts.jpegDecodeOverride && find("jpeg_decode") != cfg.values.end())
+        opts.jpegDecode = trimCopy(find("jpeg_decode")->second);
     if (!opts.cropOverride && find("crop") != cfg.values.end())
         opts.crop = parseIntList(find("crop")->second);
     if (find("crop_left") != cfg.values.end())
@@ -3805,6 +3912,24 @@ void finalizeOptionFlags(RunOptions &opts) {
         opts.colorspace = "raw";
         opts.fisheye = false;
     }
+    if (opts.hdrgenPreset) {
+        // -hdrgen: JPEG frames as hdrgen -a merges them (alignment off). An option given on the
+        // command line still wins, and a response file from the profile is kept, like hdrgen's -r file.
+        if (!opts.responseOverride && opts.responsePath.empty())
+            opts.responsePath = "fit";
+        if (!opts.jpegLimitsOverride)
+            opts.jpegLimits = "hdrgen";
+        if (!opts.exposureAdjustOverride)
+            opts.exposureAdjust = true;
+        if (!opts.cleanBadPixelsOverride)
+            opts.cleanBadPixels = true;
+        if (!opts.exifTimeOverride)
+            opts.exifTime = "exposuretime";
+        if (!opts.jpegDecodeOverride)
+            opts.jpegDecode = "hdrgen";
+        if (!opts.correctOverride)
+            opts.correct = false;   // hdrgen takes the EXIF exposure time and f-number as they are
+    }
     if (!opts.xyzcamText.empty())
         opts.xyzcamOverride = true;
     if (!opts.rawMultipliersText.empty())
@@ -3888,7 +4013,7 @@ std::string topLevelHelp() {
 std::string runHelp(const std::string &command) {
     std::ostringstream oss;
     oss << "Usage:\n";
-    oss << "  mergehdr " << command << " [options] <RAW files...>\n\n";
+    oss << "  mergehdr " << command << " [options] <RAW or JPEG files...>\n\n";
     oss << "Options:\n";
     oss << "  -colorspace, --colorspace TEXT\n";
     oss << "                     Output space: rad, srgb, xyz, raw.\n";
@@ -3903,6 +4028,37 @@ std::string runHelp(const std::string &command) {
     oss << "                     read it from the first RAW file.\n";
     oss << "  -badpixels, --badpixels TEXT\n";
     oss << "                     Bad pixel coordinates as \"x,y x,y ...\".\n";
+    oss << "  -response, --response FILE|srgb|fit\n";
+    oss << "                     JPEG or 8-bit TIFF frames (all JPEG options apply to both):\n";
+    oss << "                     the camera response, an hdrgen .rsp file\n";
+    oss << "                     (three polynomials), 'srgb', or 'fit' to fit it from the\n";
+    oss << "                     bracket with hdrgen's solver. Needed for JPEG input.\n";
+    oss << "  -write-response FILE\n";
+    oss << "                     JPEG frames: save the response used as an .rsp file.\n";
+    oss << "  -jpeg-limits clip|hdrgen\n";
+    oss << "                     JPEG frames: where the weights end at the bright side.\n";
+    oss << "                     clip (default): each channel's clip level in the bracket,\n";
+    oss << "                     with clipped neighbourhoods left out. hdrgen: hdrgen's\n";
+    oss << "                     limit from each frame's histogram.\n";
+    oss << "  -exposure-adjust   JPEG frames: re-estimate the exposures from the image, as\n";
+    oss << "                     hdrgen does unless it is run with -e.\n";
+    oss << "  -clean-bad-pixels  JPEG frames: hdrgen's bad-pixel cleaning (hdrgen runs it\n";
+    oss << "                     whenever alignment is off).\n";
+    oss << "  -exif-time shutterspeed|exposuretime\n";
+    oss << "                     EXIF tag for the exposure time. shutterspeed (default):\n";
+    oss << "                     ShutterSpeedValue first. exposuretime: ExposureTime first,\n";
+    oss << "                     as hdrgen.\n";
+    oss << "  -jpeg-decode standard|hdrgen\n";
+    oss << "                     JPEG frames: standard (default) decoding, or hdrgen's own,\n";
+    oss << "                     which adds random noise to the luminance DCT coefficients\n";
+    oss << "                     against blocking and so gives hdrgen's pixel values.\n";
+    oss << "  -hdrgen            JPEG frames: every hdrgen step, as hdrgen -a merges them:\n";
+    oss << "                     -response fit (unless a response is given), -jpeg-limits\n";
+    oss << "                     hdrgen, -exposure-adjust, -clean-bad-pixels, -exif-time\n";
+    oss << "                     exposuretime, -jpeg-decode hdrgen and --no-correct (the\n";
+    oss << "                     nominal EXIF exposure time and f-number). Options given\n";
+    oss << "                     with it still win; -no-exposure-adjust and\n";
+    oss << "                     -no-clean-bad-pixels turn those two steps off.\n";
     oss << "  --rawgrid           Export a sparse 3-channel raw grid without interpolation.\n";
     oss << "                     Forces colorspace raw and skips fisheye reprojection.\n";
     oss << "  --demosaic-first    Demosaic each exposure (DHT) before merging instead of after;\n";
@@ -3999,6 +4155,16 @@ RunOptions parseRunOptions(const std::vector<std::string> &args) {
         ("rawmultipliers", po::value<std::string>(&opts.rawMultipliersText), "rawmultipliers")
         ("cscale", po::value<std::string>(&opts.cscaleText), "cscale")
         ("vfile", po::value<std::string>(&opts.vfilePath), "vignetting file")
+        ("response", po::value<std::string>(&opts.responsePath), "camera response")
+        ("write-response", po::value<std::string>(&opts.writeResponsePath), "write response")
+        ("jpeg-limits", po::value<std::string>(&opts.jpegLimits), "jpeg limits")
+        ("exposure-adjust", po::bool_switch()->default_value(false), "exposure adjust")
+        ("clean-bad-pixels", po::bool_switch()->default_value(false), "clean bad pixels")
+        ("exif-time", po::value<std::string>(&opts.exifTime), "exif time")
+        ("jpeg-decode", po::value<std::string>(&opts.jpegDecode), "jpeg decode")
+        ("no-exposure-adjust", po::bool_switch()->default_value(false), "no exposure adjust")
+        ("no-clean-bad-pixels", po::bool_switch()->default_value(false), "no clean bad pixels")
+        ("hdrgen", po::bool_switch(&opts.hdrgenPreset), "hdrgen")
         ("fo", po::value<std::string>(&opts.foText), "fo")
         ("shutterc", po::value<double>(&opts.shutterc), "shutterc")
         ("scale", po::value<double>(&opts.scale), "scale")
@@ -4032,6 +4198,8 @@ RunOptions parseRunOptions(const std::vector<std::string> &args) {
         opts.correct = true;
     if (vm["no-correct"].as<bool>())
         opts.correct = false;
+    if (vm["correct"].as<bool>() || vm["no-correct"].as<bool>())
+        opts.correctOverride = true;
     if (vm["fisheye"].as<bool>()) {
         opts.fisheye = true;
         opts.fisheyeOverride = true;
@@ -4056,6 +4224,32 @@ RunOptions parseRunOptions(const std::vector<std::string> &args) {
         opts.cscaleOverride = true;
     if (vm.count("vfile"))
         opts.vfileOverride = true;
+    if (vm.count("response"))
+        opts.responseOverride = true;
+    if (vm.count("jpeg-limits"))
+        opts.jpegLimitsOverride = true;
+    if (vm["exposure-adjust"].as<bool>()) {
+        opts.exposureAdjust = true;
+        opts.exposureAdjustOverride = true;
+    }
+    if (vm["clean-bad-pixels"].as<bool>()) {
+        opts.cleanBadPixels = true;
+        opts.cleanBadPixelsOverride = true;
+    }
+    if (vm.count("exif-time"))
+        opts.exifTimeOverride = true;
+    if (vm.count("jpeg-decode"))
+        opts.jpegDecodeOverride = true;
+    if (vm["no-exposure-adjust"].as<bool>()) {
+        if (opts.exposureAdjust)
+            throw std::runtime_error("-exposure-adjust and -no-exposure-adjust cannot be used together.");
+        opts.exposureAdjustOverride = true;
+    }
+    if (vm["no-clean-bad-pixels"].as<bool>()) {
+        if (opts.cleanBadPixels)
+            throw std::runtime_error("-clean-bad-pixels and -no-clean-bad-pixels cannot be used together.");
+        opts.cleanBadPixelsOverride = true;
+    }
     if (vm.count("crop"))
         opts.cropOverride = true;
     if (vm.count("black"))
@@ -6563,6 +6757,34 @@ int runMerge(const GlobalOptions &global, const RunOptions &opts) {
     validateRunOptions(resolved);
 
     std::vector<std::string> expanded = expandInputs(resolved.inputs);
+    // JPEG brackets: already demosaiced frames in sRGB primaries, linearized with a camera response
+    const bool jpegInput = !expanded.empty() &&
+        std::all_of(expanded.begin(), expanded.end(), [](const std::string &path) { return isRgb8Path(path); });
+    if (!jpegInput && std::any_of(expanded.begin(), expanded.end(), [](const std::string &path) { return isRgb8Path(path); }))
+        throw std::runtime_error("A bracket must be all RAW files or all JPEG/TIFF files.");
+    if (jpegInput) {
+        if (resolved.responsePath.empty())
+            throw std::runtime_error("JPEG and TIFF frames need a camera response: -response FILE (an hdrgen .rsp file), srgb or fit (or -hdrgen).");
+        if (resolved.rawgrid || resolved.demosaicFirst || resolved.dualFisheye)
+            throw std::runtime_error("rawgrid, demosaic-first and dual_fisheye apply to RAW frames, not to JPEG frames.");
+        if (lowerCopy(resolved.responsePath) != "srgb" && lowerCopy(resolved.responsePath) != "fit")
+            resolved.responsePath = resolveProfileFilePath(resolved.responsePath, configPath, "Camera response file");
+        canonicalJpegLimits(resolved.jpegLimits);
+        canonicalJpegDecode(resolved.jpegDecode);
+        // A profile's xyzcam is a RAW camera matrix; JPEG frames are in sRGB primaries
+        if (!opts.xyzcamOverride && !resolved.xyzcamText.empty()) {
+            std::cerr << "Note: the profile's xyzcam is a RAW camera matrix, so the JPEG frames use the sRGB primaries instead."
+                      << std::endl;
+            resolved.xyzcamText.clear();
+            resolved.xyzcamOverride = false;
+        }
+    } else if (resolved.responseOverride || resolved.jpegLimitsOverride || resolved.exposureAdjustOverride ||
+               resolved.cleanBadPixelsOverride || resolved.jpegDecodeOverride || resolved.hdrgenPreset ||
+               !resolved.writeResponsePath.empty()) {
+        throw std::runtime_error("-hdrgen, -response, -write-response, -jpeg-limits, -jpeg-decode, -exposure-adjust and "
+                                 "-clean-bad-pixels apply to JPEG frames only.");
+    }
+    canonicalExifTime(resolved.exifTime);
     std::pair<fs::path, fs::path> dualOutputs;
     if (resolved.dualFisheye)
         dualOutputs = dualFisheyeOutputPaths(
@@ -6580,9 +6802,9 @@ int runMerge(const GlobalOptions &global, const RunOptions &opts) {
     for (FrameInfo &frame : frames)
         frame.effectiveExposure = effectiveExposure(frame, scaleTotal);
 
-    std::vector<float> xyzcamValues = resolveXYZCamValues(resolved, frames);
+    std::vector<float> xyzcamValues = jpegInput ? jpegXYZCamValues(resolved) : resolveXYZCamValues(resolved, frames);
 
-    std::vector<float> rawMultipliers = parseOptionalFloatValues(resolved.rawMultipliersText);
+    std::vector<float> rawMultipliers = jpegInput ? std::vector<float>() : parseOptionalFloatValues(resolved.rawMultipliersText);
     std::vector<float> cscale = parseOptionalFloatValues(resolved.cscaleText);
     ColorHeaders colorHeaders;
     ColorHeaders *colorHeadersPtr = nullptr;
@@ -6591,13 +6813,25 @@ int runMerge(const GlobalOptions &global, const RunOptions &opts) {
         colorHeadersPtr = &colorHeaders;
     }
 
-    emitRangeStats(frames, resolved.saturation, resolved.rangeValue, colorHeadersPtr, cscale);
+    if (!jpegInput)
+        emitRangeStats(frames, resolved.saturation, resolved.rangeValue, colorHeadersPtr, cscale);
 
-    ResolvedRawLevels levels = resolveRawLevels(resolved, frames);
-    std::string coreStep = buildCoreStep(resolved, xyzcamValues, rawMultipliers, cscale, levels);
+    ResolvedRawLevels levels = jpegInput ? ResolvedRawLevels() : resolveRawLevels(resolved, frames);
+    std::string coreStep = buildCoreStep(resolved, xyzcamValues, rawMultipliers, cscale, levels, jpegInput);
     std::string commandLine = buildCommandLine(global, resolved);
     std::vector<std::string> lines = buildHeaderLines(global, resolved, frames, colorHeadersPtr, rawMultipliers, cscale,
                                                       levels.headerBlacklevel, levels.headerWhitepoint, coreStep, commandLine);
+    if (jpegInput) {
+        lines.push_back("MERGEHDR_INPUT= JPEG");
+        lines.push_back("MERGEHDR_RESPONSE= " + resolved.responsePath);
+        lines.push_back("MERGEHDR_JPEG_LIMITS= " + canonicalJpegLimits(resolved.jpegLimits));
+        if (resolved.exposureAdjust)
+            lines.push_back("MERGEHDR_EXPOSURE_ADJUST= hdrgen");
+        if (resolved.cleanBadPixels)
+            lines.push_back("MERGEHDR_CLEAN_BAD_PIXELS= hdrgen");
+        if (canonicalJpegDecode(resolved.jpegDecode) == "hdrgen")
+            lines.push_back("MERGEHDR_JPEG_DECODE= hdrgen");
+    }
 
     const bool singleFisheyeProjection = !resolved.singleFisheyeProjection.empty();
     const bool applyVignetting = !resolved.vfilePath.empty();
@@ -6621,7 +6855,10 @@ int runMerge(const GlobalOptions &global, const RunOptions &opts) {
     commandArgs.push_back(hdrPath.string());
     commandArgs.push_back("--format");
     commandArgs.push_back("hdr");
-    if (resolved.rawgrid) {
+    for (const std::string &arg : jpegCoreArguments(resolved, jpegInput))
+        commandArgs.push_back(arg);
+    if (jpegInput) {
+    } else if (resolved.rawgrid) {
         commandArgs.push_back("--rawgrid");
     } else {
         commandArgs.push_back("--demosaic");
@@ -6629,8 +6866,10 @@ int runMerge(const GlobalOptions &global, const RunOptions &opts) {
         if (resolved.demosaicFirst)
             commandArgs.push_back("--demosaicfirst");
     }
-    commandArgs.push_back("--mergestyle");
-    commandArgs.push_back(canonicalMergeWeight(resolved.mergeWeight));
+    if (!jpegInput) {
+        commandArgs.push_back("--mergestyle");
+        commandArgs.push_back(canonicalMergeWeight(resolved.mergeWeight));
+    }
     commandArgs.push_back("--colormode");
     commandArgs.push_back("native");
     commandArgs.push_back("--colorspace");
@@ -6638,10 +6877,12 @@ int runMerge(const GlobalOptions &global, const RunOptions &opts) {
     commandArgs.push_back("--effectiveexposure");
     commandArgs.push_back("--exposurescale");
     commandArgs.push_back((boost::format("%1$.12g") % scaleTotal).str());
-    commandArgs.push_back("--saturation");
-    commandArgs.push_back((boost::format("%1$.12g") % std::max(0.5, std::min(0.999999, 1.0 - resolved.saturation))).str());
-    commandArgs.push_back("--range");
-    commandArgs.push_back((boost::format("%1$.12g") % resolved.rangeValue).str());
+    if (!jpegInput) {
+        commandArgs.push_back("--saturation");
+        commandArgs.push_back((boost::format("%1$.12g") % std::max(0.5, std::min(0.999999, 1.0 - resolved.saturation))).str());
+        commandArgs.push_back("--range");
+        commandArgs.push_back((boost::format("%1$.12g") % resolved.rangeValue).str());
+    }
     if (!resolved.correct)
         commandArgs.push_back("--nominal");
     if (resolved.fisheye)
@@ -6669,7 +6910,7 @@ int runMerge(const GlobalOptions &global, const RunOptions &opts) {
         commandArgs.push_back("--xyzcam");
         commandArgs.push_back(xyzText.str());
     }
-    if (resolved.badpixelsOverride) {
+    if (!jpegInput && resolved.badpixelsOverride) {
         commandArgs.push_back("--badpixels");
         commandArgs.push_back(resolved.badpixelsText);
     }
@@ -6740,6 +6981,25 @@ int runMerge(const GlobalOptions &global, const RunOptions &opts) {
         for (const std::string &line : captured)
             if (boost::starts_with(line, "WARNING: "))
                 std::cerr << line << std::endl;
+        // JPEG frames: what hdrgen's steps found (the fitted response and its warnings, the
+        // adjusted exposures, the cleaned pixels)
+        if (jpegInput) {
+            std::vector<std::pair<std::string, int>> shown;   // a repeated line once, with its count
+            for (const std::string &line : captured)
+                if (boost::starts_with(line, "Warning: ") || boost::starts_with(line, "Camera response ") ||
+                    boost::starts_with(line, "Exposure adjustments") || boost::starts_with(line, "Cleaned ") ||
+                    boost::starts_with(line, "Wrote the camera response")) {
+                    auto it = std::find_if(shown.begin(), shown.end(),
+                                           [&](const std::pair<std::string, int> &entry) { return entry.first == line; });
+                    if (it == shown.end())
+                        shown.emplace_back(line, 1);
+                    else
+                        ++it->second;
+                }
+            for (const auto &entry : shown)
+                std::cerr << entry.first << (entry.second > 1 ? " (" + std::to_string(entry.second) + " frames)" : std::string())
+                          << std::endl;
+        }
     }
 
     if (resolved.dualFisheye) {

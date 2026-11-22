@@ -151,8 +151,9 @@ void ExposureSeries::check(bool allowVariableIso) {
             }
         }
 
-        /* Plain EXIF exposure times also need the exposure mode metadata */
-        if (!allowVariableIso) {
+        /* Plain EXIF exposure times also need the exposure mode metadata (RAW frames; 8-bit
+           JPEG/TIFF frames are merged as hdrgen merges them, which does not ask for it) */
+        if (!allowVariableIso && !isRgb8Path(exp.filename)) {
             it = Exiv2::exposureMode(exifData);
             if (it == exifData.end())
                 throw std::runtime_error("\"" + exp.filename + "\": could not extract the exposure mode!");

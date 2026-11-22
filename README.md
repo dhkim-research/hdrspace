@@ -45,6 +45,10 @@ Wasilewski's linearhdr / pylinearhdr method.
    vignetting correction from an angle table, and a Radiance `VIEW` line.
 6. **Sun**: `shadowband` combines shadowband and ND-filter captures so the solar disc is not
    clipped.
+7. **JPEG and 8-bit TIFF brackets**: a port of Greg Ward's hdrgen. The camera response is fitted from the
+   bracket, read from an hdrgen `.rsp` file or taken as the sRGB curve. `-hdrgen` (*Match
+   hdrgen* in the app) repeats every step of `hdrgen -a`; each step can also be switched on its
+   own, and hdrspace's fixes are the defaults. See [`mergehdr/`](mergehdr).
 
 Pixel values are stored in Radiance units (W·sr⁻¹·m⁻², i.e. cd/m² ÷ 179) whatever the output
 colour space, and the luminance weights for that space are written to the header as

@@ -12554,7 +12554,7 @@ private:
             hdrspaceFilenameFitValue_ = fitTextMiddle(name, "sans", 13.0f, static_cast<float>(filenameWidth - 6));
         }
         if (workspaceFilename_->caption() != hdrspaceFilenameFitValue_) workspaceFilename_->set_caption(hdrspaceFilenameFitValue_);
-        std::string status = "hdrspace  |  Open an image, merge RAW files, or create a view";
+        std::string status = "hdrspace  |  Open an image, merge RAW, JPEG or TIFF files, or create a view";
         if (image) {
             const std::string toolName = workspaceCrumbTool_ && !workspaceCrumbTool_->caption().empty()
                 ? std::string(workspaceCrumbTool_->caption()) : rightPlaneTitle(activeRightPlane_);
@@ -13514,6 +13514,7 @@ private:
                 header->set_icon(expert ? FA_MINUS : FA_PLUS);
             }
         }
+        syncMergeInputKind();
         relayoutDesktopPanelsPreserveViewerUi();
     }
 
@@ -19195,9 +19196,9 @@ private:
             return {header, body};
         };
 
-        makeStepHeading("RAW files");
+        makeStepHeading("Input files");
 
-        auto* chooseInputs = new Button(parent, "Choose RAW files");
+        auto* chooseInputs = new Button(parent, "Choose RAW, JPEG or TIFF files");
         chooseInputs->set_fixed_width(kMergeContentWidth);
         chooseInputs->set_font_size(kMergeActionFont);
         styleSecondaryButton(chooseInputs);
@@ -19206,6 +19207,90 @@ private:
         inputSummaryLabel_ = new Label(parent, "No files selected", "sans", 12);
         inputSummaryLabel_->set_fixed_width(kMergeContentWidth);
         inputSummaryLabel_->set_color(Color{214, 217, 220, 220});
+
+        // JPEG brackets: the camera response and hdrgen's steps (mergehdr's port of hdrgen)
+        jpegOptionsBox_ = new Widget(parent);
+        jpegOptionsBox_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        jpegOptionsBox_->set_fixed_width(kMergeContentWidth);
+        {
+            auto* responseColumn = makeFieldColumn(jpegOptionsBox_, "Response");
+            jpegResponseCombo_ = new InspectorComboBox(responseColumn, {"Fit from bracket", "sRGB curve", "Response file"});
+            jpegResponseCombo_->set_selected_index(0);
+            jpegResponseCombo_->set_tooltip("How JPEG codes become linear values: hdrgen's polynomial fitted from this bracket, the sRGB curve, or an hdrgen .rsp file");
+            jpegResponseCombo_->set_side(Popup::Side::Left);
+            jpegResponseCombo_->set_font_size(kMergeFieldFont);
+            jpegResponseCombo_->set_fixed_width(kMergeFieldWidth);
+            jpegResponseCombo_->set_callback([this](int) { syncMergeInputKind(); });
+        }
+        jpegResponseFileRow_ = new Widget(jpegOptionsBox_);
+        jpegResponseFileRow_->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
+        jpegResponseFileRow_->set_fixed_width(kMergeContentWidth);
+        {
+            auto* fileLabel = new Label(jpegResponseFileRow_, "File", "sans", 13);
+            fileLabel->set_color(hdrspaceMutedInk(215));
+            fileLabel->set_fixed_width(kInspectorRowLabelWidth);
+            jpegResponseFileBox_ = smallTextBox(jpegResponseFileRow_, "camera.rsp");
+            jpegResponseFileBox_->set_font_size(kMergeFieldFont);
+            jpegResponseFileBox_->set_fixed_width(kMergeContentWidth - kInspectorRowLabelWidth - 6 - 64);
+            auto* browseResponse = new Button(jpegResponseFileRow_, "Browse");
+            browseResponse->set_font_size(kMergeFieldFont);
+            browseResponse->set_fixed_width(58);
+            styleSecondaryButton(browseResponse, true);
+            browseResponse->set_callback([this] {
+                auto paths = file_dialog(viewer_, FileDialogType::Open, {}, workingDir_.string());
+                if (!paths.empty()) {
+                    jpegResponseFileBox_->set_value(paths.front());
+                }
+            });
+        }
+        auto makeJpegCheck = [&](Widget* host, const std::string& title, const std::string& tip) {
+            auto* box = new InspectorCheckBox(host, title);
+            box->set_font_size(kMergeFieldFont);
+            box->set_fixed_width(kMergeHalfWidth);
+            box->set_fixed_height(kInspectorRowHeight);
+            box->set_tooltip(tip);
+            return box;
+        };
+        auto* jpegChecks = new Widget(jpegOptionsBox_);
+        jpegChecks->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 8, 0});
+        jpegChecks->set_fixed_width(kMergeContentWidth);
+        jpegHdrgenBox_ = makeJpegCheck(jpegChecks, "Match hdrgen",
+            "Every hdrgen step, as hdrgen -a merges a tripod bracket: its weight limits, exposure re-estimation, "
+            "bad-pixel cleaning, EXIF ExposureTime and its noisy JPEG decoding (mergehdr -hdrgen)");
+        jpegHdrgenBox_->set_callback([this](bool checked) {
+            if (!checked) {
+                resetJpegSteps();
+            }
+            syncMergeInputKind();
+        });
+        jpegSaveResponseBox_ = makeJpegCheck(jpegChecks, "Save response",
+            "Save the response used next to the output, as <name>.rsp in hdrgen's format");
+        // The steps one by one (Expert mode); hdrspace's fixes are the defaults
+        jpegStepsBox_ = new Widget(jpegOptionsBox_);
+        jpegStepsBox_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        jpegStepsBox_->set_fixed_width(kMergeContentWidth);
+        {
+            auto* limitsColumn = makeFieldColumn(jpegStepsBox_, "Upper limit");
+            jpegLimitsCombo_ = new InspectorComboBox(limitsColumn, {"Clipped pixels out", "hdrgen rule"});
+            jpegLimitsCombo_->set_selected_index(0);
+            jpegLimitsCombo_->set_tooltip("Where the weights end at the bright side: leave out pixels near each channel's clip level "
+                                          "(the default), or hdrgen's limit from each frame's histogram");
+            jpegLimitsCombo_->set_side(Popup::Side::Left);
+            jpegLimitsCombo_->set_font_size(kMergeFieldFont);
+            jpegLimitsCombo_->set_fixed_width(kMergeFieldWidth);
+        }
+        auto* stepChecks = new Widget(jpegStepsBox_);
+        stepChecks->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 8, 0});
+        stepChecks->set_fixed_width(kMergeContentWidth);
+        jpegExposureAdjustBox_ = makeJpegCheck(stepChecks, "Adjust exposures",
+            "Re-estimate the exposures from the image, as hdrgen does unless it runs with -e");
+        jpegCleanBox_ = makeJpegCheck(stepChecks, "Clean bad pixels",
+            "hdrgen's bad-pixel cleaning, which it runs whenever alignment is off (-a)");
+        jpegDecodeBox_ = makeJpegCheck(stepChecks, "hdrgen decoding",
+            "Decode the JPEG files as hdrgen does, with random noise on the luminance DCT coefficients");
+        jpegExifTimeBox_ = makeJpegCheck(stepChecks, "ExposureTime",
+            "Take the exposure time from EXIF ExposureTime, as hdrgen, instead of ShutterSpeedValue");
+        jpegOptionsBox_->set_visible(false);
 
         makeStepHeading("Output");
 
@@ -24756,6 +24841,64 @@ private:
         if (inputSummaryLabel_) {
             inputSummaryLabel_->set_caption(summarizeSelectedFiles(inputFiles_));
         }
+        syncMergeInputKind();
+    }
+
+    // Frames that are already 8-bit RGB pictures (JPEG or TIFF), merged with a camera response
+    static bool isJpegPath(const std::string& path) {
+        const std::string ext = tev::toLower(fs::path(path).extension().string());
+        return ext == ".jpg" || ext == ".jpeg" || ext == ".tif" || ext == ".tiff";
+    }
+
+    bool mergeInputsAreJpeg() const {
+        return !inputFiles_.empty() &&
+            std::all_of(inputFiles_.begin(), inputFiles_.end(), [](const std::string& file) { return isJpegPath(file); });
+    }
+
+    // hdrspace's defaults for the hdrgen steps of a JPEG merge
+    void resetJpegSteps() {
+        if (!jpegLimitsCombo_) {
+            return;
+        }
+        jpegLimitsCombo_->set_selected_index(0);
+        jpegExposureAdjustBox_->set_checked(false);
+        jpegCleanBox_->set_checked(false);
+        jpegDecodeBox_->set_checked(false);
+        jpegExifTimeBox_->set_checked(false);
+    }
+
+    // JPEG brackets show the response and hdrgen's steps; the RAW-only controls are greyed out
+    void syncMergeInputKind() {
+        if (!jpegOptionsBox_) {
+            return;
+        }
+        const bool jpeg = mergeInputsAreJpeg();
+        if (jpeg && profileCombo_ && profileCombo_->selected_index() != 0) {
+            profileCombo_->set_selected_index(0);   // profiles hold RAW calibrations
+            applyProfileFromSelection(0);
+        }
+        jpegOptionsBox_->set_visible(jpeg);
+        jpegResponseFileRow_->set_visible(jpeg && jpegResponseCombo_->selected_index() == 2);
+        jpegStepsBox_->set_visible(jpeg && mergeExpertMode_);
+        const bool matchHdrgen = jpegHdrgenBox_->checked();
+        if (matchHdrgen) {
+            jpegLimitsCombo_->set_selected_index(1);
+            jpegExposureAdjustBox_->set_checked(true);
+            jpegCleanBox_->set_checked(true);
+            jpegDecodeBox_->set_checked(true);
+            jpegExifTimeBox_->set_checked(true);
+        }
+        for (Widget* widget : std::initializer_list<Widget*>{jpegLimitsCombo_, jpegExposureAdjustBox_, jpegCleanBox_,
+                                                             jpegDecodeBox_, jpegExifTimeBox_}) {
+            widget->set_enabled(!matchHdrgen);
+        }
+        for (Widget* widget : std::initializer_list<Widget*>{profileCombo_, demosaicCombo_, mergeWeightCombo_, bloomPreventBox_,
+                                                             rawgridBox_, blackBox_, whiteBox_, saturationBox_, rawMultipliersBox_}) {
+            if (widget) {
+                widget->set_enabled(!jpeg);
+            }
+        }
+        relayoutDesktopPanelsPreserveViewerUi();
     }
 
     void chooseOutputFolder() {
@@ -24897,13 +25040,28 @@ private:
             return;
         }
         if (inputFiles_.empty()) {
-            showMessage("Choose RAW files first.");
+            showMessage("Choose RAW, JPEG or TIFF files first.");
             return;
         }
 
         for (const auto& file : inputFiles_) {
             if (!fs::exists(file)) {
-                showMessage("A selected RAW file no longer exists:\n" + file + "\n\nChoose input files again.");
+                showMessage("A selected file no longer exists:\n" + file + "\n\nChoose input files again.");
+                return;
+            }
+        }
+        const bool jpegInput = mergeInputsAreJpeg();
+        if (!jpegInput && std::any_of(inputFiles_.begin(), inputFiles_.end(), [](const std::string& file) { return isJpegPath(file); })) {
+            showMessage("A bracket must be all RAW files or all JPEG/TIFF files.");
+            return;
+        }
+        std::string jpegResponse;
+        if (jpegInput) {
+            const int responseIndex = jpegResponseCombo_->selected_index();
+            jpegResponse = responseIndex == 1 ? std::string("srgb")
+                : responseIndex == 2 ? normalizedTextBoxValue(jpegResponseFileBox_->value()) : std::string("fit");
+            if (responseIndex == 2 && (jpegResponse.empty() || !fs::exists(jpegResponse))) {
+                showMessage("Choose an hdrgen response file (.rsp) first.");
                 return;
             }
         }
@@ -24993,24 +25151,44 @@ private:
         std::ostringstream cmd;
         cmd << "cd " << shellQuote(workingDir_.string()) << " && ";
         cmd << shellQuote(paths_.mergehdr.string()) << " ";
-        const std::string profile = selectedProfileName();
+        const std::string profile = jpegInput ? std::string() : selectedProfileName();
         if (!profile.empty()) {
             cmd << "-profile " << shellQuote(profile) << " ";
         }
         cmd << "run ";
         cmd << "--colorspace " << shellQuote(selectedColorspace()) << " ";
-        if (!normalizedTextBoxValue(blackBox_->value()).empty()) cmd << "--black " << shellQuote(normalizedTextBoxValue(blackBox_->value())) << " ";
-        if (!normalizedTextBoxValue(whiteBox_->value()).empty()) cmd << "--white " << shellQuote(normalizedTextBoxValue(whiteBox_->value())) << " ";
-        if (!normalizedTextBoxValue(saturationBox_->value()).empty()) cmd << "--saturation " << shellQuote(normalizedTextBoxValue(saturationBox_->value())) << " ";
+        if (!jpegInput) {
+            if (!normalizedTextBoxValue(blackBox_->value()).empty()) cmd << "--black " << shellQuote(normalizedTextBoxValue(blackBox_->value())) << " ";
+            if (!normalizedTextBoxValue(whiteBox_->value()).empty()) cmd << "--white " << shellQuote(normalizedTextBoxValue(whiteBox_->value())) << " ";
+            if (!normalizedTextBoxValue(saturationBox_->value()).empty()) cmd << "--saturation " << shellQuote(normalizedTextBoxValue(saturationBox_->value())) << " ";
+        }
         if (!normalizedTextBoxValue(ndBox_->value()).empty()) cmd << "--nd " << shellQuote(normalizedTextBoxValue(ndBox_->value())) << " ";
         if (!normalizedTextBoxValue(scaleBox_->value()).empty()) cmd << "--scale " << shellQuote(normalizedTextBoxValue(scaleBox_->value())) << " ";
-        if (!normalizedTextBoxValue(rawMultipliersBox_->value()).empty()) cmd << "--rawmultipliers " << shellQuote(normalizedTextBoxValue(rawMultipliersBox_->value())) << " ";
+        if (!jpegInput && !normalizedTextBoxValue(rawMultipliersBox_->value()).empty()) cmd << "--rawmultipliers " << shellQuote(normalizedTextBoxValue(rawMultipliersBox_->value())) << " ";
         if (!normalizedTextBoxValue(xyzcamBox_->value()).empty()) cmd << "--xyzcam " << shellQuote(normalizedTextBoxValue(xyzcamBox_->value())) << " ";
         if (!crop.empty()) cmd << "--crop " << crop << " ";
-        cmd << "--demosaic " << selectedDemosaic() << " ";
-        cmd << "--merge-weight " << selectedMergeWeight() << " ";
-        if (rawgridBox_->checked()) cmd << "--rawgrid ";
-        if (bloomPreventBox_->checked()) cmd << "--bloom-prevent ";
+        if (!jpegInput) {
+            cmd << "--demosaic " << selectedDemosaic() << " ";
+            cmd << "--merge-weight " << selectedMergeWeight() << " ";
+            if (rawgridBox_->checked()) cmd << "--rawgrid ";
+            if (bloomPreventBox_->checked()) cmd << "--bloom-prevent ";
+        } else if (jpegHdrgenBox_->checked()) {
+            // every hdrgen step as hdrgen -a runs it; the response stays the chosen one
+            cmd << "--hdrgen ";
+            if (jpegResponse != "fit") cmd << "--response " << shellQuote(jpegResponse) << " ";
+        } else {
+            cmd << "--response " << shellQuote(jpegResponse) << " ";
+            cmd << "--jpeg-limits " << (jpegLimitsCombo_->selected_index() == 1 ? "hdrgen" : "clip") << " ";
+            if (jpegExposureAdjustBox_->checked()) cmd << "--exposure-adjust ";
+            if (jpegCleanBox_->checked()) cmd << "--clean-bad-pixels ";
+            if (jpegDecodeBox_->checked()) cmd << "--jpeg-decode hdrgen ";
+            if (jpegExifTimeBox_->checked()) cmd << "--exif-time exposuretime ";
+        }
+        if (jpegInput && jpegSaveResponseBox_->checked()) {
+            fs::path responseOut = finalOutput;
+            responseOut.replace_extension(".rsp");
+            cmd << "--write-response " << shellQuote(responseOut.string()) << " ";
+        }
         cmd << (fisheyeBox_->checked() ? "--fisheye " : "--no-fisheye ");
         if (!normalizedTextBoxValue(extraArgsBox_->value()).empty()) {
             cmd << normalizedTextBoxValue(extraArgsBox_->value()) << " ";
@@ -25798,6 +25976,19 @@ private:
     TextBox* rawMultipliersBox_ = nullptr;
     TextBox* xyzcamBox_ = nullptr;
     TextBox* cropBox_ = nullptr;
+    // JPEG brackets (mergehdr's port of hdrgen)
+    Widget* jpegOptionsBox_ = nullptr;
+    Widget* jpegResponseFileRow_ = nullptr;
+    Widget* jpegStepsBox_ = nullptr;
+    ComboBox* jpegResponseCombo_ = nullptr;
+    TextBox* jpegResponseFileBox_ = nullptr;
+    CheckBox* jpegHdrgenBox_ = nullptr;
+    CheckBox* jpegSaveResponseBox_ = nullptr;
+    ComboBox* jpegLimitsCombo_ = nullptr;
+    CheckBox* jpegExposureAdjustBox_ = nullptr;
+    CheckBox* jpegCleanBox_ = nullptr;
+    CheckBox* jpegDecodeBox_ = nullptr;
+    CheckBox* jpegExifTimeBox_ = nullptr;
     std::string selectedProfileCrop_;  // the sensor crop of the selected merge profile
     TextBox* extraArgsBox_ = nullptr;
     Button* runMergeButton_ = nullptr;

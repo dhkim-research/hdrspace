@@ -49,7 +49,12 @@ unchanged.
 
 ![Merge HDR with the Expert settings](images/02-merge-hdr.jpg)
 
-1. **Choose RAW files**: select every frame of one bracket.
+1. **Choose RAW, JPEG or TIFF files**: select every frame of one bracket. For JPEG or 8-bit TIFF frames, choose the
+   **Response**: *Fit from bracket* (hdrgen's polynomial), *sRGB curve*, or an hdrgen **Response
+   file**. **Match hdrgen** repeats every step of `hdrgen -a`, and **Save response** writes the
+   response next to the output as `.rsp`. In *Expert*, the hdrgen steps can be switched one by
+   one: **Upper limit**, **Adjust exposures**, **Clean bad pixels**, **hdrgen decoding** and
+   **ExposureTime**. Profiles and the RAW settings are greyed out for JPEG frames.
 2. **Output**: set the file name, format and folder. By default the result goes next to the
    RAW files.
 3. **Fine-tune**: *Basic* is enough for most brackets. *Expert* lets you choose:
@@ -186,7 +191,7 @@ Radiance HDR; the EXR output of Merge HDR is converted inside the app.
 
 ```
 mergehdr --help
-mergehdr run ...            # RAW bracket -> HDR
+mergehdr run ...            # RAW or JPEG bracket -> HDR (JPEG: -response or -hdrgen)
 mergehdr colorcalibrate ... # chart -> colour matrix
 mergehdr shutter ... / mergehdr aperture ...
 ```

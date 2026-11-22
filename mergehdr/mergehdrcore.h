@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <memory>
 #include <utility>
+#include <cctype>
 
 #ifndef MERGEHDR_ENABLE_OPENEXR
 #define MERGEHDR_ENABLE_OPENEXR 1
@@ -51,10 +52,13 @@ struct Exposure {
     float shown_exposure;
     float iso;
     float aperture;
+    float mergeTime;       /* exposure time and f-number behind 'exposure' when it is an effective */
+    float mergeAperture;   /* exposure (after any correction); -1 when 'exposure' is the plain time */
     uint16_t *image;
 
     inline Exposure(const std::string &filename)
-     : filename(filename), exposure(-1), shown_exposure(-1), iso(-1), aperture(-1), image(NULL) { }
+     : filename(filename), exposure(-1), shown_exposure(-1), iso(-1), aperture(-1), mergeTime(-1), mergeAperture(-1),
+       image(NULL) { }
 
     inline ~Exposure() {
         release();
@@ -116,6 +120,64 @@ inline bool isFrameNumberPattern(const std::string &name) {
 }
 
 /// Stores a series of exposures, manages demosaicing and subsequent steps
+/// Where the JPEG merge weights end at the bright side (see jpeg_merge.cpp)
+enum EJpegLimits {
+    EJpegLimitsClip = 0,    /* each channel's clip level in the bracket; clipped neighbourhoods left out */
+    EJpegLimitsHdrgen       /* hdrgen's limits from each frame's histogram */
+};
+
+/// Camera response for JPEG frames: three polynomials as in hdrgen's .rsp files, or the sRGB curve
+struct JpegResponse {
+    static const int MaxDegree = 10;
+    bool srgb = false;
+    bool fit = false;                     /* fit from the bracket with hdrgen's solver */
+    int degree[3] = { 0, 0, 0 };
+    double coef[3][MaxDegree + 1] = {};   /* coef[c][i] multiplies x^i, x = (code + 0.5) / 256 */
+    std::string source;
+};
+
+/// True for .jpg / .jpeg file names
+inline bool isJpegPath(const std::string &path) {
+    const size_t dot = path.find_last_of('.');
+    if (dot == std::string::npos)
+        return false;
+    std::string ext = path.substr(dot);
+    for (char &ch : ext)
+        ch = (char) std::tolower((unsigned char) ch);
+    return ext == ".jpg" || ext == ".jpeg";
+}
+
+/// True for .tif / .tiff file names (8-bit RGB TIFF, as dcraw -T writes it)
+inline bool isTiffPath(const std::string &path) {
+    const size_t dot = path.find_last_of('.');
+    if (dot == std::string::npos)
+        return false;
+    std::string ext = path.substr(dot);
+    for (char &ch : ext)
+        ch = (char) std::tolower((unsigned char) ch);
+    return ext == ".tif" || ext == ".tiff";
+}
+
+/// Frames that are already 8-bit RGB pictures (JPEG or TIFF). They are merged as hdrgen merges
+/// them, with a camera response; the JPEG options below apply to both.
+inline bool isRgb8Path(const std::string &path) {
+    return isJpegPath(path) || isTiffPath(path);
+}
+
+/// hdrgen steps that can be switched on for JPEG frames
+struct JpegSolveOptions {
+    bool adjustExposures = false;   /* re-estimate exposures from the image (hdrgen without -e) */
+    bool cleanBadPixels = false;    /* hdrgen's bad-pixel cleaning (what it does when alignment is off) */
+    std::string writeResponse;      /* save the response used (fitted or read) as an .rsp file */
+    bool hdrgenDecode = false;      /* hdrgen's JPEG decoding, which adds random noise to the luminance DCT coefficients */
+};
+
+/// Read an hdrgen .rsp file; "srgb" gives the sRGB curve and "fit" asks for a fit from the bracket
+JpegResponse loadJpegResponse(const std::string &spec);
+
+/// Write a polynomial response as an hdrgen .rsp file
+void writeJpegResponse(const JpegResponse &response, const std::string &path);
+
 struct ExposureSeries {
     std::vector<Exposure> exposures;
     StringMap metadata;
@@ -210,6 +272,13 @@ struct ExposureSeries {
 
     /// Merge all exposures into a single HDR image and release the RAW data
     void merge();
+
+    /**
+     * Linearize JPEG frames with a camera response and merge them into
+     * image_demosaiced (sRGB primaries); crop is x, y, width, height or empty
+     */
+    void mergeJpeg(const JpegResponse &response, const std::vector<int> &crop,
+        EJpegLimits limits = EJpegLimitsClip, const JpegSolveOptions &solve = JpegSolveOptions());
 
     /**
      * Demosaic-first merge: every frame is demosaiced on its own (DHT, clipped to [0, 1]) and

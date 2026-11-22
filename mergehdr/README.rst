@@ -77,6 +77,59 @@ bodies needed crop windows 29 pixels apart horizontally and 10 vertically. Use
 these presets as a starting point, not as a calibration of your own equipment.
 For measurements, make your own preset with the calibration tools below.
 
+JPEG brackets (hdrgen)
+----------------------
+
+``mergehdr`` also merges JPEG brackets and 8-bit TIFF brackets (uncompressed
+RGB, as ``dcraw -T`` writes them). It follows Greg Ward's hdrgen
+(radiance-org/hdrgen, BSD-3) step by step: the camera response fit, the use of
+the exposures, the weights and the floor, and the bad-pixel cleaning. The
+options below apply to both kinds of frames; only ``-jpeg-decode`` concerns
+JPEG alone. These frames need a camera response, given with ``-response``:
+
+- ``-response fit`` fits hdrgen's polynomial to the bracket.
+- ``-response srgb`` uses the sRGB curve.
+- ``-response FILE`` reads an hdrgen ``.rsp`` file.
+
+``-hdrgen`` runs every hdrgen step as ``hdrgen -a`` does, that is, with
+alignment off, which suits tripod brackets. On the same JPEG files it picks
+hdrgen's patches, fits hdrgen's response curve to the last printed digit, and
+gives hdrgen's merged pixels within the precision of the Radiance HDR format.
+Each step can also be chosen on its own:
+
+- ``-jpeg-limits clip|hdrgen`` sets where the weights end at the bright side.
+  ``clip`` (the default) leaves a frame out wherever a channel within two pixels
+  reaches the bracket's clip level. ``hdrgen`` uses hdrgen's limit from each
+  frame's histogram (code 232 minus 16 or lower).
+- ``-exposure-adjust`` re-estimates the exposures from the image, as hdrgen does
+  unless it runs with ``-e``. A step between neighbouring frames changes by at
+  most 8 %, or 33 % when the aperture changes too.
+- ``-clean-bad-pixels`` adds hdrgen's bad-pixel cleaning, which hdrgen runs
+  whenever alignment is off.
+- ``-exif-time exposuretime`` takes the exposure time from EXIF ExposureTime,
+  as hdrgen does, instead of ShutterSpeedValue.
+- ``-jpeg-decode hdrgen`` decodes the JPEG files as hdrgen does. hdrgen adds
+  random noise to the luminance DCT coefficients to hide JPEG blocking, and it
+  draws this noise from the same random sequence as its patch search.
+- ``-write-response FILE`` saves the response used as an ``.rsp`` file.
+
+``-hdrgen`` also implies ``--no-correct``, because hdrgen takes the EXIF
+exposure time and f-number as they are. An option given with ``-hdrgen`` still
+wins, and ``-no-exposure-adjust`` and ``-no-clean-bad-pixels`` turn those two
+steps off.
+
+Three things differ from hdrgen on purpose. First, ``mergehdr`` warns when the
+response fit rests on fewer than 50 patches; hdrgen then fits very few points
+without a warning. Second, the random sequence is the same on macOS and
+Windows, so a bracket gives the same result on both. Third, a profile's
+``xyzcam`` is a RAW camera matrix, so JPEG frames keep the sRGB primaries.
+
+Typical usage::
+
+   mergehdr run -hdrgen -o out.hdr *.JPG
+   mergehdr run -response camera.rsp -o out.hdr *.JPG
+   mergehdr run -response fit -write-response camera.rsp -o out.hdr *.JPG
+
 Lens projection
 ---------------
 

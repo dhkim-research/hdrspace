@@ -119,6 +119,8 @@ void applyEffectiveExposure(ExposureSeries &es, bool nominal,
         if (!(exp.iso > 0.0f))
             throw std::runtime_error("Encountered an invalid ISO value while computing effective exposures.");
 
+        exp.mergeTime = etime;
+        exp.mergeAperture = aperture;
         exp.exposure = (etime * exp.iso) / (100.0f * aperture * aperture * exposureScale);
     }
 }
@@ -300,6 +302,26 @@ int main(int argc, char **argv) {
             "Crop to a rectangular area. 'arg' should be specified in the form x,y,width,height\n")
         ("mergecrop", po::value<std::string>(),
             "Crop the RAW mosaic before HDR merging/demosaicing. 'arg' should be specified in the form x,y,width,height\n")
+        ("response", po::value<std::string>(),
+            "JPEG frames only: the camera response, an hdrgen .rsp file (three polynomials), 'srgb', "
+            "or 'fit' to fit it from the bracket with hdrgen's solver.\n")
+        ("writeresponse", po::value<std::string>(),
+            "JPEG frames only: save the response used (fitted or read) as an hdrgen .rsp file.\n")
+        ("jpegexposureadjust", "JPEG frames only: re-estimate the exposures from the image, as hdrgen does "
+            "unless it is run with -e (each step is limited to 4-29 %).\n")
+        ("jpegcleanbadpixels", "JPEG frames only: hdrgen's bad-pixel cleaning, which hdrgen runs whenever "
+            "alignment is off (-a).\n")
+        ("exiftime", po::value<std::string>()->default_value("shutterspeed"),
+            "EXIF tag for the exposure time: 'shutterspeed' (ShutterSpeedValue first, the default) or "
+            "'exposuretime' (ExposureTime first, as hdrgen).\n")
+        ("jpeglimits", po::value<std::string>()->default_value("clip"),
+            "JPEG frames only: where the merge weights end at the bright side. 'clip' uses each channel's "
+            "clip level in the bracket and leaves out a frame where a channel within two pixels reaches it; "
+            "'hdrgen' uses hdrgen's limits from each frame's histogram.\n")
+        ("jpegdecode", po::value<std::string>()->default_value("standard"),
+            "JPEG frames only: 'standard' decoding (libjpeg's floating-point inverse DCT), or 'hdrgen', "
+            "hdrgen's own decoding, which adds random noise to the luminance DCT coefficients against "
+            "blocking and so gives hdrgen's pixel values.\n")
         ("resample", po::value<std::string>(),
             "Resample the image to a different resolution. 'arg' can be "
             "a pair of integers like 1188x790 or the max. resolution ("
@@ -464,6 +486,27 @@ int main(int argc, char **argv) {
 
         std::vector<std::string> exposures = vm["input-files"].as<std::vector<std::string>>();
 
+        // JPEG brackets: frames that are already demosaiced, in sRGB primaries
+        const size_t jpegCount = (size_t) std::count_if(exposures.begin(), exposures.end(),
+            [](const std::string &path) { return isRgb8Path(path); });
+        const bool jpegInput = jpegCount > 0;
+        if (jpegInput && jpegCount != exposures.size())
+            throw std::runtime_error("A bracket must be all RAW files or all JPEG files.");
+        if (jpegInput) {
+            const char *rawOnly[] = { "blacklevel", "whitepoint", "badpixels", "rawmultipliers", "rawgrid",
+                                      "nodemosaic", "demosaicfirst", "fitexptimes", "samplechannel" };
+            for (const char *name : rawOnly)
+                if (vm.count(name) && !vm[name].defaulted())
+                    throw std::runtime_error(std::string("--") + name + " applies to RAW frames, not to JPEG frames.");
+        } else {
+            const char *jpegOnly[] = { "response", "writeresponse", "jpegexposureadjust", "jpegcleanbadpixels" };
+            for (const char *name : jpegOnly)
+                if (vm.count(name))
+                    throw std::runtime_error(std::string("--") + name + " applies to JPEG frames only.");
+            if (!vm["jpegdecode"].defaulted())
+                throw std::runtime_error("--jpegdecode applies to JPEG frames only.");
+        }
+
         if (hasColorOptions) {
             std::string colorspace_name = vm.count("colorspace")
                 ? boost::to_lower_copy(vm["colorspace"].as<std::string>())
@@ -478,6 +521,10 @@ int main(int argc, char **argv) {
                 for (int i = 0; i < 3; ++i)
                     for (int j = 0; j < 3; ++j)
                         xyzcam_m(i, j) = xyzcam_v[3 * i + j];
+            } else if (jpegInput) {
+                // JPEG frames are in sRGB primaries with a D65 white
+                xyzcam_m = primariesToXYZ(parseColorSpaceSpec("srgb")).inverse();
+                have_xyzcam = true;
             } else {
                 CameraDetectInfo detected;
                 std::string error;
@@ -551,6 +598,19 @@ int main(int argc, char **argv) {
         es.badpixels = badpixels;
         const bool useEffectiveExposure = vm.count("effectiveexposure") || vm.count("linearhdrexposure") || vm.count("pylinearexposure");
         es.check(useEffectiveExposure);
+        {
+            const std::string exifTime = boost::to_lower_copy(vm["exiftime"].as<std::string>());
+            if (exifTime == "exposuretime") {
+                // ExposureTime first, as hdrgen (check() read ShutterSpeedValue first)
+                for (Exposure &exp : es.exposures)
+                    if (exp.shown_exposure > 0.0f)
+                        exp.exposure = exp.shown_exposure;
+                std::sort(es.exposures.begin(), es.exposures.end(),
+                    [](const Exposure &a, const Exposure &b) { return a.exposure < b.exposure; });
+            } else if (exifTime != "shutterspeed") {
+                throw std::runtime_error("--exiftime expects 'shutterspeed' or 'exposuretime'.");
+            }
+        }
         if (es.size() == 0)
             throw std::runtime_error("No input found / list of exposures to merge is empty!");
 
@@ -578,62 +638,64 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        // --blacklevel (+ --whitepoint): the same fixed levels for every frame
-        es.load(vm.count("blacklevel") ? vm["blacklevel"].as<int>() : -1,
-                vm.count("blacklevel") && vm.count("whitepoint") ? vm["whitepoint"].as<int>() : -1);
-        if (!badpixels.empty())
-            es.repairBadPixels();
+        if (!jpegInput) {
+            // --blacklevel (+ --whitepoint): the same fixed levels for every frame
+            es.load(vm.count("blacklevel") ? vm["blacklevel"].as<int>() : -1,
+                    vm.count("blacklevel") && vm.count("whitepoint") ? vm["whitepoint"].as<int>() : -1);
+            if (!badpixels.empty())
+                es.repairBadPixels();
 
-        if (hasColorOptions) {
-            for (int i = 0; i < 3; ++i)
-                es.white_saturation[i] = white_saturation_hint[i];
-        } else if (apply_cam2rgb) {
-            Eigen::Matrix3f cam2rgb_m;
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 3; ++j)
-                    cam2rgb_m(i, j) = cam2rgb[3 * i + j];
-            Eigen::Matrix3f rgb_cam = cam2rgb_m.inverse();
-            float maxsum = 0.0f;
-            for (int i = 0; i < 3; ++i) {
-                float rowsum = rgb_cam(i, 0) + rgb_cam(i, 1) + rgb_cam(i, 2);
-                es.white_saturation[i] = rowsum;
-                maxsum = std::max(maxsum, rowsum);
-            }
-            if (maxsum > 0.0f) {
+            if (hasColorOptions) {
                 for (int i = 0; i < 3; ++i)
-                    es.white_saturation[i] = std::max(0.0f, es.white_saturation[i] / maxsum);
-            } else {
-                es.white_saturation[0] = es.white_saturation[1] = es.white_saturation[2] = 1.0f;
+                    es.white_saturation[i] = white_saturation_hint[i];
+            } else if (apply_cam2rgb) {
+                Eigen::Matrix3f cam2rgb_m;
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j)
+                        cam2rgb_m(i, j) = cam2rgb[3 * i + j];
+                Eigen::Matrix3f rgb_cam = cam2rgb_m.inverse();
+                float maxsum = 0.0f;
+                for (int i = 0; i < 3; ++i) {
+                    float rowsum = rgb_cam(i, 0) + rgb_cam(i, 1) + rgb_cam(i, 2);
+                    es.white_saturation[i] = rowsum;
+                    maxsum = std::max(maxsum, rowsum);
+                }
+                if (maxsum > 0.0f) {
+                    for (int i = 0; i < 3; ++i)
+                        es.white_saturation[i] = std::max(0.0f, es.white_saturation[i] / maxsum);
+                } else {
+                    es.white_saturation[0] = es.white_saturation[1] = es.white_saturation[2] = 1.0f;
+                }
             }
+
+            if (vm.count("blacklevel")) {
+                cout << "Using fixed black level: " << es.blacklevel << endl;
+            }
+
+            if (vm.count("whitepoint")) {
+                es.whitepoint = vm["whitepoint"].as<int>();
+                cout << "Overriding white point: " << es.whitepoint << endl;
+            }
+
+            if (es.whitepoint <= es.blacklevel)
+                throw std::runtime_error("The sensor white point must be greater than the black level!");
+
+            /* The premultipliers scale the RAW data itself; the XYZCAM rows above carry the
+               same multipliers. */
+            if (!rawmult_v.empty()) {
+                const float multipliers[3] = { rawmult_v[0], rawmult_v[1], rawmult_v[2] };
+                es.applyRawMultipliers(multipliers);
+            }
+
+            if (!mergecrop.empty())
+                es.crop_raw(mergecrop[0], mergecrop[1], mergecrop[2], mergecrop[3]);
+
+            /// Precompute relative exposure + weight tables
+            float saturation = 0;
+            if (vm.count("saturation"))
+                saturation = vm["saturation"].as<float>();
+            es.initTables(saturation, merge_method, vm["range"].as<float>());
         }
-
-        if (vm.count("blacklevel")) {
-            cout << "Using fixed black level: " << es.blacklevel << endl;
-        }
-
-        if (vm.count("whitepoint")) {
-            es.whitepoint = vm["whitepoint"].as<int>();
-            cout << "Overriding white point: " << es.whitepoint << endl;
-        }
-
-        if (es.whitepoint <= es.blacklevel)
-            throw std::runtime_error("The sensor white point must be greater than the black level!");
-
-        /* The premultipliers scale the RAW data itself; the XYZCAM rows above carry the
-           same multipliers. */
-        if (!rawmult_v.empty()) {
-            const float multipliers[3] = { rawmult_v[0], rawmult_v[1], rawmult_v[2] };
-            es.applyRawMultipliers(multipliers);
-        }
-
-        if (!mergecrop.empty())
-            es.crop_raw(mergecrop[0], mergecrop[1], mergecrop[2], mergecrop[3]);
-
-        /// Precompute relative exposure + weight tables
-        float saturation = 0;
-        if (vm.count("saturation"))
-            saturation = vm["saturation"].as<float>();
-        es.initTables(saturation, merge_method, vm["range"].as<float>());
 
         if (!exptimes.empty()) {
             cout << "Overriding exposure times: [";
@@ -702,7 +764,23 @@ int main(int argc, char **argv) {
         bool demosaic = vm.count("nodemosaic") == 0 && !rawgrid;
         bool rgb_output = demosaic || rawgrid;
         const bool demosaic_first = vm.count("demosaicfirst") != 0;
-        if (demosaic_first) {
+        if (jpegInput) {
+            /// Steps 1-3 for JPEG frames: linearize with the camera response and merge (already RGB)
+            const std::string limitsName = boost::to_lower_copy(vm["jpeglimits"].as<std::string>());
+            if (limitsName != "clip" && limitsName != "hdrgen")
+                throw std::runtime_error("--jpeglimits expects 'clip' or 'hdrgen'.");
+            const std::string decodeName = boost::to_lower_copy(vm["jpegdecode"].as<std::string>());
+            if (decodeName != "standard" && decodeName != "hdrgen")
+                throw std::runtime_error("--jpegdecode expects 'standard' or 'hdrgen'.");
+            JpegSolveOptions solve;
+            solve.hdrgenDecode = decodeName == "hdrgen";
+            solve.adjustExposures = vm.count("jpegexposureadjust") != 0;
+            solve.cleanBadPixels = vm.count("jpegcleanbadpixels") != 0;
+            if (vm.count("writeresponse"))
+                solve.writeResponse = vm["writeresponse"].as<std::string>();
+            es.mergeJpeg(loadJpegResponse(vm.count("response") ? vm["response"].as<std::string>() : std::string()),
+                         mergecrop, limitsName == "hdrgen" ? EJpegLimitsHdrgen : EJpegLimitsClip, solve);
+        } else if (demosaic_first) {
             /// Steps 2 and 3 swapped: demosaic each frame, then merge the RGB frames
             if (!demosaic)
                 throw std::runtime_error("--demosaicfirst cannot be combined with --rawgrid or --nodemosaic.");
