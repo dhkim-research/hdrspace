@@ -6589,6 +6589,31 @@ private:
                     }});
                 }
             }
+            // HDRSPACE_GUI_TEST_VIEW_VISIBILITY="reference|test|mask": that pair computed with PPD from
+            // VIEW and the colour metrics, pictured with the summary and detail table. Last among the
+            // tools, because the result then stays on the canvas.
+            if (const char* pairText = std::getenv("HDRSPACE_GUI_TEST_VIEW_VISIBILITY")) {
+                std::vector<std::string> parts;
+                std::stringstream pairStream{std::string(pairText)};
+                for (std::string part; std::getline(pairStream, part, '|');) parts.push_back(part);
+                const auto rail = std::find(names.begin(), names.end(), std::string("View Visibility"));
+                if (parts.size() == 3 && rail != names.end()) {
+                    const size_t i = static_cast<size_t>(rail - names.begin());
+                    steps.push_back({"view-visibility-colour", [this, parts, i]() {
+                        activateRailItem(i);
+                        viewVisibilityReferenceBox_->set_value(parts[0]);
+                        viewVisibilityTestBox_->set_value(parts[1]);
+                        viewVisibilityMaskBox_->set_value(parts[2]);
+                        viewVisibilityPpdFromViewCheck_->set_checked(true);
+                        viewVisibilityPpdBox_->set_enabled(false);
+                        viewVisibilityColourCheck_->set_checked(true);
+                        computeViewVisibilitySummary();
+                    }, [this]() {
+                        std::lock_guard<std::mutex> lock{viewVisibilityTask_.mutex};
+                        return !viewVisibilityTask_.active && viewVisibilityResult_.has_value();
+                    }});
+                }
+            }
             steps.push_back({"settings", [this]() {
                 if (workspaceSettings_ && workspaceSettings_->callback()) {
                     workspaceSettings_->callback()();
@@ -7899,6 +7924,7 @@ private:
 
     void resetViewVisibilityResult() {
         viewVisibilityResult_.reset();
+        setViewVisibilityDetailTable({});
         setViewVisibilitySummaryCaption(
             "View size: --\n"
             "Reference baseline: --\n"
@@ -7999,6 +8025,10 @@ private:
             case 1: return tev::EChannelMask::Green;
             case 2: return tev::EChannelMask::Red;
             case 3: return tev::EChannelMask::Blue;
+            // Colour maps (second file): G colour visibility, R colour test contrast, B colour reference contrast.
+            case 4: return tev::EChannelMask::Green;
+            case 5: return tev::EChannelMask::Red;
+            case 6: return tev::EChannelMask::Blue;
             default: return tev::EChannelMask::Red | tev::EChannelMask::Green | tev::EChannelMask::Blue;
         }
     }
@@ -8007,18 +8037,25 @@ private:
         if (!viewer_ || !viewVisibilityResult_ || viewVisibilityResult_->resultPath.empty() || !fs::exists(viewVisibilityResult_->resultPath)) {
             return;
         }
+        const int mapIndex = viewVisibilityResultMapCombo_ ? viewVisibilityResultMapCombo_->selected_index() : 1;
+        const bool colourMap = mapIndex >= 4;
+        if (colourMap && (viewVisibilityResult_->colourResultPath.empty() || !fs::exists(viewVisibilityResult_->colourResultPath))) {
+            setViewVisibilityStatusCaption("Colour maps need Colour metrics: turn it on and compute again");
+            return;
+        }
+        const fs::path shownPath = colourMap ? viewVisibilityResult_->colourResultPath : viewVisibilityResult_->resultPath;
 
         std::error_code equivalentError;
         const bool alreadyShowingResult =
             viewer_->currentImage() &&
             !viewer_->currentImage()->path().empty() &&
-            fs::equivalent(viewer_->currentImage()->path(), viewVisibilityResult_->resultPath, equivalentError);
+            fs::equivalent(viewer_->currentImage()->path(), shownPath, equivalentError);
 
         pendingViewVisibilityPair_.reset();
         viewer_->selectReference(nullptr);
         // A new computation rewrites the same cache file, so a result that is already shown is read again.
         if (!alreadyShowingResult || reloadResult) {
-            loadImageIntoViewer(viewVisibilityResult_->resultPath);
+            loadImageIntoViewer(shownPath);
         }
         viewer_->setInspectionPresetIndex(0);
         viewer_->setMetric(selectedViewVisibilityMetric());
@@ -8065,7 +8102,13 @@ private:
 
         try {
             fs::copy_file(viewVisibilityResult_->resultPath, outputPath, fs::copy_options::overwrite_existing);
-            showMessage("View visibility HDR saved:\n" + outputPath.string());
+            std::string saved = outputPath.string();
+            if (!viewVisibilityResult_->colourResultPath.empty() && fs::exists(viewVisibilityResult_->colourResultPath)) {
+                const fs::path colourPath = outputPath.parent_path() / (outputPath.stem().string() + "_color.hdr");
+                fs::copy_file(viewVisibilityResult_->colourResultPath, colourPath, fs::copy_options::overwrite_existing);
+                saved += "\n" + colourPath.string();
+            }
+            showMessage("View visibility HDR saved:\n" + saved);
         } catch (const std::exception& e) {
             showMessage(std::string("Failed to save view visibility HDR: ") + e.what());
         }
@@ -8091,6 +8134,11 @@ private:
             showMessage("Step map export is available for HDR-VDP3 detail mode.");
             return;
         }
+        const bool ppdFromView = viewVisibilityPpdFromViewCheck_ && viewVisibilityPpdFromViewCheck_->checked();
+        if (ppdFromView && !(viewVisibilityResult_ && viewVisibilityResult_->pixelsPerDegreeFromView)) {
+            showMessage("Compute visibility first: the step maps use the PPD it took from VIEW.");
+            return;
+        }
 
         const auto folders = file_dialog(
             viewer_,
@@ -8107,7 +8155,8 @@ private:
             opts.referencePath = referencePath.string();
             opts.testPath = testPath.string();
             opts.maskPath = maskPath.string();
-            opts.pixelsPerDegree = ppdText.empty() ? 30.0 : std::stod(ppdText);
+            opts.pixelsPerDegree = ppdFromView ? viewVisibilityResult_->pixelsPerDegree
+                                               : (ppdText.empty() ? 30.0 : std::stod(ppdText));
             opts.sensitivityCorrection = sensitivityText.empty() ? -1.0 : std::stod(sensitivityText);
             const fs::path spectralPath = resolveViewVisibilitySpectralPath(spectralText);
             if (!spectralPath.empty()) {
@@ -8151,6 +8200,35 @@ private:
     void setViewVisibilitySummaryCaption(const std::string& message) {
         if (viewVisibilitySummaryLabel_) {
             viewVisibilitySummaryLabel_->set_caption(message);
+        }
+    }
+
+    // Detail-size table: one row per detail band, the detail size (half a period) and the contrast
+    // retention of A, RG and YV; "–" where the band holds under 1 % of the reference's response.
+    static std::string viewVisibilityDetailTableCaption(const CvvdpViewResult& colour) {
+        std::string text = "Detail size: A / RG / YV";
+        for (const CvvdpViewBand& band : colour.bands) {
+            if (band.baseBand || !(band.frequencyCpd > 0.0)) continue;
+            const double degrees = 0.5 / band.frequencyCpd;
+            const std::string size = degrees < 1.0 ? std::format("{:.1f}′", degrees * 60.0) : std::format("{:.1f}°", degrees);
+            std::string values;
+            for (size_t c = 0; c < 3; ++c) {
+                const double share = colour.referenceResponse[c] > 0.0 ? band.referenceResponse[c] / colour.referenceResponse[c] : 0.0;
+                const double retention = cvvdpContrastRetention(band.testResponse[c], band.referenceResponse[c]);
+                values += (c ? " / " : "") + ((share >= 0.01 && std::isfinite(retention)) ? std::format("{:.2f}", retention) : std::string("–"));
+            }
+            text += std::format("\n{} ({:.2g} cpd): {}", size, band.frequencyCpd, values);
+        }
+        return text;
+    }
+
+    void setViewVisibilityDetailTable(const std::string& caption) {
+        if (!viewVisibilityDetailTableLabel_) return;
+        const bool show = !caption.empty();
+        viewVisibilityDetailTableLabel_->set_caption(caption);
+        if (viewVisibilityDetailTableLabel_->visible() != show) {
+            viewVisibilityDetailTableLabel_->set_visible(show);
+            relayoutDesktopPanelsPreserveViewerUi();
         }
     }
 
@@ -8207,7 +8285,9 @@ private:
             opts.referencePath = referencePath.string();
             opts.testPath = testPath.string();
             opts.maskPath = maskPath.string();
-            opts.pixelsPerDegree = ppdText.empty() ? 30.0 : std::stod(ppdText);
+            opts.pixelsPerDegreeFromView = viewVisibilityPpdFromViewCheck_ && viewVisibilityPpdFromViewCheck_->checked();
+            opts.pixelsPerDegree = (opts.pixelsPerDegreeFromView || ppdText.empty()) ? 30.0 : std::stod(ppdText);
+            opts.colourMetrics = viewVisibilityColourCheck_ && viewVisibilityColourCheck_->checked();
             opts.sensitivityCorrection = sensitivityText.empty() ? -1.0 : std::stod(sensitivityText);
             const fs::path spectralPath = resolveViewVisibilitySpectralPath(spectralText);
             if (!spectralPath.empty()) {
@@ -8243,18 +8323,21 @@ private:
             viewVisibilityTask_.active = true;
         }
         const fs::path tempResultPath = viewVisibilityTempResultPath();
+        const fs::path tempColourPath = tempResultPath.parent_path() / (tempResultPath.stem().string() + "_color.hdr");
         setViewVisibilityStatusCaption("Computing view visibility...");
-        jobs_.start([this, opts, tempResultPath]() {
+        jobs_.start([this, opts, tempResultPath, tempColourPath]() {
             auto coreResult = std::make_shared<std::optional<ViewVisibilitySummaryResult>>();
             std::string error;
             try {
                 *coreResult = analyzeViewVisibilitySummary(opts);
                 writeViewVisibilityResultHdr(tempResultPath.string(), **coreResult);
+                if ((*coreResult)->hasColourMetrics)
+                    writeViewVisibilityColourHdr(tempColourPath.string(), **coreResult);
             } catch (const std::exception& e) {
                 error = e.what();
                 coreResult->reset();
             }
-            viewer_->scheduleToUiThread([this, coreResult, error, tempResultPath]() {
+            viewer_->scheduleToUiThread([this, coreResult, error, tempResultPath, tempColourPath]() {
                 {
                     std::lock_guard<std::mutex> lock{viewVisibilityTask_.mutex};
                     viewVisibilityTask_.active = false;
@@ -8267,12 +8350,14 @@ private:
                     );
                     return;
                 }
-                finishViewVisibilitySummary(**coreResult, tempResultPath);
+                finishViewVisibilitySummary(**coreResult, tempResultPath,
+                                            (*coreResult)->hasColourMetrics ? tempColourPath : fs::path());
             });
         });
     }
 
-    void finishViewVisibilitySummary(const ViewVisibilitySummaryResult& coreResult, const fs::path& tempResultPath) {
+    void finishViewVisibilitySummary(const ViewVisibilitySummaryResult& coreResult, const fs::path& tempResultPath,
+                                     const fs::path& colourResultPath) {
         {
             ViewVisibilityNativeResult result;
             result.viewSize = coreResult.viewSize;
@@ -8284,12 +8369,25 @@ private:
             result.detailLabel = coreResult.detailLabel;
             result.inputColor = coreResult.inputColor;
             result.resultPath = tempResultPath;
+            result.pixelsPerDegree = coreResult.pixelsPerDegree;
+            result.pixelsPerDegreeFromView = coreResult.pixelsPerDegreeFromView;
+            result.viewOffAxisDegrees = coreResult.viewOffAxisDegrees;
+            result.hasColourMetrics = coreResult.hasColourMetrics;
+            result.colourResultPath = colourResultPath;
+            if (coreResult.hasColourMetrics) {
+                const CvvdpViewResult& colour = coreResult.colour;
+                result.cvvdpJod = colour.jod;
+                for (size_t c = 0; c < 3; ++c)
+                    result.retention[c] = cvvdpContrastRetention(colour.testResponse[c], colour.referenceResponse[c]);
+                result.colourVisibilityRatio = colour.colourVisibilityRatio;
+                result.detailTable = viewVisibilityDetailTableCaption(colour);
+            }
             viewVisibilityResult_ = result;
 
             setViewVisibilityStatusCaption(
                 "View visibility result is ready. The final HDR map was written to cache and loaded on the canvas."
             );
-            setViewVisibilitySummaryCaption(std::format(
+            std::string summary = std::format(
                 "View size: {:L}\nReference baseline: {:.6f}\nVisibility ratio: {:.6f}\nQuality: {:.3f}\nDetail: {}\nInput color: {}",
                 viewVisibilityResult_->viewSize,
                 viewVisibilityResult_->referenceBaseline,
@@ -8297,7 +8395,22 @@ private:
                 viewVisibilityResult_->qualityScore,
                 viewVisibilityResult_->detailLabel,
                 viewVisibilityInputColorLabel()
-            ));
+            );
+            if (viewVisibilityResult_->pixelsPerDegreeFromView) {
+                summary += std::format("\nPPD from VIEW: {:.2f} ({:.1f}° off axis)",
+                    viewVisibilityResult_->pixelsPerDegree, viewVisibilityResult_->viewOffAxisDegrees);
+                if (viewVisibilityPpdBox_)
+                    viewVisibilityPpdBox_->set_value(std::format("{:.2f}", viewVisibilityResult_->pixelsPerDegree));
+            }
+            if (viewVisibilityResult_->hasColourMetrics) {
+                const auto r = [](double v) { return std::isfinite(v) ? std::format("{:.3f}", v) : std::string("--"); };
+                summary += std::format("\nColour visibility: {:.6f}\nRetention A / RG / YV: {} / {} / {}\nColorVideoVDP: {:.3f} JOD",
+                    viewVisibilityResult_->colourVisibilityRatio, r(viewVisibilityResult_->retention[0]),
+                    r(viewVisibilityResult_->retention[1]), r(viewVisibilityResult_->retention[2]),
+                    viewVisibilityResult_->cvvdpJod);
+            }
+            setViewVisibilitySummaryCaption(summary);
+            setViewVisibilityDetailTable(viewVisibilityResult_->detailTable);
             applyViewVisibilityResultDisplay(false, true);
             updateContextStripUi();
         }
@@ -8415,6 +8528,23 @@ private:
         viewVisibilityPpdBox_->set_value("30");
         viewVisibilityPpdBox_->set_fixed_size({kInspectorContentWidth - kInspectorRowLabelWidth - 8, kInspectorRowHeight});
         viewVisibilityPpdBox_->set_units("px/\u00b0");
+        auto checkRow = [&](const std::string& caption, const std::string& tooltip) {
+            auto* check = new InspectorCheckBox(content, caption);
+            check->set_fixed_width(kInspectorContentWidth);
+            check->set_fixed_height(kInspectorRowHeight);
+            check->set_font_size(13);
+            check->set_tooltip(tooltip);
+            return check;
+        };
+        viewVisibilityPpdFromViewCheck_ = checkRow("PPD from VIEW (mask centre)",
+            "Take the pixels per degree from the reference's VIEW (perspective, -vtv) at the white mask's centre "
+            "of mass: the geometric mean of the radial and tangential PPD there. The PPD box shows the value "
+            "used after computing.");
+        viewVisibilityPpdFromViewCheck_->set_callback([this](bool on) {
+            if (viewVisibilityPpdBox_) viewVisibilityPpdBox_->set_enabled(!on);
+            resetViewVisibilityResult();
+            setViewVisibilityStatusCaption(on ? "PPD will be taken from VIEW" : "PPD from the box");
+        });
         viewVisibilitySensitivityBox_ = smallTextBox(row("Sensitivity"), "-1.0");
         viewVisibilitySensitivityBox_->set_value("-1.0");
         viewVisibilitySensitivityBox_->set_fixed_size({kInspectorContentWidth - kInspectorRowLabelWidth - 8, kInspectorRowHeight});
@@ -8423,7 +8553,16 @@ private:
             resetViewVisibilityResult();
             setViewVisibilityStatusCaption("Output detail changed");
         });
-        viewVisibilityResultMapCombo_ = combo("Show map", {"RGB", "Visibility", "Test contrast", "Reference contrast"}, 1);
+        viewVisibilityColourCheck_ = checkRow("Colour metrics (ColorVideoVDP)",
+            "Adds ColorVideoVDP results: contrast retention of the achromatic (A), red-green (RG) and "
+            "yellow-violet (YV) channels inside the mask, the colour visibility ratio, ColorVideoVDP's JOD, a "
+            "detail-size table and colour maps. The other results do not change.");
+        viewVisibilityColourCheck_->set_callback([this](bool) {
+            resetViewVisibilityResult();
+            setViewVisibilityStatusCaption("Colour metrics changed");
+        });
+        viewVisibilityResultMapCombo_ = combo("Show map", {"RGB", "Visibility", "Test contrast", "Reference contrast",
+            "Colour visibility", "Colour test contrast", "Colour reference contrast"}, 1);
         viewVisibilityResultMapCombo_->set_callback([this](int) {
             if (viewVisibilityResult_) applyViewVisibilityResultDisplay(false);
         });
@@ -8488,6 +8627,11 @@ private:
         viewVisibilitySummaryLabel_ = new InspectorKeyValueSummary(content,
             "View size: --\nReference baseline: --\nVisibility ratio: --\nQuality: --\nInput color: --");
         viewVisibilitySummaryLabel_->set_fixed_width(kInspectorContentWidth);
+        auto* detailTable = new InspectorKeyValueSummary(content, "");
+        detailTable->setHeadlineKeys({});
+        detailTable->set_fixed_width(kInspectorContentWidth);
+        detailTable->set_visible(false);
+        viewVisibilityDetailTableLabel_ = detailTable;
         auto* exports = new Widget(content);
         exports->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
         auto* saveResult = new Button(exports, "Export HDR");
@@ -26011,6 +26155,9 @@ private:
     ComboBox* viewVisibilityDetailCombo_ = nullptr;
     ComboBox* viewVisibilityResultMapCombo_ = nullptr;
     ComboBox* viewVisibilityMetricCombo_ = nullptr;
+    CheckBox* viewVisibilityPpdFromViewCheck_ = nullptr;
+    CheckBox* viewVisibilityColourCheck_ = nullptr;
+    Label* viewVisibilityDetailTableLabel_ = nullptr;
     Button* viewVisibilityLoadPairButton_ = nullptr;
     Button* viewVisibilityClearPairButton_ = nullptr;
     Button* viewVisibilityComputeButton_ = nullptr;
@@ -26446,6 +26593,15 @@ private:
         std::string detailLabel;
         std::string inputColor;
         fs::path resultPath;
+        double pixelsPerDegree = 0.0;
+        bool pixelsPerDegreeFromView = false;
+        double viewOffAxisDegrees = 0.0;
+        bool hasColourMetrics = false;
+        double cvvdpJod = 0.0;
+        std::array<double, 3> retention{};
+        double colourVisibilityRatio = 0.0;
+        std::string detailTable;   // caption of the detail-size table
+        fs::path colourResultPath;
     };
     std::optional<PendingViewVisibilityPair> pendingViewVisibilityPair_;
     bool activatingViewVisibilityPair_ = false;

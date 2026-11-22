@@ -89,6 +89,8 @@ COMPONENTS = [
      ["assets/license-notices/radiance-license.txt"]),
     ("HDR-VDP 3", "3.0.7 (View Visibility port and spectral data)", "BSD-3-Clause", GUI + "; " + CLI + "; " + RES + "/hdrvdp3",
      ["assets/license-notices/hdrvdp3-license.txt", "assets/hdrvdp3-data/README.txt"]),
+    ("ColorVideoVDP", "commit 4203357 (View Visibility colour port and CSF table)", "MIT", GUI + "; " + CLI,
+     ["assets/license-notices/cvvdp-license.txt"]),
     ("matlabPyrTools (convolve.c, edges.c)", "vendored in vendor/hdrvdp-mex", "MIT", GUI + "; " + CLI,
      ["head:vendor/hdrvdp-mex/convolve.c:19", "text:PYRTOOLS_MIT"]),
     ("NLopt SLSQP", "vendored in mergehdr/third_party/nlopt_slsqp", "BSD-3-Clause", CLI,

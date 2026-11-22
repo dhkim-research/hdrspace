@@ -8,3 +8,5 @@ evalglare-license.txt  The Evalglare Software License, Version 3.0x, as printed 
                        the top of src/util/evalglare.c (EVALGLARE V3.06) in Radiance.
 hdrvdp3-license.txt    license.txt of HDR-VDP 3.0.7 (Rafal Mantiuk, Displays and
                        Graphics Ltd).
+cvvdp-license.txt      LICENSE of ColorVideoVDP (MIT, Graphics and Displays group,
+                       2024), commit 4203357.

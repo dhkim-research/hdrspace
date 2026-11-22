@@ -30,6 +30,7 @@ hdrmerge                                                GPL-3.0  [merge code in 
 evalglare                                               Evalglare Software License 3.0x  [glare analysis (C++ re-implementation); original in Contents/Resources/radiance]  -> evalglare.txt
 Radiance                                                Radiance Software License 2.0  [Contents/Resources/radiance]  -> radiance.txt
 HDR-VDP 3                                               BSD-3-Clause  [3.0.7 (View Visibility port and spectral data)]  -> hdr-vdp-3.txt
+ColorVideoVDP                                           MIT  [commit 4203357 (View Visibility colour port and CSF table)]  -> colorvideovdp.txt
 matlabPyrTools (convolve.c, edges.c)                    MIT  [vendored in vendor/hdrvdp-mex]  -> matlabpyrtools-convolve-c-edges-c.txt
 NLopt SLSQP                                             BSD-3-Clause  [vendored in mergehdr/third_party/nlopt_slsqp]  -> nlopt-slsqp.txt
 NanoGUI                                                 BSD-3-Clause  [vendored]  -> nanogui.txt

@@ -4693,7 +4693,8 @@ std::string viewVisibilityHelp(const std::string &command) {
     oss << "  -test, --test PATH         Test HDR.\n";
     oss << "  -mask, --mask PATH         White mask HDR. If omitted, use the full view.\n";
     oss << "  -o, --output PATH          Output HDR path.\n";
-    oss << "  --ppd FLOAT                Pixels per degree. Default: 30.\n";
+    oss << "  --ppd FLOAT|auto           Pixels per degree. Default: 30. auto: from the reference's\n";
+    oss << "                             VIEW (perspective, -vtv) at the mask's centre of mass.\n";
     oss << "  --sensitivity FLOAT        Sensitivity correction. Default: -1.\n";
     oss << "  --spectral-emission PATH   Spectral emission CSV. Default: OLED profile.\n";
     oss << "                             srgb-mallett2019-d65: built-in Mallett & Yuksel (2019)\n";
@@ -4706,12 +4707,19 @@ std::string viewVisibilityHelp(const std::string &command) {
     oss << "  --input-color TEXT         rad, srgb, xyz (Radiance units), or xyz-cdm2 (XYZ already in cd/m2).\n";
     oss << "                             Values are multiplied by 179 (not for xyz-cdm2) and divided by EXPOSURE.\n";
     oss << "                             Default: rad.\n";
+    oss << "  --color-metrics            Add the ColorVideoVDP results: contrast retention of A, RG\n";
+    oss << "                             and YV, colour visibility ratio, ColorVideoVDP JOD, a\n";
+    oss << "                             detail-size table, and OUTPUT_color.hdr with the colour maps.\n";
     oss << "  --debug-dir PATH           Write the intermediate maps to this folder.\n";
     oss << "  --help                     Show this help.\n\n";
     oss << "Output HDR channels:\n";
     oss << "  R = test contrast\n";
     oss << "  G = visibility\n";
     oss << "  B = reference contrast\n";
+    oss << "Colour HDR channels (--color-metrics):\n";
+    oss << "  R = colour test contrast\n";
+    oss << "  G = colour visibility\n";
+    oss << "  B = colour reference contrast\n";
     return oss.str();
 }
 
@@ -5298,6 +5306,7 @@ ViewVisibilityCliOptions parseViewVisibilityOptions(const std::vector<std::strin
     std::string inputColor = "rad";
     std::string cones = "smith-pokorny";
     std::string xyzToDisplay = "direct";
+    std::string ppd = "30";
     desc.add_options()
         ("help", "help")
         ("version", "version")
@@ -5308,9 +5317,10 @@ ViewVisibilityCliOptions parseViewVisibilityOptions(const std::vector<std::strin
         ("test", po::value<std::string>(&opts.analysis.testPath), "test")
         ("mask", po::value<std::string>(&opts.analysis.maskPath), "mask")
         ("output,o", po::value<std::string>(&opts.outputPath), "output")
-        ("ppd", po::value<double>(&opts.analysis.pixelsPerDegree)->default_value(30.0), "pixels per degree")
+        ("ppd", po::value<std::string>(&ppd)->default_value("30"), "pixels per degree")
         ("sensitivity", po::value<double>(&opts.analysis.sensitivityCorrection)->default_value(-1.0), "sensitivity correction")
         ("spectral-emission", po::value<std::string>(&opts.analysis.spectralEmissionPath), "spectral emission")
+        ("color-metrics", po::bool_switch(&opts.analysis.colourMetrics), "ColorVideoVDP colour metrics")
         ("cone-fundamentals", po::value<std::string>(&cones)->default_value("smith-pokorny"), "cone fundamentals")
         ("xyz-to-display", po::value<std::string>(&xyzToDisplay)->default_value("direct"), "xyz to display")
         ("detail", po::value<std::string>(&detail)->default_value("hdrvdp3"), "detail mode")
@@ -5328,6 +5338,18 @@ ViewVisibilityCliOptions parseViewVisibilityOptions(const std::vector<std::strin
 
     opts.help = vm.count("help") != 0;
     opts.writeDebugDump = !opts.debugDir.empty();
+    if (ppd == "auto") {
+        opts.analysis.pixelsPerDegreeFromView = true;
+    } else {
+        size_t used = 0;
+        try {
+            opts.analysis.pixelsPerDegree = std::stod(ppd, &used);
+        } catch (const std::exception &) {
+            used = 0;
+        }
+        if (used == 0 || used != ppd.size())
+            throw std::runtime_error("view_visibility --ppd must be a number or auto.");
+    }
     opts.analysis.detailMode = parseViewVisibilityDetailMode(detail);
     opts.analysis.inputColor = parseViewVisibilityInputColor(inputColor);
     opts.analysis.coneFundamentals = parseHdrvdpConeFundamentals(cones);
@@ -5640,7 +5662,7 @@ void validateViewVisibilityOptions(const ViewVisibilityCliOptions &opts) {
         throw std::runtime_error("Test HDR not found: " + opts.analysis.testPath);
     if (!opts.analysis.maskPath.empty() && !fileExists(opts.analysis.maskPath))
         throw std::runtime_error("Mask HDR not found: " + opts.analysis.maskPath);
-    if (!(opts.analysis.pixelsPerDegree > 0.0))
+    if (!opts.analysis.pixelsPerDegreeFromView && !(opts.analysis.pixelsPerDegree > 0.0))
         throw std::runtime_error("view_visibility --ppd must be positive.");
     if (!opts.outputPath.empty() && lowerExtension(opts.outputPath) != ".hdr" && lowerExtension(opts.outputPath) != ".pic")
         throw std::runtime_error("view_visibility output must be .hdr or .pic.");
@@ -6389,9 +6411,20 @@ int printViewVisibility(const ViewVisibilityCliOptions &opts) {
         }
 
         const ViewVisibilitySummaryResult result = analyzeViewVisibilitySummary(resolved.analysis);
-        if (resolved.writeDebugDump)
-            writeViewVisibilityDebugDump(resolved.analysis, resolved.debugDir);
+        if (resolved.writeDebugDump) {
+            ViewVisibilitySummaryOptions dumpOptions = resolved.analysis;
+            dumpOptions.pixelsPerDegree = result.pixelsPerDegree;
+            dumpOptions.pixelsPerDegreeFromView = false;
+            writeViewVisibilityDebugDump(dumpOptions, resolved.debugDir);
+        }
         writeViewVisibilityResultHdr(resolved.outputPath, result);
+        std::string colourOutputPath;
+        if (result.hasColourMetrics) {
+            const fs::path outputPath(resolved.outputPath);
+            colourOutputPath = (outputPath.parent_path() /
+                (outputPath.stem().string() + "_color" + outputPath.extension().string())).string();
+            writeViewVisibilityColourHdr(colourOutputPath, result);
+        }
 
         std::cout << std::fixed << std::setprecision(12);
         std::cout << "detail\t" << result.detailLabel << "\n";
@@ -6407,6 +6440,44 @@ int printViewVisibility(const ViewVisibilityCliOptions &opts) {
         std::cout << "visibility\t" << result.visibilityRatio << "\n";
         std::cout << "quality\t" << result.qualityScore << "\n";
         std::cout << "output\t" << resolved.outputPath << "\n";
+        // Printed only with the options that produce them, so that the default output is unchanged.
+        if (result.pixelsPerDegreeFromView) {
+            std::cout << "ppd\t" << result.pixelsPerDegree << "\n";
+            std::cout << "ppd_radial\t" << result.viewPpdRadial << "\n";
+            std::cout << "ppd_tangential\t" << result.viewPpdTangential << "\n";
+            std::cout << "mask_centre_off_axis_deg\t" << result.viewOffAxisDegrees << "\n";
+        }
+        if (result.hasColourMetrics) {
+            const CvvdpViewResult &colour = result.colour;
+            const char *channel[3] = {"a", "rg", "yv"};
+            std::cout << "cvvdp_jod\t" << colour.jod << "\n";
+            for (size_t c = 0; c < 3; ++c)
+                std::cout << "retention_" << channel[c] << "\t"
+                          << cvvdpContrastRetention(colour.testResponse[c], colour.referenceResponse[c]) << "\n";
+            std::cout << "color_visibility\t" << colour.colourVisibilityRatio << "\n";
+            std::cout << "color_output\t" << colourOutputPath << "\n";
+            // One line per detail band: frequency, detail size (half a period), and per channel the
+            // band's share of the reference response inside the mask and the retention in the band.
+            std::cout << "detail_band_columns\tcpd\tdetail_deg\tshare_a\tretention_a\tshare_rg\tretention_rg\tshare_yv\tretention_yv\n";
+            for (const CvvdpViewBand &band : colour.bands) {
+                if (band.baseBand)
+                    continue;
+                std::cout << "detail_band\t" << std::setprecision(4) << band.frequencyCpd << "\t"
+                          << std::setprecision(5) << 0.5 / band.frequencyCpd;
+                for (size_t c = 0; c < 3; ++c) {
+                    const double share = colour.referenceResponse[c] > 0.0
+                        ? band.referenceResponse[c] / colour.referenceResponse[c] : 0.0;
+                    std::cout << "\t" << std::setprecision(4) << share << "\t"
+                              << cvvdpContrastRetention(band.testResponse[c], band.referenceResponse[c]);
+                }
+                std::cout << "\n";
+            }
+            // ColorVideoVDP's quality per band and channel (its distogram), whole picture; base band last.
+            std::cout << std::setprecision(12) << "cvvdp_band_columns\tcpd\tq_a\tq_rg\tq_yv\n";
+            for (const CvvdpViewBand &band : colour.bands)
+                std::cout << "cvvdp_band\t" << band.frequencyCpd << "\t" << band.qualityPerChannel[0] << "\t"
+                          << band.qualityPerChannel[1] << "\t" << band.qualityPerChannel[2] << "\n";
+        }
     } catch (...) {
         if (!implicitMaskPath.empty())
             removeTree(fs::path(implicitMaskPath).parent_path());

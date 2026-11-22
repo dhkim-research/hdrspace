@@ -124,6 +124,7 @@ add_executable(mergehdr
   camera_detect.cpp
   colorcalibrate.cpp
   chartcells.cpp
+  cvvdp_view.cpp
   glareeval.cpp
   hdrimage.cpp
   shadowband.cpp

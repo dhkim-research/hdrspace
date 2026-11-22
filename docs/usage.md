@@ -162,6 +162,47 @@ The result is a **Visibility ratio** and a **Quality** score. The tabs above the
 between Reference, Test, Mask, Difference and the Result map. **Export HDR** and **Export step
 maps** save the maps for use elsewhere.
 
+### PPD from VIEW
+
+**PPD from VIEW (mask centre)** takes the pixels per degree from the reference's `VIEW=` line
+instead of the PPD box. It needs a perspective view (`-vtv`). In a perspective picture the PPD
+grows away from the centre, so the value is taken at the white mask's centre of mass. It is the
+geometric mean of the radial and tangential PPD there, the PPD of a square pixel with the same
+solid angle. For a picture 4000 pixels wide with a 100° view, the centre has 29 PPD and a point
+45° off axis about 49. After computing, the PPD box shows the value used.
+
+### Colour metrics (ColorVideoVDP)
+
+**Colour metrics (ColorVideoVDP)** adds results from the colour stages of ColorVideoVDP
+(Mantiuk et al. 2024), ported to C++. ColorVideoVDP splits the picture into an achromatic
+channel (A) and two colour-opponent channels, red-green (RG) and yellow-violet (YV). It compares
+them band by band with a contrast sensitivity function and contrast masking. It has no rods, eye
+optics or age, unlike the HDR-VDP 3 stages above. The two complement each other: HDR-VDP 3 tells
+how much detail stays visible, ColorVideoVDP how much colour does.
+
+- **Retention A / RG / YV**: how much of the reference's visible contrast the test keeps inside
+  the mask, per channel. 1 means the same and 0.5 half the contrast. Above 1, the test has more
+  visible contrast, for example from noise. Each picture's contrast sensitivity is taken at its
+  own luminance. A darker test (dark glass, a fabric) therefore loses visible contrast even when
+  its relative contrast is unchanged.
+- **Colour visibility**: the Visibility ratio for colour. It is the share of the reference's
+  detectable colour contrast where the test shows no detectable colour difference. A colour
+  shift of the whole view, as from tinted glass, counts. ColorVideoVDP gives no probability per
+  pixel, so this uses HDR-VDP 3's psychometric function on ColorVideoVDP's contrasts, per pixel
+  and without spatial pooling. It reacts more strongly than the Visibility ratio: a 2 % tint
+  already gives about 0.4. Compare it between tests, not with the Visibility ratio.
+- **ColorVideoVDP**: the quality of the whole picture in JOD, as pycvvdp computes it. 10 means
+  no visible difference.
+- **Detail size** table: one row per band of the contrast pyramid. The detail size is half a
+  period, 1/(2 × cpd). Each row gives the retention of A, RG and YV in that band. A dash marks a
+  band that holds under 1 % of the reference's visible contrast in that channel.
+
+**Show map** then also offers Colour visibility, Colour test contrast and Colour reference
+contrast. They come from a second file, which **Export HDR** saves as `NAME_color.hdr`
+(R colour test contrast, G colour visibility, B colour reference contrast). With both options
+off, every result is the same as before. On the command line the options are `--ppd auto` and
+`--color-metrics` of `mergehdr view_visibility`.
+
 ---
 
 ## Other tools

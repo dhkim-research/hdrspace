@@ -1,6 +1,7 @@
 #ifndef MERGEHDR_GLAREEVAL_H
 #define MERGEHDR_GLAREEVAL_H
 
+#include "cvvdp_view.h"
 #include "hdrimage.h"
 
 #include <array>
@@ -271,6 +272,12 @@ struct ViewVisibilitySummaryOptions {
     XyzToDisplay xyzToDisplay = XyzToDisplay::Direct;
     DetailMode detailMode = DetailMode::HdrvdpSubset;
     InputColor inputColor = InputColor::Rad;
+    // Adds the ColorVideoVDP results (contrast retention per channel, colour visibility ratio,
+    // detail-size table, colour maps). Off by default; the other results do not change with it.
+    bool colourMetrics = false;
+    // Takes the pixels per degree from the reference's VIEW (perspective, -vtv) at the mask's
+    // centre of mass instead of pixelsPerDegree.
+    bool pixelsPerDegreeFromView = false;
 };
 
 struct ViewVisibilitySummaryResult {
@@ -291,6 +298,13 @@ struct ViewVisibilitySummaryResult {
     std::vector<float> testContrastMap;
     std::vector<float> visibilityMap;
     std::vector<float> referenceContrastMap;
+    double pixelsPerDegree = 0.0;     // the value used
+    bool pixelsPerDegreeFromView = false;
+    double viewPpdRadial = 0.0;       // from VIEW: across and along the line from the view axis
+    double viewPpdTangential = 0.0;   // at the mask centre (the value used is their geometric mean)
+    double viewOffAxisDegrees = 0.0;  // angle of the mask centre from the view axis
+    bool hasColourMetrics = false;
+    CvvdpViewResult colour;
 };
 
 enum class PerceptualMapKind {
@@ -349,6 +363,8 @@ HdrLuminanceEvaluator resolveHdrLuminanceEvaluator(const HdrImage &image);
 HdrLuminanceEvaluator resolveHeaderLuminanceEvaluator(const std::vector<std::string> &rawHeaderLines);
 double evaluateHdrLuminance(const HdrImage &image, size_t x, size_t y, const HdrLuminanceEvaluator &evaluator);
 void writeViewVisibilityResultHdr(const std::string &path, const ViewVisibilitySummaryResult &result);
+// R = colour test contrast, G = colour visibility, B = colour reference contrast (needs colourMetrics).
+void writeViewVisibilityColourHdr(const std::string &path, const ViewVisibilitySummaryResult &result);
 void writePerceptualMapHdr(const std::string &path, const PerceptualMapResult &result);
 void writeViewVisibilityDebugDump(const ViewVisibilitySummaryOptions &opts, const std::string &outDir);
 std::string formatEvalGlare(const EvalGlareAnalysisResult &result, bool detailed, bool simple);

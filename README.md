@@ -99,7 +99,9 @@ luminance meter before relying on absolute values.
   responses as in HDR-VDP 3 (a display's emission spectra, Smith-Pokorny cones). Options bring
   this up to date: CIE 2006 cones (Stockman & Sharpe, as in ColorVideoVDP), smooth sRGB
   primaries with a D65 white (Mallett & Yuksel 2019), and HDR-VDP 3's XYZ-to-display
-  conversion in the contrast step.
+  conversion in the contrast step. Another option adds colour results from ColorVideoVDP:
+  contrast retention per channel, a colour visibility ratio and a detail-size table. The pixels
+  per degree can come from the `VIEW` header at the mask centre.
 - **Perceptual maps**: cone and rod response, local adaptation, detectable contrast and
   equivalent luminance, with pixels per degree read from the `VIEW` header and the same
   colour options.
@@ -120,7 +122,7 @@ luminance meter before relying on absolute values.
 | [hdrmerge](https://github.com/wjakob/hdrmerge) (Wenzel Jakob) | GPL-3.0 | Used for the fast merge path. |
 | evalglare (J. Wienold, Fraunhofer ISE / EPFL) | Evalglare License 3.0 | Ported to C++; angles in degrees; equivalent-luminance and local-only modes added. This software uses a modified version of the source code of evalglare. |
 | [HDR-VDP 3](https://sourceforge.net/projects/hdrvdp/) (Rafał Mantiuk) | BSD-3-Clause | Visibility and detectable-contrast stages ported from MATLAB to C++. |
-| [ColorVideoVDP](https://github.com/gfxdisp/ColorVideoVDP) (Mantiuk et al.) | MIT | Its use of the CIE 2006 cone fundamentals and their L, M, S weights, offered as an option. |
+| [ColorVideoVDP](https://github.com/gfxdisp/ColorVideoVDP) (Mantiuk et al.) | MIT | Colour stages (DKL contrast pyramid, castleCSF table, masking, pooling) ported from Python to C++ for the View Visibility colour metrics. Its use of the CIE 2006 cone fundamentals and their L, M, S weights, offered as an option. |
 | CIE 2006 cone fundamentals (Stockman & Sharpe 2000), [CVRL](http://www.cvrl.org) | Public research data | The 2-deg table (linss2_10e_1) compiled in for the CIE 2006 option. |
 | sRGB spectral primaries (Mallett & Yuksel 2019), as tabulated in [colour-science](https://www.colour-science.org) | BSD-3-Clause (colour-science) | Compiled in and multiplied by CIE D65 as a display-spectrum option. |
 | [Radiance](https://www.radiance-online.org/) (LBNL) | Radiance License 2.0 | Command-line tools bundled for `pcond` and rendering. |

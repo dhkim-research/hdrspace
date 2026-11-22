@@ -9611,8 +9611,71 @@ PerceptualMapResult analyzePerceptualMap(const PerceptualMapOptions &opts, Perce
     return result;
 }
 
-ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySummaryOptions &opts) {
+namespace {
+
+struct ViewVisibilityPpdEstimate {
+    double ppd = 0.0;
+    double radial = 0.0;
+    double tangential = 0.0;
+    double offAxisDegrees = 0.0;
+};
+
+// Pixels per degree of a perspective (-vtv) picture at the mask's centre of mass. With the image
+// plane at f pixels from the eye, a point r f from the axis is seen at atan(r) from it; one degree
+// then spans f (1 + r^2) pi/180 pixels along the line from the axis (radial) and f sqrt(1 + r^2)
+// pi/180 across it (tangential). Their geometric mean is the PPD of a square pixel of the same
+// solid angle.
+ViewVisibilityPpdEstimate estimateViewVisibilityPpd(const HdrImage &image, const std::vector<double> &maskWeights) {
+    using namespace eg;
+    const PictHeader h = parsePictHeader(image);
+    if (h.viewLines == 0)
+        throw std::runtime_error("PPD from VIEW: the reference header has no VIEW= line.");
+    if (h.invalidExposure)
+        throw std::runtime_error("PPD from VIEW: the reference header has an EXPOSURE line with a tab, which stops the header reading.");
+    if (h.viewError)
+        throw std::runtime_error(std::string("PPD from VIEW: the reference's view is not valid (") + h.viewError + ").");
+    if (h.view.type != VT_PER)
+        throw std::runtime_error("PPD from VIEW needs a perspective view (-vtv) in the reference header.");
+    if (image.radianceOrientation != kRadiancePixStandard)
+        throw std::runtime_error("PPD from VIEW: the reference is not stored in the standard orientation (-Y h +X w).");
+    const double W = static_cast<double>(image.width);
+    const double H = static_cast<double>(image.height);
+    double weight = 0.0;
+    double sumX = 0.0;
+    double sumY = 0.0;
+    for (size_t y = 0; y < image.height; ++y) {
+        for (size_t x = 0; x < image.width; ++x) {
+            const double m = maskWeights[y * image.width + x];
+            if (!(m > 0.0))
+                continue;
+            weight += m;
+            sumX += m * (static_cast<double>(x) + 0.5);
+            sumY += m * (static_cast<double>(y) + 0.5);
+        }
+    }
+    const double cx = weight > 0.0 ? sumX / weight : 0.5 * W;
+    const double cy = weight > 0.0 ? sumY / weight : 0.5 * H;
+    // viewray(): x = pixel / width + hoff - 0.5 (rows counted from the bottom), times 2 tan(size / 2).
+    const double tanH = std::tan(h.view.horiz * PI / 360.0);
+    const double tanV = std::tan(h.view.vert * PI / 360.0);
+    const double u = (cx / W + h.view.hoff - 0.5) * 2.0 * tanH;
+    const double v = ((H - cy) / H + h.view.voff - 0.5) * 2.0 * tanV;
+    const double focal = std::sqrt((W / (2.0 * tanH)) * (H / (2.0 * tanV)));
+    const double r2 = u * u + v * v;
+    ViewVisibilityPpdEstimate estimate;
+    estimate.radial = focal * (1.0 + r2) * PI / 180.0;
+    estimate.tangential = focal * std::sqrt(1.0 + r2) * PI / 180.0;
+    estimate.ppd = std::sqrt(estimate.radial * estimate.tangential);
+    estimate.offAxisDegrees = std::atan(std::sqrt(r2)) * 180.0 / PI;
+    return estimate;
+}
+
+}  // namespace
+
+ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySummaryOptions &requested) {
     std::lock_guard<std::recursive_mutex> engineLock(hdrvdpEngineMutex());
+    // A copy: with pixelsPerDegreeFromView the pixels per degree is replaced by the VIEW estimate.
+    ViewVisibilitySummaryOptions opts = requested;
     if (opts.referencePath.empty() || opts.testPath.empty())
         throw std::runtime_error("Choose both reference and test HDR images first.");
     if (opts.maskPath.empty())
@@ -9637,7 +9700,9 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
         "|sens=" + formatCacheDouble(opts.sensitivityCorrection) +
         "|emission=" + opts.spectralEmissionPath +
         "|cones=" + std::string(hdrvdpConeFundamentalsLabel(opts.coneFundamentals)) +
-        "|xyz=" + std::string(hdrvdpXyzToDisplayLabel(opts.xyzToDisplay));
+        "|xyz=" + std::string(hdrvdpXyzToDisplayLabel(opts.xyzToDisplay)) +
+        std::string(opts.colourMetrics ? "|colour=1" : "") +
+        std::string(opts.pixelsPerDegreeFromView ? "|ppd=view" : "");
     auto cachedResultIt = sResultCache.find(resultKey);
     if (cachedResultIt != sResultCache.end() &&
         cachedResultIt->second.referenceMtime == referenceMtime &&
@@ -9691,6 +9756,15 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
     }
     mask = HdrImage();
     maskForIntegrate = HdrImage();
+    if (opts.pixelsPerDegreeFromView) {
+        const ViewVisibilityPpdEstimate estimate = estimateViewVisibilityPpd(reference, maskValues);
+        opts.pixelsPerDegree = estimate.ppd;
+        result.pixelsPerDegreeFromView = true;
+        result.viewPpdRadial = estimate.radial;
+        result.viewPpdTangential = estimate.tangential;
+        result.viewOffAxisDegrees = estimate.offAxisDegrees;
+    }
+    result.pixelsPerDegree = opts.pixelsPerDegree;
 
     if (opts.detailMode == ViewVisibilitySummaryOptions::DetailMode::ContrastProxy) {
         std::vector<double> refLuminance(pixelCount, 0.0);
@@ -9919,6 +9993,30 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
 
     result.referenceBaseline = result.referenceTotal / std::max(result.viewSize, 1e-9);
     result.visibilityRatio = result.visibilityTotal / std::max(result.referenceTotal, 1e-9);
+    if (opts.colourMetrics) {
+        // The same XYZ (cd/m^2) as the HDR-VDP 3 stages read; see cvvdp_view.h.
+        const double refInputScale = viewVisibilityInputScale(reference, opts.inputColor);
+        const double testInputScale = viewVisibilityInputScale(test, opts.inputColor);
+        std::vector<float> referenceXyz(pixelCount * 3, 0.0f);
+        std::vector<float> testXyz(pixelCount * 3, 0.0f);
+        #if defined(_OPENMP)
+        #pragma omp parallel for schedule(static)
+        #endif
+        for (long long i = 0; i < static_cast<long long>(pixelCount); ++i) {
+            const size_t idx = static_cast<size_t>(i);
+            const Vec3d r = viewVisibilityInputXyzAt(reference, idx, opts.inputColor, refInputScale);
+            const Vec3d t = viewVisibilityInputXyzAt(test, idx, opts.inputColor, testInputScale);
+            referenceXyz[idx * 3 + 0] = static_cast<float>(r.x);
+            referenceXyz[idx * 3 + 1] = static_cast<float>(r.y);
+            referenceXyz[idx * 3 + 2] = static_cast<float>(r.z);
+            testXyz[idx * 3 + 0] = static_cast<float>(t.x);
+            testXyz[idx * 3 + 1] = static_cast<float>(t.y);
+            testXyz[idx * 3 + 2] = static_cast<float>(t.z);
+        }
+        result.colour = computeCvvdpView(referenceXyz, testXyz, maskValues, reference.width, reference.height,
+                                         opts.pixelsPerDegree);
+        result.hasColourMetrics = true;
+    }
     CachedViewVisibilityResultEntry cacheEntry;
     cacheEntry.referenceMtime = referenceMtime;
     cacheEntry.testMtime = testMtime;
@@ -9928,6 +10026,29 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
     sResultStore.touch(resultKey);
     return result;
 }
+
+namespace {
+
+// Header lines with the ColorVideoVDP results: JOD, contrast retention per channel, colour ratio.
+std::vector<std::string> viewVisibilityColourHeaderLines(const ViewVisibilitySummaryResult &result) {
+    std::vector<std::string> lines;
+    std::ostringstream jod;
+    jod << std::fixed << std::setprecision(6) << result.colour.jod;
+    lines.push_back("MERGEHDR_VIEWVIS_CVVDP_JOD= " + jod.str());
+    std::ostringstream retention;
+    retention << std::fixed << std::setprecision(6);
+    const char *names[3] = {"A", "RG", "YV"};
+    for (size_t c = 0; c < 3; ++c)
+        retention << (c ? " " : "") << names[c] << " "
+                  << cvvdpContrastRetention(result.colour.testResponse[c], result.colour.referenceResponse[c]);
+    lines.push_back("MERGEHDR_VIEWVIS_RETENTION= " + retention.str());
+    std::ostringstream ratio;
+    ratio << std::fixed << std::setprecision(9) << result.colour.colourVisibilityRatio;
+    lines.push_back("MERGEHDR_VIEWVIS_COLOUR_RATIO= " + ratio.str());
+    return lines;
+}
+
+}  // namespace
 
 void writeViewVisibilityResultHdr(const std::string &path, const ViewVisibilitySummaryResult &result) {
     if (result.width == 0 || result.height == 0) {
@@ -9979,6 +10100,47 @@ void writeViewVisibilityResultHdr(const std::string &path, const ViewVisibilityS
         headerLines.push_back("MERGEHDR_VIEWVIS_Q= " + oss.str());
     }
 
+    // Written only with the options that produce them, so that other results keep their header.
+    if (result.pixelsPerDegreeFromView) {
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(6) << result.pixelsPerDegree;
+        headerLines.push_back("MERGEHDR_VIEWVIS_PPD_FROM_VIEW= " + oss.str());
+    }
+    if (result.hasColourMetrics) {
+        for (const std::string &line : viewVisibilityColourHeaderLines(result))
+            headerLines.push_back(line);
+    }
+
+    writeRadianceHDRRounded(path, image, headerLines, false, true);
+}
+
+void writeViewVisibilityColourHdr(const std::string &path, const ViewVisibilitySummaryResult &result) {
+    const size_t pixelCount = result.width * result.height;
+    if (!result.hasColourMetrics || pixelCount == 0 ||
+        result.colour.colourTestContrastMap.size() != pixelCount ||
+        result.colour.colourVisibilityMap.size() != pixelCount ||
+        result.colour.colourReferenceContrastMap.size() != pixelCount) {
+        throw std::runtime_error("View visibility colour maps are missing (compute with the colour metrics on).");
+    }
+    HdrImage image;
+    image.width = result.width;
+    image.height = result.height;
+    image.rgb.resize(pixelCount * 3, 0.0f);
+    for (size_t i = 0; i < pixelCount; ++i) {
+        image.rgb[i * 3 + 0] = result.colour.colourTestContrastMap[i];
+        image.rgb[i * 3 + 1] = result.colour.colourVisibilityMap[i];
+        image.rgb[i * 3 + 2] = result.colour.colourReferenceContrastMap[i];
+    }
+    std::vector<std::string> headerLines;
+    headerLines.push_back("MERGEHDR_VIEWVIS_COLOUR= 1");
+    headerLines.push_back("MERGEHDR_VIEWVIS_CHANNELS= colour_test_contrast colour_visibility colour_reference_contrast");
+    {
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(6) << result.pixelsPerDegree;
+        headerLines.push_back(std::string(result.pixelsPerDegreeFromView ? "MERGEHDR_VIEWVIS_PPD_FROM_VIEW= " : "MERGEHDR_VIEWVIS_PPD= ") + oss.str());
+    }
+    for (const std::string &line : viewVisibilityColourHeaderLines(result))
+        headerLines.push_back(line);
     writeRadianceHDRRounded(path, image, headerLines, false, true);
 }
 

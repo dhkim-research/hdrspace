@@ -84,6 +84,7 @@ endif()
 get_filename_component(HDRVDP_MEX_DIR_REAL "${HDRVDP_MEX_DIR}" REALPATH)
 foreach(HDRSPACE_REQUIRED_FILE IN ITEMS
     "${MERGEHDR_SOURCE_DIR}/glareeval.cpp"
+    "${MERGEHDR_SOURCE_DIR}/cvvdp_view.cpp"
     "${HDRVDP_MEX_DIR}/convolve.c"
     "${HDRSPACE_HDRVDP3_DATA_DIR}/emission_spectra_oled.csv")
   if(NOT EXISTS "${HDRSPACE_REQUIRED_FILE}")
@@ -170,6 +171,7 @@ add_executable(hdrspace
   src/native/ImageStatistics.cpp
   src/native/PfsToneMapping.cpp
   src/platform/ProcessRunner.cpp
+  "${MERGEHDR_SOURCE_DIR}/cvvdp_view.cpp"
   "${MERGEHDR_SOURCE_DIR}/glareeval.cpp"
   "${MERGEHDR_SOURCE_DIR}/hdrimage.cpp"
   "${HDRVDP_MEX_DIR}/convolve.c"
