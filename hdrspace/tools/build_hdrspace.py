@@ -300,7 +300,10 @@ def main() -> int:
         configure.append("-DHDRSPACE_MERGEHDR_BUILD_DIR=")
     subprocess.run(configure, check=True)
     if not args.configure_only:
-        subprocess.run([cmake, "--build", str(work / "build"), "--target", "hdrspace", "--parallel", str(args.jobs)], check=True)
+        build = work / "build"
+        subprocess.run([cmake, "--build", str(build), "--target", "hdrspace_tests", "--parallel", str(args.jobs)], check=True)
+        subprocess.run([str(build / "hdrspace_tests")], check=True)
+        subprocess.run([cmake, "--build", str(build), "--target", "hdrspace", "--parallel", str(args.jobs)], check=True)
         print(work / "app/hdrspace.app")
     return 0
 
