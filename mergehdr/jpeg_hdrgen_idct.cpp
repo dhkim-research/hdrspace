@@ -38,7 +38,7 @@
 #endif
 
 #ifndef FAST_FLOAT
-#define FAST_FLOAT float   // libjpeg 6b jmorecfg.h; libjpeg-turbo 3 keeps it internal
+#define FAST_FLOAT float
 #endif
 #ifndef CENTERJSAMPLE
 #define CENTERJSAMPLE 128
@@ -53,30 +53,18 @@ namespace {
 
 typedef FAST_FLOAT FLOAT_MULT_TYPE;
 
-/*
- * How much noise to add to each channel (panlib's defaults, which hdrgen uses).
- * Zero turns noise injection off for this channel.
- * Unity applies the full, statistically justified amount.
- */
-#define SF_JPEG_LUMA_NOISE	0.67f		// noise to add to luminance
-#define SF_JPEG_CHROMA_NOISE	0.0f		// noise to add to chroma
+#define SF_JPEG_LUMA_NOISE	0.67f
+#define SF_JPEG_CHROMA_NOISE	0.0f
 
-#define VALUE_MAX		(FAST_FLOAT)2048	// max. dequantized magnitude
-
-/* Dequantize a coefficient by multiplying it by the multiplier-table
- * entry; produce a float result.  Default algorithm.
- */
+#define VALUE_MAX		(FAST_FLOAT)2048
 
 #define DEQUANTIZE(coef,quantval)  (((FAST_FLOAT) (coef)) * (quantval))
 
-/* Quantization adjustment lookup tables (panlib jsfidctflt.cpp): see the comments there. They were
- * generated from 173 high quality JPEG images and are copied unchanged.
- */
-#define CID_UNK			(-1)		// unsupported component
-#define CID_Y			0		// Y channel index
-#define CID_Cb			1		// Cb channel index
-#define CID_Cr			1		// Cr channel index
-#define N_CID			2		// # distinct channels
+#define CID_UNK			(-1)
+#define CID_Y			0
+#define CID_Cb			1
+#define CID_Cr			1
+#define N_CID			2
 #define DIST_SMALL_DOMAIN	(FAST_FLOAT)15
 #define N_DIST_SMALL		20
 #define DIST_SMALL_SIZE		37
@@ -1086,17 +1074,16 @@ static const unsigned char	componTabQT[N_CID][DCTSIZE2][N_COMP_QT] = {
 	}, 
 };
 
-// Private class for statistical DCT table dequantization
 class DCTdequantizer {
-	int			cid;		// component table index
-	const FLOAT_MULT_TYPE *	qtab;		// quantization table
-	const JCOEF *		cblock;		// coefficient block pointer
-	FAST_FLOAT		noisef;		// noise scale factor
-	FAST_FLOAT		normf;		// 1/DC normalization
-	const unsigned char	(*tabQT0)[N_COMP_QT0];	// indices for small values
-	const unsigned char	(*tabQT)[N_COMP_QT];	// indices for normal values
-	int			rub[8];		// random upper bits
-	HdrgenRandom *		rng_;		// hdrgen's random sequence (rand() in panlib)
+	int			cid;
+	const FLOAT_MULT_TYPE *	qtab;
+	const JCOEF *		cblock;
+	FAST_FLOAT		noisef;
+	FAST_FLOAT		normf;
+	const unsigned char	(*tabQT0)[N_COMP_QT0];
+	const unsigned char	(*tabQT)[N_COMP_QT];
+	int			rub[8];
+	HdrgenRandom *		rng_;
 	int			tabJump(int n, int siz) const
 					{ return (unsigned)(rub[n>>3] ^ n) % siz; }
 	bool			randNeg(int n) const
@@ -1104,7 +1091,7 @@ class DCTdequantizer {
 	FAST_FLOAT		val0(int n) const;
 	FAST_FLOAT		val(JCOEF iv, int n) const;
 public:
-	int			cpos;		// current column position	
+	int			cpos;
 				DCTdequantizer(HdrgenRandom *rng, const FLOAT_MULT_TYPE *table,
 						jpeg_component_info *compptr, JCOEFPTR coef_block)
 					{ rng_ = rng; qtab = table; SetQuantizer(compptr,coef_block); }
@@ -1120,23 +1107,21 @@ public:
 	FAST_FLOAT		GetRowEntry(int row) const;
 };
 
-// Get QT table index from table for a positive, normalized component and QF
 inline static int
 getQTindex(const unsigned char compQT[N_COMP_QT], FAST_FLOAT fn, FAST_FLOAT qn)
 {
 	int	i;
-	for (i = 0; i < N_COMP_QT-1; i++)	// linear search for closest
+	for (i = 0; i < N_COMP_QT-1; i++)
 		if (fn < ordinateQT[i])
 			break;
 	float	Jp = (DIST_LARGE_DOMAIN/128) * ((int)(compQT[i]&0xff) - 128);
 	float	interval = ordinateQT[i] - (i ? ordinateQT[i-1] : .0f);
-	Jp *= qn / interval;			// adjust Jp for this interval
+	Jp *= qn / interval;
 	if (Jp <= -DIST_LARGE_DOMAIN) return -(N_DIST_LARGE-1);
 	if (Jp >= DIST_LARGE_DOMAIN) return N_DIST_LARGE-1;
 	return (int)(Jp * (N_DIST_LARGE/DIST_LARGE_DOMAIN));
 }
 
-// Prepare dequantizer for this block
 bool DCTdequantizer::SetQuantizer(jpeg_component_info *compptr, JCOEFPTR coef_block)
 {
 	SetColumn();
@@ -1147,70 +1132,67 @@ bool DCTdequantizer::SetQuantizer(jpeg_component_info *compptr, JCOEFPTR coef_bl
 		cid = CID_UNK;
 		return false;
 	}
-	// qtab: libjpeg 6b's multiplier table, set by the constructor
 	cblock = coef_block;
 	switch (compptr->component_id) {
-	case 1:			// Y component
+	case 1:
 		cid = CID_Y; break;
-	case 2:			// Cb component
+	case 2:
 		cid = CID_Cb; break;
-	case 3:			// Cr component
+	case 3:
 		cid = CID_Cr; break;
-	default:		// RGB or CMYK or who knows what...
+	default:
 		cid = CID_UNK;
 		return false;
 	}
 	if (cid == CID_Y) {
-		if (SF_JPEG_LUMA_NOISE <= .01) {	// zero luminance noise
+		if (SF_JPEG_LUMA_NOISE <= .01) {
 			cid = CID_UNK;
 			return false;
 		}
 		noisef = SF_JPEG_LUMA_NOISE;
 		normf = DEQUANTIZE(cblock[0],qtab[0]) + (CENTERJSAMPLE<<3);
 		if (normf < 1) {
-			cid = CID_UNK;			// zero DC component!
+			cid = CID_UNK;
 			return false;
 		}
 		normf = 1.f / normf;
 	} else {
-		if (SF_JPEG_CHROMA_NOISE <= .01) {	// zero chroma noise
+		if (SF_JPEG_CHROMA_NOISE <= .01) {
 			cid = CID_UNK;
 			return false;
 		}
 		noisef = SF_JPEG_CHROMA_NOISE;
-		normf = 1.f/VALUE_MAX;	// fixed chroma normalization
+		normf = 1.f/VALUE_MAX;
 	}
 	tabQT0 = componTabQT0[cid];
 	tabQT = componTabQT[cid];
 	return true;
 }
 
-// Get distributed value for a zero-quantized coefficient
 inline FAST_FLOAT DCTdequantizer::val0(int n) const
 {
 	const unsigned char *	tab = tabQT0[n];
 	FAST_FLOAT		sca = noisef;
 	FAST_FLOAT		fn = qtab[n] * normf;
 	int			ti;
-	if (fn >= COMP_QT0_DOMAIN) {		// off QT0 look-up table
+	if (fn >= COMP_QT0_DOMAIN) {
 		sca *= COMP_QT0_DOMAIN / fn;
 		ti = N_COMP_QT0-1;
 	} else {
 		ti = (int)(fn * (FAST_FLOAT)(N_COMP_QT0/COMP_QT0_DOMAIN) );
 	}
 	int		dsi = tab[ti];
-	if (dsi >= N_DIST_SMALL) {		// distribution over-range
-		dsi = ti;					// find in-range entry
+	if (dsi >= N_DIST_SMALL) {
+		dsi = ti;
 		while (tab[--ti] >= N_DIST_SMALL)
 			;
-		sca *= (FAST_FLOAT)ti / (FAST_FLOAT)dsi;	// readjust
+		sca *= (FAST_FLOAT)ti / (FAST_FLOAT)dsi;
 		dsi = tab[ti];
 	}
 	FAST_FLOAT	x = sca * distSmall[dsi][tabJump(n,DIST_SMALL_SIZE)];
 	return randNeg(n) ? -x*qtab[n] : x*qtab[n];
 }
 
-// Get distributed value for the given coefficient
 inline FAST_FLOAT DCTdequantizer::val(JCOEF iv, int n) const
 {
 	FAST_FLOAT	fv = DEQUANTIZE(iv, qtab[n]);
@@ -1223,30 +1205,23 @@ inline FAST_FLOAT DCTdequantizer::val(JCOEF iv, int n) const
 	return neg^rev ? fv - x*qtab[n] : fv + x*qtab[n];
 }
 
-// Dequantize the specified row entry in the current column
 inline FAST_FLOAT DCTdequantizer::GetRowEntry(int row) const
 {
 	int	n = cpos + row*DCTSIZE;
 	JCOEF	iv = cblock[n];
-	if (cid == CID_UNK)			// no stats for this component
+	if (cid == CID_UNK)
 		return DEQUANTIZE(iv, qtab[n]);
-						// special case for iv==0
 	return iv ? val(iv, n) : val0(n);
 }
 
-// Safer replacement for range_limit[] lookup
 inline static int
 byte_range_limit(FAST_FLOAT fv)
 {
-	int	v = (int)(((long)fv + 4) >> 3) + CENTERJSAMPLE;	// libjpeg 6b DESCALE((INT32)fv,3)
+	int	v = (int)(((long)fv + 4) >> 3) + CENTERJSAMPLE;
 	if (v > MAXJSAMPLE) return MAXJSAMPLE;
 	if (v < 0) return 0;
 	return v;
 }
-
-/*
- * Perform dequantization and inverse DCT on one block of coefficients (panlib jpeg_sf_idct_float).
- */
 
 void
 hdrgenIdctFloat (j_decompress_ptr cinfo, jpeg_component_info * compptr,
@@ -1259,33 +1234,21 @@ hdrgenIdctFloat (j_decompress_ptr cinfo, jpeg_component_info * compptr,
   const FLOAT_MULT_TYPE * quantptr;
   FAST_FLOAT * wsptr;
   JSAMPROW outptr;
- // JSAMPLE *range_limit = IDCT_range_limit(cinfo);
   int ctr;
-  FAST_FLOAT workspace[DCTSIZE2]; /* buffers data between passes */
+  FAST_FLOAT workspace[DCTSIZE2];
   HdrgenJpegIdct * ctx = static_cast<HdrgenJpegIdct *>(cinfo->client_data);
   const FLOAT_MULT_TYPE * table = ctx->table[compptr->component_index];
   DCTdequantizer	deq(ctx->rng, table, compptr, coef_block);
-
-  /* Pass 1: process columns from input, store into work array. */
 
   quantptr = table;
   wsptr = workspace;
   for (ctr = 0; ctr < DCTSIZE; ctr++) {
     deq.SetColumn(ctr);
-    /* Due to quantization, we will usually find that many of the input
-     * coefficients are zero, especially the AC terms.  We can exploit this
-     * by short-circuiting the IDCT calculation for any column in which all
-     * the AC terms are zero.  In that case each output is equal to the
-     * DC coefficient (with scale factor as needed).
-     * With typical images and quantization tables, half or more of the
-     * column DCT calculations can be simplified this way.
-     */
-    if (!deq.StatOK() &&		// only simplify if dequantizer is down
+    if (!deq.StatOK() &&
     	coef_block[ctr+DCTSIZE*1] == 0 && coef_block[ctr+DCTSIZE*2] == 0 &&
 	coef_block[ctr+DCTSIZE*3] == 0 && coef_block[ctr+DCTSIZE*4] == 0 &&
 	coef_block[ctr+DCTSIZE*5] == 0 && coef_block[ctr+DCTSIZE*6] == 0 &&
 	coef_block[ctr+DCTSIZE*7] == 0) {
-      /* AC terms all zero */
       FAST_FLOAT dcval = DEQUANTIZE(coef_block[ctr+DCTSIZE*0], quantptr[DCTSIZE*0]);
       
       wsptr[DCTSIZE*0] = dcval;
@@ -1297,11 +1260,10 @@ hdrgenIdctFloat (j_decompress_ptr cinfo, jpeg_component_info * compptr,
       wsptr[DCTSIZE*6] = dcval;
       wsptr[DCTSIZE*7] = dcval;
       
-      quantptr++;			/* advance pointers to next column */
+      quantptr++;
       wsptr++;
       continue;
     }
-    /* Even part */
 
     if (deq.StatOK()) {
 	tmp0 = deq.GetRowEntry(0);
@@ -1315,18 +1277,16 @@ hdrgenIdctFloat (j_decompress_ptr cinfo, jpeg_component_info * compptr,
 	tmp3 = DEQUANTIZE(coef_block[ctr+DCTSIZE*6], quantptr[DCTSIZE*6]);
     }
 
-    tmp10 = tmp0 + tmp2;	/* phase 3 */
+    tmp10 = tmp0 + tmp2;
     tmp11 = tmp0 - tmp2;
 
-    tmp13 = tmp1 + tmp3;	/* phases 5-3 */
-    tmp12 = (tmp1 - tmp3) * ((FAST_FLOAT) 1.414213562) - tmp13; /* 2*c4 */
+    tmp13 = tmp1 + tmp3;
+    tmp12 = (tmp1 - tmp3) * ((FAST_FLOAT) 1.414213562) - tmp13;
 
-    tmp0 = tmp10 + tmp13;	/* phase 2 */
+    tmp0 = tmp10 + tmp13;
     tmp3 = tmp10 - tmp13;
     tmp1 = tmp11 + tmp12;
     tmp2 = tmp11 - tmp12;
-    
-    /* Odd part */
 
     if (deq.StatOK()) {
 	tmp4 = deq.GetRowEntry(1);	
@@ -1340,19 +1300,19 @@ hdrgenIdctFloat (j_decompress_ptr cinfo, jpeg_component_info * compptr,
 	tmp7 = DEQUANTIZE(coef_block[ctr+DCTSIZE*7], quantptr[DCTSIZE*7]);
     }
 
-    z13 = tmp6 + tmp5;		/* phase 6 */
+    z13 = tmp6 + tmp5;
     z10 = tmp6 - tmp5;
     z11 = tmp4 + tmp7;
     z12 = tmp4 - tmp7;
 
-    tmp7 = z11 + z13;		/* phase 5 */
-    tmp11 = (z11 - z13) * ((FAST_FLOAT) 1.414213562); /* 2*c4 */
+    tmp7 = z11 + z13;
+    tmp11 = (z11 - z13) * ((FAST_FLOAT) 1.414213562);
 
-    z5 = (z10 + z12) * ((FAST_FLOAT) 1.847759065); /* 2*c2 */
-    tmp10 = ((FAST_FLOAT) 1.082392200) * z12 - z5; /* 2*(c2-c6) */
-    tmp12 = ((FAST_FLOAT) -2.613125930) * z10 + z5; /* -2*(c2+c6) */
+    z5 = (z10 + z12) * ((FAST_FLOAT) 1.847759065);
+    tmp10 = ((FAST_FLOAT) 1.082392200) * z12 - z5;
+    tmp12 = ((FAST_FLOAT) -2.613125930) * z10 + z5;
 
-    tmp6 = tmp12 - tmp7;	/* phase 2 */
+    tmp6 = tmp12 - tmp7;
     tmp5 = tmp11 - tmp6;
     tmp4 = tmp10 + tmp5;
 
@@ -1365,23 +1325,13 @@ hdrgenIdctFloat (j_decompress_ptr cinfo, jpeg_component_info * compptr,
     wsptr[DCTSIZE*4] = tmp3 + tmp4;
     wsptr[DCTSIZE*3] = tmp3 - tmp4;
 
-    quantptr++;			/* advance pointers to next column */
+    quantptr++;
     wsptr++;
   }
-  
-  /* Pass 2: process rows from work array, store into output array. */
-  /* Note that we must descale the results by a factor of 8 == 2**3. */
 
   wsptr = workspace;
   for (ctr = 0; ctr < DCTSIZE; ctr++) {
     outptr = output_buf[ctr] + output_col;
-    /* Rows of zeroes can be exploited in the same way as we did with columns.
-     * However, the column calculation has created many nonzero AC terms, so
-     * the simplification applies less often (typically 5% to 10% of the time).
-     * And testing floats for zero is relatively expensive, so we don't bother.
-     */
-    
-    /* Even part */
 
     tmp10 = wsptr[0] + wsptr[4];
     tmp11 = wsptr[0] - wsptr[4];
@@ -1394,8 +1344,6 @@ hdrgenIdctFloat (j_decompress_ptr cinfo, jpeg_component_info * compptr,
     tmp1 = tmp11 + tmp12;
     tmp2 = tmp11 - tmp12;
 
-    /* Odd part */
-
     z13 = wsptr[5] + wsptr[3];
     z10 = wsptr[5] - wsptr[3];
     z11 = wsptr[1] + wsptr[7];
@@ -1404,15 +1352,14 @@ hdrgenIdctFloat (j_decompress_ptr cinfo, jpeg_component_info * compptr,
     tmp7 = z11 + z13;
     tmp11 = (z11 - z13) * ((FAST_FLOAT) 1.414213562);
 
-    z5 = (z10 + z12) * ((FAST_FLOAT) 1.847759065); /* 2*c2 */
-    tmp10 = ((FAST_FLOAT) 1.082392200) * z12 - z5; /* 2*(c2-c6) */
-    tmp12 = ((FAST_FLOAT) -2.613125930) * z10 + z5; /* -2*(c2+c6) */
+    z5 = (z10 + z12) * ((FAST_FLOAT) 1.847759065);
+    tmp10 = ((FAST_FLOAT) 1.082392200) * z12 - z5;
+    tmp12 = ((FAST_FLOAT) -2.613125930) * z10 + z5;
 
     tmp6 = tmp12 - tmp7;
     tmp5 = tmp11 - tmp6;
     tmp4 = tmp10 + tmp5;
 
-    /* Final output stage: scale down by a factor of 8 and range-limit */
     outptr[0] = byte_range_limit(tmp0 + tmp7);
     outptr[7] = byte_range_limit(tmp0 - tmp7);
     outptr[1] = byte_range_limit(tmp1 + tmp6);
@@ -1421,19 +1368,17 @@ hdrgenIdctFloat (j_decompress_ptr cinfo, jpeg_component_info * compptr,
     outptr[5] = byte_range_limit(tmp2 - tmp5);
     outptr[4] = byte_range_limit(tmp3 + tmp4);
     outptr[3] = byte_range_limit(tmp3 - tmp4);
-    wsptr += DCTSIZE;		/* advance pointer to next row */
+    wsptr += DCTSIZE;
   }
 }
 
-// libjpeg keeps its inverse DCT in struct jpeg_inverse_dct (jpegint.h, which is not installed): the
-// start_pass method, then one IDCT method per component. libjpeg 6b and libjpeg-turbo share this start.
 struct InverseDctMethods {
     void (*start_pass)(j_decompress_ptr cinfo);
     void (*inverse_DCT[MAX_COMPONENTS])(j_decompress_ptr cinfo, jpeg_component_info *compptr, JCOEFPTR coef_block,
                                         JSAMPARRAY output_buf, JDIMENSION output_col);
 };
 
-} // namespace
+}
 
 const char *HdrgenJpegIdct::install(jpeg_decompress_struct *cinfo) {
     if (cinfo->dct_method != JDCT_FLOAT)

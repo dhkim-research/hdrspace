@@ -42,8 +42,6 @@ bool parseCreateViewViewTokens(const std::vector<std::string>& tokens, CreateVie
     bool hasDirection = false;
     for (size_t i = 0; i < tokens.size(); ++i) {
         const std::string& token = tokens[i];
-        // Only Radiance's six projections are accepted: the token is later put into shell
-        // commands, so anything else (for example "-vtv;cmd") is ignored.
         if (token == "-vtv" || token == "-vtl" || token == "-vta" || token == "-vth" || token == "-vtc" || token == "-vts") {
             info.projectionToken = token;
             info.projectionLabel = radianceViewProjectionLabel(token);
@@ -127,8 +125,6 @@ CreateViewViewInfo parseCreateViewView(const std::string& spec, const fs::path& 
     };
 
     fs::path path{value};
-    // The text may be an inline view line rather than a path: error_code overloads, so a long line
-    // (ENAMETOOLONG) does not throw out of the refresh (#64).
     std::error_code pathError;
     if (path.is_relative()) {
         const fs::path resolved = fs::weakly_canonical(workingDir / path, pathError);
@@ -180,4 +176,4 @@ std::string buildCreateViewRenderViewArgs(const CreateViewViewInfo& viewInfo) {
     return args.str();
 }
 
-} // namespace hdrspace::createview
+}

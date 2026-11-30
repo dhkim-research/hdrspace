@@ -128,7 +128,7 @@ std::string readAsciiLine(std::ifstream &input) {
     return line;
 }
 
-} // namespace
+}
 
 double radianceHeaderExposureProduct(const std::vector<std::string> &rawHeaderLines) {
     double product = 1.0;
@@ -160,7 +160,7 @@ bool radianceColourKey(const std::string &key) {
 std::map<std::string, std::string> radianceDescribingValues(const std::vector<std::string> &rawHeaderLines) {
     std::map<std::string, std::string> values;
     std::map<std::string, std::string> nearestColour;
-    size_t nearestDepth = 0;  // indentation of the nearest copied header with a colour key; 0 = none
+    size_t nearestDepth = 0;
     bool topLevelColour = false;
     for (const std::string &line : rawHeaderLines) {
         size_t depth = 0;
@@ -258,8 +258,6 @@ HdrImage readRadianceHDR(const std::string &path, bool addHalfStep, bool flipY) 
             image.headerLines.push_back(key + "= " + value);
         }
     }
-    // The values that describe this picture: top lines, or the colour keys of the nearest copied
-    // header (the same rule as the app's viewer and Statistics).
     image.header = radianceDescribingValues(image.rawHeaderLines);
 
     // Resolution line, parsed like Radiance str2resolu(): the last 'X' and 'Y' in the line give the
@@ -281,7 +279,6 @@ HdrImage readRadianceHDR(const std::string &path, bool addHalfStep, bool flipY) 
     if (height <= 0 || width <= 0)
         throw std::runtime_error("Invalid HDR resolution in " + path);
     if (!(orientation & kRadianceYMajor)) {
-        // pictool pict_read(): X-major files are stored transposed (scanlines become rows).
         std::swap(width, height);
         orientation |= kRadianceYMajor;
     }
@@ -375,7 +372,7 @@ HdrImage readRadianceHDR(const std::string &path, bool addHalfStep, bool flipY) 
         }
 
         // Radiance (pictool) row of this scanline: row 0 is the bottom row for "-Y" files and the
-        // first scanline for "+Y" files. For standard files this is the previous mapping.
+        // first scanline for "+Y" files.
         const size_t radianceRow = scanlinesDecreaseY
             ? (image.height - 1 - static_cast<size_t>(fileY))
             : static_cast<size_t>(fileY);
@@ -511,14 +508,12 @@ void writeRadianceHDROriented(const std::string &path,
     for (const std::string &line : verbatimHeaderLines)
         std::fprintf(file, "%s\n", line.c_str());
     std::fprintf(file, "FORMAT=32-bit_rle_rgbe\n\n");
-    // Radiance resolu2str() for a Y-major orientation.
     std::fprintf(file, "%cY %8d %cX %8d\n",
                  (orientation & kRadianceYDecr) ? '-' : '+', static_cast<int>(image.height),
                  (orientation & kRadianceXDecr) ? '-' : '+', static_cast<int>(image.width));
 
     std::vector<Trgbe> rowR(image.width), rowG(image.width), rowB(image.width), rowE(image.width);
     for (size_t fileY = 0; fileY < image.height; ++fileY) {
-        // pictool pict_write(): scanline y holds row (YDECR ? height-1-y : y).
         const size_t row = (orientation & kRadianceYDecr) ? (image.height - 1 - fileY) : fileY;
         const float* src = image.rgb.data() + row * image.width * 3;
         for (size_t x = 0; x < image.width; ++x) {
@@ -544,7 +539,6 @@ void writeRadianceHDROriented(const std::string &path,
             rowE[x] = pixel.e;
         }
         if (image.width < 8 || image.width > 0x7fff) {
-            // Radiance fwritecolrs(): scanlines outside [MINELEN, MAXELEN] are written flat.
             for (size_t x = 0; x < image.width; ++x) {
                 const Trgbe flat[4] = {rowR[x], rowG[x], rowB[x], rowE[x]};
                 std::fwrite(flat, sizeof(Trgbe), 4, file);
@@ -596,7 +590,7 @@ float quantizeRadianceGrayRoundTripImpl(float value, bool roundMantissa) {
     return (static_cast<float>(pixel.r) + 0.5f) * scale;
 }
 
-} // namespace
+}
 
 float quantizeRadianceGrayRoundTrip(float value) {
     return quantizeRadianceGrayRoundTripImpl(value, false);

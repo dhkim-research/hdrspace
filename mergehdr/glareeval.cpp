@@ -64,11 +64,6 @@ extern "C" {
 
 namespace {
 
-// ---- bounded caches ----
-// The HDR-VDP caches hold full-resolution data (pictures, prepared channels, FFT kernels, result maps)
-// and were never emptied, so every picture and setting stayed in memory until the program ended. Each
-// top-level analysis (perceptual map, view visibility, debug dump) now first trims them to their most
-// recently used entries. Trimming happens only there, while no analysis holds references into them.
 std::uint64_t &hdrvdpCacheUseCounter() {
     static std::uint64_t counter = 0;
     return counter;
@@ -79,7 +74,6 @@ std::vector<std::function<void(bool)>> &hdrvdpCacheTrimmers() {
     return trimmers;
 }
 
-// The trimmer is called with true to empty the cache (clearEvalGlareCaches()).
 bool registerHdrvdpCacheTrimmer(std::function<void(bool)> trimmer) {
     hdrvdpCacheTrimmers().push_back(std::move(trimmer));
     return true;
@@ -90,9 +84,6 @@ void trimHdrvdpCaches(bool clearAll) {
         trimmer(clearAll);
 }
 
-// The HDR-VDP caches (pictures, prepared pyramids, results) are plain maps. hdrspace computes
-// View Visibility and perceptual maps on background threads, so the entry points that use them
-// run one at a time.
 std::recursive_mutex &hdrvdpEngineMutex() {
     static std::recursive_mutex mutex;
     return mutex;
@@ -163,7 +154,6 @@ const char *hdrvdpXyzToDisplayLabel(ViewVisibilitySummaryOptions::XyzToDisplay x
     return xyzToDisplay == ViewVisibilitySummaryOptions::XyzToDisplay::Convert ? "convert" : "direct";
 }
 
-// `inputScale` comes from viewVisibilityInputScale() for the same picture and input colour.
 Vec3d viewVisibilityInputXyzAt(
     const HdrImage &image,
     size_t pixelIndex,
@@ -278,7 +268,7 @@ bool stringContainsInsensitive(const std::string &haystack, const std::string &n
 // starts with "EXPOSURE=" multiplies; indented lines are headers of input pictures copied by the
 // writing program (pcomb and others) and do not describe these pixels.
 double radianceExposureProduct(const HdrImage &image) {
-    return hdrExposureProduct(image);  // the shared rule (hdrimage.h)
+    return hdrExposureProduct(image);
 }
 
 double headerExposureScale(const HdrImage &image) {
@@ -563,11 +553,6 @@ bool looksLikeTechnoteamOrLmk(const HdrImage &image) {
 
 std::string lowerCopy(const std::string &value);
 
-// A Radiance RGBE picture: a FORMAT header whose value is 32-bit_rle_rgbe (case-insensitive), or no
-// FORMAT line at all in a file whose magic line is "#?RADIANCE" (Radiance then assumes RGBE).
-// (The previous test searched headerLines for "format=32-bit_rle_rgbe" / "#?radiance", which never
-// matched: readRadianceHDR() stores "FORMAT= 32-bit_rle_rgbe" and does not keep the magic line in
-// headerLines, so plain colour Radiance pictures were rejected.)
 bool headerDeclaresRadianceRgbe(const HdrImage &image) {
     bool sawFormat = false;
     for (const auto &entry : image.header) {
@@ -798,9 +783,6 @@ HeaderLuminanceInfo resolveViewVisibilityLuminanceInfo(const HdrImage &image) {
     if (info.mode != HeaderLuminanceInfo::Unavailable)
         return info;
 
-    // View-visibility comparisons are primarily used with rendered RGB HDR pairs.
-    // If no explicit camera/source metadata exists, fall back to Radiance RGB
-    // luminance weights instead of rejecting the image outright.
     if (!image.rgb.empty() && image.rgb.size() == image.width * image.height * 3) {
         info.mode = HeaderLuminanceInfo::Weighted;
         info.weights = {{0.265074126, 0.670114631, 0.064811243}};
@@ -1266,9 +1248,6 @@ struct FftwPlanCache {
             direction,
             FFTW_ESTIMATE
         );
-        // The plan only fixed the size, the out-of-place layout and the fftw_malloc alignment of
-        // these arrays; FFTW_ESTIMATE planning does not touch them and every execution passes its
-        // own fftw_malloc'd arrays (fftw_execute_dft), so they are not kept with the plan.
         fftw_free(entry.scratchIn);
         fftw_free(entry.scratchOut);
         entry.scratchIn = nullptr;
@@ -1330,8 +1309,6 @@ bool preferFftwForSize(size_t width, size_t height) {
 #endif
 }
 
-// The plans used by fft2RealFftw() (forward) and ifft2RealFftw() (backward). They are shared with
-// fftwFilterPaddedReal() so that every transform of a given size runs the same plan.
 FftwPlanCache &fftwForwardPlanCache() {
     static FftwPlanCache sPlanCache;
     return sPlanCache;
@@ -1391,7 +1368,6 @@ std::vector<double> ifft2RealFftw(
     return dst;
 }
 
-// One fftw_malloc'd complex array (the allocator, and so the alignment, of the FFTW I/O arrays).
 struct FftwComplexArray {
     fftw_complex *data = nullptr;
 
@@ -1407,8 +1383,6 @@ struct FftwComplexArray {
     FftwComplexArray &operator=(const FftwComplexArray &) = delete;
 };
 
-// padImagePostInto() written straight into an FFTW input array: real parts = the padded image,
-// imaginary parts = 0, i.e. exactly what fft2RealFftw() copies from the padded vector.
 void padImagePostIntoFftw(
     fftw_complex *dst,
     const std::vector<double> &src,
@@ -1453,16 +1427,6 @@ void padImagePostIntoFftw(
     }
 }
 
-// FFTW core of fastConvFft() and of the FFT branch of fastGauss(), i.e. of
-//   crop(ifft2Real(fft2Real(padImagePost(src, 2*width x 2*height)) .* freqFilter)),
-// computed with the same FFTW plans, the same input values and the same floating-point operations
-// (complex *= double scales both parts; the inverse is the real part times 1/count), but in two
-// padded complex arrays that are freed on return, instead of the padded image, the spectrum
-// vector, the full-size inverse vector and the four FFTW I/O arrays that fft2RealFftw() and
-// ifft2RealFftw() keep cached per size and thread. The spectrum is filtered in place and the
-// backward plan runs from the spectrum array into the (no longer needed) input array.
-// Returns false, leaving `cropped` alone, whenever fft2Real()/ifft2Real() would not take their
-// FFTW path for this size or a plan is unavailable; the caller then runs its original code.
 bool fftwFilterPaddedReal(
     const std::vector<double> &src,
     size_t width,
@@ -1953,7 +1917,6 @@ double dominantFrequencyCpdFromBand(
     return std::sqrt(kx * kx + ky * ky);
 }
 
-
 std::vector<double> rowMajorToColumnMajor(
     const std::vector<double> &src,
     size_t width,
@@ -2303,8 +2266,6 @@ struct HdrvdpCsfLookup {
     std::vector<std::vector<double> > sensitivities;
 };
 
-// Bits of HdrvdpPreparedImage::fields: which per-pixel vectors an entry holds. Each caller
-// asks only for the vectors it reads; a vector that is computed has the same values as before.
 constexpr unsigned kPreparedLResponse = 1u << 0;
 constexpr unsigned kPreparedMResponse = 1u << 1;
 constexpr unsigned kPreparedRodResponse = 1u << 2;
@@ -2313,12 +2274,9 @@ constexpr unsigned kPreparedAdaptation = 1u << 4;
 constexpr unsigned kPreparedAchromatic = 1u << 5;
 constexpr unsigned kPreparedNativeRgbPreMtf = 1u << 6;
 constexpr unsigned kPreparedNativeRgb = 1u << 7;
-// view visibility (contrast maps and side-by-side comparison)
 constexpr unsigned kPreparedVisibilityFields = kPreparedAdaptation | kPreparedAchromatic;
-// perceptual maps: every map kind of one picture is served by one entry
 constexpr unsigned kPreparedPerceptualFields = kPreparedLResponse | kPreparedMResponse |
     kPreparedRodResponse | kPreparedLuminance | kPreparedAdaptation | kPreparedAchromatic;
-// view-visibility debug dump
 constexpr unsigned kPreparedAllFields = kPreparedPerceptualFields | kPreparedNativeRgbPreMtf | kPreparedNativeRgb;
 
 struct HdrvdpSpectralContext;
@@ -2332,12 +2290,7 @@ struct HdrvdpPreparedImage {
     std::vector<double> achromatic;
     std::vector<double> nativeRgbPreMtf;
     std::vector<double> nativeRgb;
-    // kPrepared* bits of the vectors above that were computed (the others are empty). The former
-    // post-MTF XYZ vector is gone: it was filled but never read.
     unsigned fields = 0;
-    // The (never evicted) cached spectral context the vectors were computed with. Missing vectors
-    // are later added with this same context, and the pre-MTF channels are recomputed from the
-    // picture with its matrix (hdrvdpPreMtfChannelsAt) instead of being stored.
     const HdrvdpSpectralContext *spectralContext = nullptr;
 };
 
@@ -2346,9 +2299,6 @@ enum class HdrvdpPreparedImageMode {
     NativeTransformed,
 };
 
-// Preparation of the contrast and perceptual-map steps: DirectChannels feeds the XYZ values as the
-// display's R, G, B (the former fixed behaviour); with XyzToDisplay::Convert they are turned into
-// the display's RGB first (NativeTransformed), as HDR-VDP 3 does for 'XYZ' input.
 HdrvdpPreparedImageMode hdrvdpContrastMode(ViewVisibilitySummaryOptions::XyzToDisplay xyzToDisplay) {
     return xyzToDisplay == ViewVisibilitySummaryOptions::XyzToDisplay::Convert
         ? HdrvdpPreparedImageMode::NativeTransformed
@@ -2505,7 +2455,6 @@ void writeSpectralCurveCsv(const std::string &path, const SpectralCurve3 &curve)
             << curve.values[i].z << "\n";
 }
 
-// Folder of the running executable; inside hdrspace.app this is Contents/MacOS.
 static std::filesystem::path currentExecutableDirectory() {
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -2543,8 +2492,6 @@ std::string resolveHdrvdpResourcePath(const std::string &anchorPath, const std::
     const fs::path anchorDir = fs::path(anchorPath).parent_path();
     const fs::path analysisDir = anchorDir.parent_path();
     const fs::path hdrvdpRoot = analysisDir / "hdrvdp3";
-    // The HDR-VDP data shipped with the app (Contents/Resources/hdrvdp3), so the
-    // bundled command-line tools find it without a source checkout.
     const fs::path executableDir = currentExecutableDirectory();
     const fs::path bundledHdrvdpRoot = executableDir.empty()
         ? fs::path()
@@ -2557,7 +2504,6 @@ std::string resolveHdrvdpResourcePath(const std::string &anchorPath, const std::
         hdrvdpRoot / requested,
         bundledHdrvdpRoot / requested,
 #if defined(_WIN32)
-        // Windows package: bin/mergehdr.exe next to hdrvdp3/data.
         executableDir.empty() ? fs::path() : executableDir.parent_path() / "hdrvdp3" / requested,
 #endif
     };
@@ -2779,8 +2725,6 @@ HdrvdpSpectralContext buildHdrvdpSpectralContext(
     ViewVisibilitySummaryOptions::ConeFundamentals cones,
     const HdrvdpParams &params
 ) {
-    // The built-in spectrum has no file: the other data files are then found from the folder of
-    // the default (OLED) spectrum.
     const bool builtinMallett = spectralEmissionPath == kHdrvdpMallettSpectrum;
     const std::string emissionPath = resolveHdrvdpResourcePath(anchorPath,
         (spectralEmissionPath.empty() || builtinMallett) ? "data/emission_spectra_oled.csv" : spectralEmissionPath);
@@ -3043,8 +2987,6 @@ std::vector<double> hdrvdpLocalAdaptMap(
 
 double hdrvdpMtf(double rho, const HdrvdpParams &params);
 
-// Input of the optical MTF for pixel `pixelIndex`: the input XYZ for DirectChannels, the
-// display-native RGB clamped to 1e-6 for NativeTransformed (the "nativeRgbPreMtf" channels).
 Vec3d hdrvdpPreMtfChannelsAt(
     const HdrImage &image,
     size_t pixelIndex,
@@ -3061,12 +3003,6 @@ Vec3d hdrvdpPreMtfChannelsAt(
     return xyzIn;
 }
 
-// Computes the per-pixel HDR-VDP inputs of one picture. Only the vectors named in `fields`
-// (kPrepared* bits) are stored; the others are not kept (and, where nothing else needs them, not
-// computed). Every stored vector has exactly the values of the former all-fields version.
-// `previous`, if given, is an entry of the same picture and settings computed with the same
-// spectral context: its adaptation and achromatic vectors (same code, same inputs, so the same
-// values) are moved over instead of being computed again.
 HdrvdpPreparedImage prepareHdrvdpImage(
     const HdrImage &image,
     const HdrvdpSpectralContext &spectralContext,
@@ -3118,8 +3054,6 @@ HdrvdpPreparedImage prepareHdrvdpImage(
     workY = fastConvFft(workY, image.width, image.height, mtfFilter, true, false, 0.0);
     workZ = fastConvFft(workZ, image.width, image.height, mtfFilter, true, false, 0.0);
 
-    // Pass 1: clamp the post-MTF channels in place (from here on workX/workY/workZ hold the
-    // former nativeRgb channels) and compute the L+M luminance of the local adaptation map.
     std::vector<double> luminance(pixelCount, 0.0);
     for (size_t i = 0; i < pixelCount; ++i) {
         const double workR = std::max(1e-5, workX[i]);
@@ -3149,12 +3083,8 @@ HdrvdpPreparedImage prepareHdrvdpImage(
     const double dRef = pupilDUnified(meanAdapt, area, 28.0);
     const double dAge = pupilDUnified(meanAdapt, area, params.age);
     const double lumReduction = (dRef > 1e-8) ? ((dAge * dAge) / (dRef * dRef)) : 1.0;
-    // The former code first stored the unreduced achromatic response and, whenever the pupil
-    // correction applies, overwrote it with the reduced one; each pixel now gets the value that
-    // was finally kept, with the same expressions.
     const bool reduceLuminance = std::abs(lumReduction - 1.0) > 1e-8;
 
-    // Pass 2: the cone/rod responses and the achromatic response.
     if (keepLResponse)
         prepared.lResponse.resize(pixelCount, 0.0);
     if (keepMResponse)
@@ -3229,7 +3159,6 @@ std::string perceptualMapKindLabel(PerceptualMapKind kind) {
     }
 }
 
-// The prepared vectors analyzePerceptualMap() reads for `kind` (see perceptualMapValues()).
 unsigned perceptualMapPreparedFields(PerceptualMapKind kind) {
     switch (kind) {
         case PerceptualMapKind::L: return kPreparedLResponse;
@@ -3256,10 +3185,6 @@ const std::vector<double> &perceptualMapValues(
     }
 }
 
-// Prepared images are cached per picture and settings. `requiredFields` (kPrepared* bits) are
-// the vectors the caller reads; when the cached entry lacks some of them (or there is none) the
-// entry is recomputed with requiredFields | computeFields | the fields it already had, and
-// replaces the old entry.
 const HdrvdpPreparedImage &getPreparedHdrvdpImageCached(
     const std::string &imagePath,
     const std::string &anchorPath,
@@ -3299,7 +3224,6 @@ const HdrvdpPreparedImage &getPreparedHdrvdpImageCached(
     const bool current = it != sCache.end() && it->second.mtime == mtime;
     if (!current || (it->second.prepared.fields & requiredFields) != requiredFields) {
         const unsigned fields = requiredFields | computeFields | (current ? it->second.prepared.fields : 0u);
-        // The old entry is replaced: take it out of the cache before computing the new one.
         HdrvdpPreparedImage previous;
         if (current)
             previous = std::move(it->second.prepared);
@@ -3308,9 +3232,6 @@ const HdrvdpPreparedImage &getPreparedHdrvdpImageCached(
         CachedPreparedHdrvdpImageEntry entry;
         entry.mtime = mtime;
         const HdrImage &image = readRadianceHDRCached(imagePath, addHalfStep, flipY);
-        // A current entry is completed with the spectral context its vectors were computed with
-        // (the former all-fields entry would have been reused as is); otherwise it is resolved
-        // as before.
         const HdrvdpParams params = makeHdrvdpParams();
         const HdrvdpSpectralContext &spectralContext = current
             ? *previous.spectralContext
@@ -3341,8 +3262,6 @@ VisibilityPyramid buildVisibilityPyramid(
     VisibilityPyramid pyramid;
     if (signal.empty() || width == 0 || height == 0)
         return pyramid;
-    // The 9x9 hi0 and 7x7 lo0 filters always run at full size. matlabPyrTools (corrDn, upConv)
-    // refuses a filter larger than the picture; these ports would read and write past the buffers.
     if (width < 9 || height < 9)
         throw std::runtime_error("HDR-VDP visibility needs a picture of at least 9 x 9 pixels.");
 
@@ -3758,8 +3677,6 @@ std::vector<double> computeHdrvdpSubsetContrastMap(
     VisibilityPyramid pyramid = buildVisibilityPyramid(achromatic, width, height, pixelsPerDegree);
     removeBaseBandDc(pyramid);
     const HdrvdpCsfLookup &csfLookup = getHdrvdpCsfLookupCached(pyramid.levels, params, sensitivityCorrection);
-    // The responses overwrite the band coefficients in place (coefficient i is only read by
-    // response i), instead of filling a full copy of the pyramid.
     std::vector<VisibilityPyramidLevel> &responseLevels = pyramid.levels;
     const double eps = 1e-8;
 
@@ -3812,9 +3729,6 @@ HdrvdpSubsetSideBySideResult computeHdrvdpSubsetSideBySide(
     const std::string *debugOutDir = nullptr,
     bool keepDetailMaps = false
 ) {
-    // keepDetailMaps: also fill result.contrastMap and result.probabilityMap (read only by the
-    // debug dump); otherwise they stay empty and only undetectMap and qualityJod are produced.
-    // diffMask is taken by value so that it can be released after the band loop.
     const HdrvdpParams params = makeHdrvdpParams();
     VisibilityPyramid refPyramid = buildVisibilityPyramid(reference.achromatic, width, height, pixelsPerDegree);
     VisibilityPyramid testPyramid = buildVisibilityPyramid(test.achromatic, width, height, pixelsPerDegree);
@@ -3833,8 +3747,6 @@ HdrvdpSubsetSideBySideResult computeHdrvdpSubsetSideBySide(
         logMeanAdaptFull[static_cast<size_t>(i)] = std::log10(clamped);
     }
 
-    // Same levels as the reference pyramid; every band of the first levelCount levels is assigned
-    // in the level loop below (the reference coefficients a copy would hold are never read).
     std::vector<VisibilityPyramidLevel> dLevels(refPyramid.levels.size());
     for (size_t levelIndex = 0; levelIndex < dLevels.size(); ++levelIndex) {
         dLevels[levelIndex].width = refPyramid.levels[levelIndex].width;
@@ -4029,7 +3941,6 @@ HdrvdpSubsetSideBySideResult computeHdrvdpSubsetSideBySide(
         qErr += minkowskiSum(dForQ, 0.8) / static_cast<double>(std::max<size_t>(1, levelCount));
         previousDForQ = std::move(dForQ);
     }
-    // Only dLevels (and the base size, a plain number) are read from here on.
     std::vector<double>().swap(diffMask);
     std::vector<VisibilityPyramidLevel>().swap(refPyramid.levels);
     std::vector<VisibilityPyramidLevel>().swap(testPyramid.levels);
@@ -4090,8 +4001,6 @@ HdrvdpSubsetSideBySideResult computeHdrvdpSubsetSideBySide(
     }
     if (usedBands > 0) {
         const double sigma = std::pow(10.0, params.siSigma) * pixelsPerDegree;
-        // logUndetect is computed in place of pMap (element i only reads pMap[i]); pMap is
-        // overwritten from the pooled values below anyway.
         std::vector<double> &logUndetect = pMap;
         #if defined(_OPENMP)
         #pragma omp parallel for schedule(static)
@@ -4204,7 +4113,7 @@ const double CIE_bf = (EG_CIE_y_b*EG_CIE_C_bD/EG_CIE_D);
 const double WHTEFFICACY = 179.;
 const double FTINY = 1e-6;
 const double PI = 3.14159265358979323846;
-const double kMPi = 3.14159265358979323846;  // M_PI as used by pictool.c
+const double kMPi = 3.14159265358979323846;
 const int XDECR = kRadianceXDecr;
 const int YDECR = kRadianceYDecr;
 const int YMAJOR = kRadianceYMajor;
@@ -4232,7 +4141,6 @@ inline void fcross(double *vres, const double *v1, const double *v2) {
     vres[1] = v1[2]*v2[0] - v1[0]*v2[2];
     vres[2] = v1[0]*v2[1] - v1[1]*v2[0];
 }
-// fvect.c normalize() incl. its first-order approximation close to unit length
 double normalize(double *v) {
     double len, d;
     d = DOT(v, v);
@@ -4251,8 +4159,6 @@ double normalize(double *v) {
     return len;
 }
 
-// printf-style text sink. Numbers always use '.' as decimal point (like the C locale of the
-// original), independent of the locale of the hosting process.
 void appendFormatted(std::string &sink, const char *fmt, va_list ap) {
     char decimalPoint = '.';
     if (const std::lconv *lc = std::localeconv()) {
@@ -4317,8 +4223,8 @@ void appendFormatted(std::string &sink, const char *fmt, va_list ap) {
 }
 
 struct Io {
-    std::string out;  // stdout of the original
-    std::string err;  // stderr of the original
+    std::string out;
+    std::string err;
     void outf(const char *fmt, ...) {
         va_list ap;
         va_start(ap, fmt);
@@ -4333,14 +4239,10 @@ struct Io {
     }
 };
 
-// Thrown for the original's exit() calls; the collected stdout/stderr stay valid.
 struct EvalGlareExit {
     int status;
 };
 
-// ---------------------------------------------------------------------------------------
-// image.c: views
-// ---------------------------------------------------------------------------------------
 struct RadView {
     int type = VT_PER;
     double vp[3] = {0., 0., 0.};
@@ -4443,7 +4345,6 @@ const char *setview(RadView &v) {
     return nullptr;
 }
 
-// image.c viewray() (the ray origin is not needed by evalglare and is not computed).
 double viewray(double *direc, const RadView &v, double x, double y) {
     double d, z;
 
@@ -4524,7 +4425,6 @@ inline void pix2loc(double *loc, int xr, int yr, int rt, int px, int py) {
     loc[1] = (y+.5)/yr;
 }
 
-// words.c fskip()/iskip(), badarg.c badarg() with the "fff"/"f" formats used by getviewopt()
 const char *iskip(const char *s) {
     while (std::isspace(static_cast<unsigned char>(*s)))
         s++;
@@ -4577,7 +4477,6 @@ int badarg(int ac, const char *const *av, const char *fl) {
     return 0;
 }
 
-// image.c getviewopt(): av[0] is the option, ac the number of available arguments incl. av[0]
 int getviewopt(RadView &v, int ac, const char *const *av) {
 #define EG_CHECK(c, l) \
     if ((av[0][c] && !std::isspace(static_cast<unsigned char>(av[0][c]))) || badarg(ac-1, av+1, l)) \
@@ -4640,7 +4539,6 @@ int getviewopt(RadView &v, int ac, const char *const *av) {
 #undef EG_CHECK
 }
 
-// image.c sscanview(): view options inside one header/view-file line
 int sscanview(RadView &vp, const char *s) {
     int ac;
     const char *av[4];
@@ -4671,7 +4569,6 @@ int sscanview(RadView &vp, const char *s) {
     return nvopts;
 }
 
-// image.c isview(); the program name of the original is "evalglare"
 bool isview(const char *s) {
     static const char *const altname[] = {"evalglare", "VIEW=", "rpict", "rvu", "rpiece", "rxpiece",
                                           "pinterp", "rview", nullptr};
@@ -4686,9 +4583,6 @@ bool isview(const char *s) {
     return false;
 }
 
-// header.c getheader(): replays the stored header lines through the original fgets() loop
-// (MAXLINE=2048, incl. its ungetc() handling of long lines) and calls fn for every line the
-// original callback would see (with its trailing '\n').
 template <typename Fn>
 void forEachHeaderLine(const std::vector<std::string> &lines, Fn fn) {
     std::string stream;
@@ -4696,7 +4590,7 @@ void forEachHeaderLine(const std::vector<std::string> &lines, Fn fn) {
         stream += line;
         stream += '\n';
     }
-    stream += '\n';  // the empty line that ends the header
+    stream += '\n';
     if (stream.empty() || !std::isprint(static_cast<unsigned char>(stream[0])))
         return;
     size_t pos = 0;
@@ -4705,7 +4599,6 @@ void forEachHeaderLine(const std::vector<std::string> &lines, Fn fn) {
     char buf[kMaxLine];
     for (;;) {
         buf[kMaxLine-2] = '\n';
-        // fgets(buf, MAXLINE, fp)
         int count = 0;
         bool gotAny = false;
         while (count < kMaxLine - 1) {
@@ -4727,7 +4620,7 @@ void forEachHeaderLine(const std::vector<std::string> &lines, Fn fn) {
             return;
         buf[count] = '\0';
         if (buf[buf[0] == '\r'] == '\n')
-            return;  // end of header
+            return;
         if (buf[kMaxLine-2] != '\n') {
             pushedBack = static_cast<unsigned char>(buf[kMaxLine-2]);
             buf[kMaxLine-2] = '\0';
@@ -4736,8 +4629,6 @@ void forEachHeaderLine(const std::vector<std::string> &lines, Fn fn) {
     }
 }
 
-// image.c viewfile() for -vf: returns -1 if the file cannot be opened, else the number of
-// view lines found (0 = bad view file)
 int viewfile(const std::string &fname, RadView &vp) {
     std::FILE *fp = (fname == "-") ? stdin : std::fopen(fname.c_str(), "r");
     if (!fp)
@@ -4791,10 +4682,10 @@ struct AcosLeq {
         const double inf = std::numeric_limits<double>::infinity();
         const double half = rr / kk;
         if (!(half == half) || half < 0.0) {
-            lo = inf;   // never true
+            lo = inf;
             hi = inf;
         } else if (half >= PI) {
-            lo = -inf;  // always true
+            lo = -inf;
             hi = -inf;
         } else {
             const double t = std::cos(half);
@@ -4813,9 +4704,6 @@ struct AcosLeq {
     }
 };
 
-// ---------------------------------------------------------------------------------------
-// pictool.c: picture with per-pixel geometry caches (pixinfo) and the glare source list
-// ---------------------------------------------------------------------------------------
 enum {
     PICT_GSN = 0,
     PICT_Z1_GSN,
@@ -4835,8 +4723,6 @@ enum {
 };
 using GlareInfo = std::array<double, PICT_GLSIZE>;
 
-// port: bounding box of all pixels ever added to a glare source; only used to restrict the
-// original whole-picture loops to the region where the source can have pixels (same order).
 struct GsBox {
     int x0 = std::numeric_limits<int>::max();
     int x1 = -1;
@@ -4869,12 +4755,11 @@ struct GeometryCache {
     std::vector<double> dir;
     std::vector<double> omega;
     std::vector<unsigned char> centerOk;
-    std::vector<std::pair<int, int>> normalErrors;   // pixels with "Normal error" (yy-major order)
+    std::vector<std::pair<int, int>> normalErrors;
     std::vector<double> normalErrorAngles;
 };
 
 bool sameViewGeometry(const RadView &a, const RadView &b) {
-    // the fields viewray() depends on, compared bit for bit
     return a.type == b.type && a.hoff == b.hoff && a.voff == b.voff && a.horiz == b.horiz &&
            a.vert == b.vert && a.hn2 == b.hn2 && a.vn2 == b.vn2 && a.vfore == b.vfore &&
            a.vaft == b.vaft &&
@@ -4884,8 +4769,6 @@ bool sameViewGeometry(const RadView &a, const RadView &b) {
            std::memcmp(a.vp, b.vp, sizeof(a.vp)) == 0;
 }
 
-// pictool.c splane_normal() with the two edge directions already evaluated (viewray results of
-// the same arguments are identical, so the four corner rays of a pixel are computed once).
 inline int splaneNormalFromDirs(const double *e1in, bool ok1, const double *e2in, bool ok2, double *n) {
     double e1[3] = {0, 0, 0};
     double e2[3] = {0, 0, 0};
@@ -4949,10 +4832,6 @@ double pictGetSangle(const RadView &v, int xr, int yr, int rt, int x, int y, boo
     return ang;
 }
 
-// pict_update_evalglare_caches(). fallbackView: pictool keeps the previously cached direction
-// where viewray() fails for the new view; when the picture's view is replaced by a command-line
-// view, that is the direction of the header view (if viewray() succeeded for it), otherwise the
-// zero vector of the freshly allocated cache.
 std::shared_ptr<GeometryCache> buildGeometry(const RadView &view, int xr, int yr, int rt,
                                              const RadView *fallbackView) {
     auto g = std::make_shared<GeometryCache>();
@@ -5003,9 +4882,6 @@ std::shared_ptr<GeometryCache> buildGeometry(const RadView &view, int xr, int yr
     return g;
 }
 
-// port: the geometry only depends on view, resolution and orientation; with
-// EvalGlareOptions::cacheGeometry it is cached across calls (the GUI evaluates the same picture
-// repeatedly). Only the most recent geometry is kept.
 std::mutex sGeometryMutex;
 std::shared_ptr<const GeometryCache> sLastGeometry;
 
@@ -5024,7 +4900,7 @@ std::shared_ptr<const GeometryCache> cachedGeometry(const RadView &view, int xr,
         std::lock_guard<std::mutex> lock(sMutex);
         if (sLast && sLast->xr == xr && sLast->yr == yr && sLast->rt == rt && sameViewGeometry(sLast->view, view))
             return sLast;
-        sLast.reset();  // release the old geometry before building a new one
+        sLast.reset();
     }
     std::shared_ptr<const GeometryCache> built = buildGeometry(view, xr, yr, rt, nullptr);
     std::lock_guard<std::mutex> lock(sMutex);
@@ -5032,10 +4908,6 @@ std::shared_ptr<const GeometryCache> cachedGeometry(const RadView &view, int xr,
     return built;
 }
 
-// port: conservative spatial index of glare source ids over pixel directions (cells of a cube grid
-// with edge >= the search half angle). If no cell around a direction lists a source that could be
-// merged into, no pixel of such a source lies within the search radius and the (exact) walk of
-// find_near_pgs() cannot find one, so it is skipped. Lists only grow (stale ids are harmless).
 struct DirGrid {
     double inv = 0.0;
     std::unordered_map<unsigned long long, std::vector<int>> cells;
@@ -5071,20 +4943,19 @@ struct Pict {
     int xr = 0;
     int yr = 0;
     int rt = kRadiancePixStandard;
-    RadView view;                 // p->view: modified in place by normalize() calls like pictool
+    RadView view;
     bool validView = true;
-    bool viewFixed = false;       // normalize() of vdir/vup no longer changes them
-    bool liveSameAsCache = true;  // view equals geo->view in all fields viewray() uses
+    bool viewFixed = false;
+    bool liveSameAsCache = true;
     std::shared_ptr<const GeometryCache> geo;
-    std::vector<float> col;       // RGB per pixel, column major
+    std::vector<float> col;
     std::vector<int> gsn;
     std::vector<unsigned char> pgs;
     std::vector<GlareInfo> gli;
     std::vector<GsBox> box;
     std::string comment;
-    std::unique_ptr<DirGrid> grid;   // port: see DirGrid (built for the merge searches)
+    std::unique_ptr<DirGrid> grid;
     float gridRadius = -1.0f;
-    // port: largest av_omega of the glare sources lo..hi, cached until a source changes
     unsigned long long omegaVersion = 0;
     unsigned long long cachedVersion = ~0ULL;
     int cachedLo = 0;
@@ -5111,7 +4982,6 @@ struct Pict {
     const double *cdir(int x, int y) const { return &geo->dir[idx(x, y) * 3]; }
     bool centerOk(int x, int y) const { return geo->centerOk[idx(x, y)] != 0; }
     bool inside(int x, int y) const { return x >= 0 && y >= 0 && x < xr && y < yr; }
-    // pict_is_validpixel()
     bool valid(int x, int y) const {
         const size_t i = idx(x, y);
         return ((view.type != VT_ANG) || (DOT(&geo->dir[i*3], view.vdir) >= 0.0)) && geo->omega[i] > 0.0;
@@ -5125,7 +4995,6 @@ struct Pict {
     double &gl(int i, int field) { return gli[static_cast<size_t>(i)][static_cast<size_t>(field)]; }
 };
 
-// normalize(vdir), normalize(vup) as done by every pict_get_sigma/tau/vangle/hangle call
 void normalizeViewVectors(Pict &p) {
     if (p.viewFixed)
         return;
@@ -5142,7 +5011,6 @@ void normalizeViewVectors(Pict &p) {
         p.liveSameAsCache = sameViewGeometry(p.view, p.geo->view);
 }
 
-// pict_get_dir(): direction at integer pixel (x,y) with the current view
 bool pictGetDir(const Pict &p, int x, int y, double *dir) {
     if (p.liveSameAsCache && p.inside(x, y)) {
         const size_t i = p.idx(x, y);
@@ -5156,10 +5024,9 @@ bool pictGetDir(const Pict &p, int x, int y, double *dir) {
     return viewray(dir, p.view, pc[0], pc[1]) >= 0;
 }
 
-// The double coordinates of pictool's angle functions are truncated to int by pict_get_dir().
 inline int truncCoord(double v) {
     if (!(v == v) || v >= 2147483648.0 || v <= -2147483649.0)
-        return std::numeric_limits<int>::min();  // x86 cvttsd2si result for NaN/overflow
+        return std::numeric_limits<int>::min();
     return static_cast<int>(v);
 }
 
@@ -5217,25 +5084,21 @@ bool pictGetHangle(Pict &p, double x, double y, double *a) {
     return true;
 }
 
-// The loops of evalglare only use pict_get_hangle() as validity test of the pixel centre.
 inline bool hangleOk(Pict &p, int x, int y) {
     normalizeViewVectors(p);
     return p.centerOk(x, y);
 }
 
-} // namespace eg
+}
 
 namespace eg {
 
-// ---------------------------------------------------------------------------------------
-// muc_randvar.c (one-dimensional, samples stored)
-// ---------------------------------------------------------------------------------------
 struct RandVar {
     int n = 0;
     double w = 0.0;
     double sum = 0.0;
     double sumSqr = 0.0;
-    double minV = 1e10;    // FHUGE
+    double minV = 1e10;
     double maxV = -1e10;
     std::vector<double> samples;
 
@@ -5251,7 +5114,6 @@ struct RandVar {
         w += 1.0;
         n++;
     }
-    // muc_rvar_get_vx(): returns false (output untouched) without samples
     bool variance(double &vx) const {
         if (w == 0.0)
             return false;
@@ -5261,7 +5123,6 @@ struct RandVar {
         return true;
     }
     double sortedAt(long k) {
-        // value of the k-th smallest sample (like qsort + index); out of range -> 0 (undefined)
         if (k < 0 || k >= static_cast<long>(samples.size()))
             return 0.0;
         std::nth_element(samples.begin(), samples.begin() + k, samples.end());
@@ -5275,8 +5136,6 @@ struct RandVar {
         }
         return val;
     }
-    // muc_rvar_get_percentile(): "rv->n % 1/percentile == 0" is always true, so the value is
-    // always averaged with the element below (indices truncated like the implicit int conversion)
     double percentile(double p) {
         double val = sortedAt(static_cast<long>(n*p));
         val += sortedAt(static_cast<long>(n*p - 1));
@@ -5292,9 +5151,6 @@ struct RandVar {
     }
 };
 
-// ---------------------------------------------------------------------------------------
-// evalglare.c subroutines
-// ---------------------------------------------------------------------------------------
 void add_pixel_to_gs(Pict &p, int x, int y, int gsn, Io &io) {
     double old_av_posx, old_av_posy, old_av_lum, old_omega, act_omega, new_omega, act_lum,
         temp_av_posx, temp_av_posy;
@@ -5331,9 +5187,6 @@ void add_pixel_to_gs(Pict &p, int x, int y, int gsn, Io &io) {
     p.box[static_cast<size_t>(gsn)].add(x, y);
 }
 
-// subroutine for peak extraction. NOTE: the original limits the x range by the picture HEIGHT
-// (x_max = ysize-1); kept. Columns beyond the picture width (tall pictures) are outside the
-// original's memory (undefined) and are treated as outside the radius.
 int find_split(Pict &p, int x, int y, double r, int i_split_start, int i_split_end) {
     int i_find_split, x_min, x_max, y_min, y_max, ix, iy, iix, iiy, dx, dy, out_r;
     const AcosLeq within(r, 2.0);
@@ -5344,13 +5197,9 @@ int find_split(Pict &p, int x, int y, double r, int i_split_start, int i_split_e
     y_min = 0;
     x_max = p.yr - 1;
     y_max = p.yr - 1;
-    // port: no pixel of a source in [i_split_start, i_split_end] near this direction -> 0
-    // (the direction grid of find_near_pgs() uses cells for the larger merge radius)
     if (p.grid && r / 2.0 <= static_cast<double>(p.gridRadius) / 2.0 &&
             !p.grid->any(d0, [&](int g) { return g >= i_split_start && g <= i_split_end; }))
         return 0;
-    // port: with a single candidate source the result is that source as soon as one of its
-    // pixels is visited (the original returns the last match, which then has the same number)
     const bool singleCandidate = (i_split_start == i_split_end);
 
     for (iiy = 1; iiy <= 2; iiy++) {
@@ -5391,7 +5240,6 @@ int find_split(Pict &p, int x, int y, double r, int i_split_start, int i_split_e
     return i_find_split;
 }
 
-// subroutine to find nearby glare source pixels (and to merge glare sources)
 int find_near_pgs(Pict &p, int x, int y, float r, int act_gsn, int max_gsn, int min_gsn, Io &io) {
     int dx, dy, i_near_gs, x_min, x_max, y_min, y_max, ix, iy, iix, iiy, old_gsn, new_gsn,
         find_gsn, change, stop_y_search, stop_x_search;
@@ -5420,7 +5268,6 @@ int find_near_pgs(Pict &p, int x, int y, float r, int act_gsn, int max_gsn, int 
         const double oldOmega = p.gl(old_gsn, PICT_AVOMEGA);
         if (!(p.maxOmega(min_gsn, max_gsn) > oldOmega))
             return i_near_gs;
-        // port: skip the walk if no source that could qualify has pixels near this direction
         const double rho = static_cast<double>(r) / 2.0;
         if (rho > 1e-4 && rho < 1.0) {
             if (!p.grid || p.gridRadius != r) {
@@ -5442,7 +5289,7 @@ int find_near_pgs(Pict &p, int x, int y, float r, int act_gsn, int max_gsn, int 
                 return i_near_gs;
         }
     } else if (max_gsn < 1) {
-        return 0;  // port: no glare source exists yet, the walk cannot find one
+        return 0;
     }
     for (iiy = 1; iiy <= 2; iiy++) {
         dy = iiy * 2 - 3;
@@ -5453,8 +5300,6 @@ int find_near_pgs(Pict &p, int x, int y, float r, int act_gsn, int max_gsn, int 
         ixm[1] = x;
         ixm[2] = x;
         stop_y_search = 0;
-        // (once stop_y_search is set the original keeps iterating the remaining rows without
-        // doing anything; leaving the loop is equivalent)
         while (iy <= y_max && iy >= y_min && stop_y_search == 0) {
             for (iix = 1; iix <= 2; iix++) {
                 dx = iix * 2 - 3;
@@ -5497,9 +5342,6 @@ int find_near_pgs(Pict &p, int x, int y, float r, int act_gsn, int max_gsn, int 
         p.gl(old_gsn, PICT_NPIX) = 0.;
         p.gl(old_gsn, PICT_LMAX) = 0.;
         i_near_gs = new_gsn;
-        // the original scans the whole picture (x-major); only the bounding box of old_gsn can
-        // contain its pixels, so the scan is restricted to it (same order, same result). The
-        // validity test of the original uses the search centre (x,y), which is always valid here.
         const GsBox b = p.box[static_cast<size_t>(old_gsn)];
         if (!b.empty() && p.valid(x, y)) {
             for (int xx = b.x0; xx <= b.x1; xx++)
@@ -5512,8 +5354,6 @@ int find_near_pgs(Pict &p, int x, int y, float r, int act_gsn, int max_gsn, int 
     return i_near_gs;
 }
 
-// subroutine for the calculation of the task luminance (iy outer loop, no validity test, like the
-// original)
 double get_task_lum(Pict &p, int x, int y, float r, int task_color, std::vector<unsigned char> *member) {
     int x_min, x_max, y_min, y_max, ix, iy;
     double av_lum, omega_sum, act_lum;
@@ -5548,7 +5388,6 @@ double get_task_lum(Pict &p, int x, int y, float r, int task_color, std::vector<
     return av_lum;
 }
 
-// subroutine for coloring the glare sources
 int setglcolor(Pict &p, int x, int y, int acol, int uniform_gs, double u_r, double u_g, double u_b) {
     int icol;
     double act_lum, l;
@@ -5574,7 +5413,7 @@ int setglcolor(Pict &p, int x, int y, int acol, int uniform_gs, double u_r, doub
         case 6: pr = 0.333 / CIE_rf; pg = 0.333 / CIE_gf; pb = 0.333 / CIE_bf; break;
         case 999: pr = 1.0 / WHTEFFICACY; pg = 1.0 / WHTEFFICACY; pb = 1.0 / WHTEFFICACY; break;
         case 998: pr = u_r /(l* CIE_rf); pg = u_g /(l* CIE_gf); pb = u_b /(l* CIE_bf); break;
-        default: pr = pg = pb = 0.0; break;  // (uninitialised in the original; not reachable)
+        default: pr = pg = pb = 0.0; break;
     }
     float *c = p.color(x, y);
     act_lum = luminance(c);
@@ -5584,7 +5423,6 @@ int setglcolor(Pict &p, int x, int y, int acol, int uniform_gs, double u_r, doub
     return icol;
 }
 
-// subroutine for removing a pixel from a glare source
 void split_pixel_from_gs(Pict &p, int x, int y, int new_gsn, Io &io) {
     int old_gsn;
     double old_av_posx, old_av_posy, old_av_lum, old_omega, act_omega, new_omega, act_lum,
@@ -5611,17 +5449,11 @@ void split_pixel_from_gs(Pict &p, int x, int y, int new_gsn, Io &io) {
     add_pixel_to_gs(p, x, y, new_gsn, io);
 }
 
-// subroutine for the calculation of the position index. The coordinates are passed as float
-// and truncated to int by pict_get_dir() (the source centroid is truncated, not rounded).
-// If no direction exists at the position the original uses uninitialised variables; 0 is used.
 float get_posindex(Pict &p, float x, float y, int postype) {
     float posindex;
     double teta = 0.0, beta, phi = 0.0, sigma = 0.0, tau = 0.0, deg;
 
     if (p.viewFixed) {
-        // port: once normalize() no longer changes the view vectors the four pictool calls have
-        // no side effects; evaluate them with the same operations but without the repeated
-        // direction lookups (pict_get_tau() recomputes sigma) and the unused horizontal angle.
         double pvdir[3];
         if (pictGetDir(p, truncCoord(x), truncCoord(y), pvdir)) {
             double hv[3], vv[3], h[3];
@@ -5639,7 +5471,7 @@ float get_posindex(Pict &p, float x, float y, int postype) {
             h[2] = h[2] - p.view.vdir[2];
             normalize(h);
             tau = std::acos(DOT(p.view.vup, h));
-            teta = 1.0;  // (only tested against 0 in the original)
+            teta = 1.0;
         }
     } else {
         pictGetVangle(p, x, y, &phi);
@@ -5659,11 +5491,9 @@ float get_posindex(Pict &p, float x, float y, int postype) {
     sigma = sigma * deg;
 
     if (postype == 1) {
-        // KIM model
         posindex = static_cast<float>(std::exp((sigma-(-0.000009*tau*tau*tau+0.0014*tau*tau+0.0866*tau+21.633)) /
                                                (-0.000009*tau*tau*tau+0.0013*tau*tau+0.0853*tau+8.772)));
     } else {
-        // Guth model, equation from IES lighting handbook
         posindex = static_cast<float>(std::exp((35.2 - 0.31889 * tau - 1.22 * std::exp(-2 * tau / 9)) / 1000 * sigma +
                                                (21 + 0.26667 * tau - 0.002963 * tau * tau) / 100000 * sigma * sigma));
         // below line of sight, using Iwata model, CIE2010, converted coordinate system
@@ -5697,7 +5527,6 @@ inline void setGrey(float *c, double v) {
     c[2] = static_cast<float>(v);
 }
 
-// cut_view_1 / cut_view_2 / cut_view_3 (cutting the field of view)
 void cutView(Pict &p, int type) {
     double ang, teta = 0.0, phi = 0.0, phi2 = 0.0, border, lum, newlum;
     for (int x = 0; x < p.xr; x++)
@@ -5872,8 +5701,6 @@ float get_ugp2(Pict &p, double lum_backg, int igs, const std::vector<float> &pos
     return static_cast<float>(ugp2);
 }
 
-// disability glare according to Poynter. sigmaAt[i]: pict_get_sigma() at the (double) centroid;
-// when it fails the original keeps the previous loop value.
 float get_disability(Pict &p, double lum_backg, int igs, const std::vector<double> &sigmaAt,
                      const std::vector<unsigned char> &sigmaOk, Io &io) {
     (void)lum_backg;
@@ -5936,25 +5763,21 @@ float get_pgsv(double E_v, double E_mask, double omega_mask, double lum_mask_av,
     return pgsv;
 }
 
-} // namespace eg
+}
 
 namespace eg {
 
-// ---------------------------------------------------------------------------------------
-// Picture input (pictool pict_read): header (views, exposure), orientation, grey conversion
-// ---------------------------------------------------------------------------------------
 struct PictHeader {
     RadView view;
-    int viewLines = 0;              // hi.ok
+    int viewLines = 0;
     const char *viewError = nullptr;
     double exposure = 1.0;
-    bool invalidExposure = false;   // "EXPOSURE=" together with a tab -> the original stops
+    bool invalidExposure = false;
 };
 
-// gethinfo() applied to every header line; the view starts from pict_init()'s stdview + setview()
 PictHeader parsePictHeader(const HdrImage &img) {
     PictHeader h;
-    setview(h.view);  // pict_init(): p->view = stdview; pict_update_view(p)
+    setview(h.view);
     const std::vector<std::string> fallback = img.headerLines;
     const std::vector<std::string> &lines = img.rawHeaderLines.empty() ? fallback : img.rawHeaderLines;
     forEachHeaderLine(lines, [&](const char *s) {
@@ -5970,7 +5793,7 @@ PictHeader parsePictHeader(const HdrImage &img) {
             h.exposure *= std::atof(s + 9);
         }
     });
-    h.viewError = setview(h.view);  // pict_update_view()
+    h.viewError = setview(h.view);
     return h;
 }
 
@@ -5981,8 +5804,6 @@ void throwInvalidExposure(Io &io) {
     throw EvalGlareExit{1};
 }
 
-// Luminance weights of the port (header-aware). Plain Radiance pictures use the exact CIE
-// coefficients of the original.
 struct LuminanceWeights {
     std::array<double, 3> w{{CIE_rf, CIE_gf, CIE_bf}};
     std::string description;
@@ -6033,10 +5854,10 @@ std::vector<float> greyValues(const HdrImage &img, double exposure, const std::a
     return grey;
 }
 
-struct SimplePict {      // mask and multi-image pictures: grey colours only
+struct SimplePict {
     int xr = 0;
     int yr = 0;
-    std::vector<float> grey;  // column major
+    std::vector<float> grey;
 };
 
 HdrImage readPictureFile(const std::string &path) {
@@ -6067,7 +5888,6 @@ SimplePict readSimplePict(const std::string &path, bool headerAwareWeights, Io &
     return sp;
 }
 
-// pictool pict_write(): "#?RADIANCE", date, comment, VIEW, FORMAT, resolution, scanlines
 void pictWrite(const Pict &p, const std::string &path, Io &io) {
     if (path.empty()) {
         io.errf("Can't open %s for writing\n", "");
@@ -6114,9 +5934,6 @@ void pictWrite(const Pict &p, const std::string &path, Io &io) {
     }
 }
 
-// ---------------------------------------------------------------------------------------
-// The evalglare main program
-// ---------------------------------------------------------------------------------------
 struct RunState {
     const EvalGlareOptions &o;
     EvalGlareAnalysisResult &res;
@@ -6130,7 +5947,6 @@ int convertY(const EvalGlareOptions &o, int y, int height) {
 void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
     Pict pict;
     Pict *p = &pict;
-    // ---- program options (variables of the original) ----
     int lowlight = o.lowLightCorrection ? 1 : 0;
     int multi_image_mode = o.multiImageMode ? 1 : 0;
     double dir_ill = o.directIlluminance;
@@ -6213,7 +6029,7 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
     double patch_angle = o.patchAngleDegrees;
     double lum_source = lum_thres;
     int igs = 0;
-    double sum_glare = 0.0;   // (uninitialised in the original)
+    double sum_glare = 0.0;
     double lum_backg_cos = 0.0;
     double sigma = 0.0;
     int i = 0;
@@ -6238,13 +6054,12 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
     }
 
     RandVar s_mask, s_band, s_z1, s_z2;
-    const bool wantPositionStats = (output == 0 && detail_out == 1 && !o.simple);  // port: only when printed
+    const bool wantPositionStats = (output == 0 && detail_out == 1 && !o.simple);
 
-    // set multiplier for task method to 5, if not specified
     if (task_lum == 1 && thres_activate == 0)
         lum_thres = 5.0f;
     if (multi_image_mode)
-        calcfast = 1;  // (-Q also sets output = 3 while the options are parsed)
+        calcfast = 1;
     if (output == 1 && ext_vill == 1)
         calcfast = 1;
     if (output == 2 && ext_vill == 1)
@@ -6261,12 +6076,10 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
         throw EvalGlareExit{1};
     }
 
-    // ---- mask picture (read while parsing the options in the original) ----
     SimplePict pm;
     if (masking)
         pm = readSimplePict(o.maskPath, false, io);
 
-    // ---- read picture file ----
     PictHeader hdr;
     std::shared_ptr<std::vector<double>> equivalentMap;
     {
@@ -6294,14 +6107,13 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
         }
         std::vector<float> grey = greyValues(img, hdr.exposure * markScale, lw.w, equivalentMap.get());
         equivalentMap.reset();
-        img = HdrImage();  // release the input pixels early
+        img = HdrImage();
         pict.col.resize(grey.size() * 3);
         for (size_t k = 0; k < grey.size(); ++k)
             pict.col[k*3] = pict.col[k*3+1] = pict.col[k*3+2] = grey[k];
     }
     const size_t npixels = static_cast<size_t>(pict.xr) * static_cast<size_t>(pict.yr);
 
-    // ---- view handling: header view, or the command-line view (overriding it completely) ----
     RadView userview;
     int gotuserview = 0;
     userview.horiz = 0;
@@ -6352,7 +6164,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             throw EvalGlareExit{1};
         }
         fallbackView = &headerView;
-        // second pict_update_evalglare_caches(): the picture is converted to grey again
         for (size_t k = 0; k < npixels; ++k) {
             float *c = &pict.col[k*3];
             const float v = static_cast<float>(luminance(c)/179.0);
@@ -6383,7 +6194,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
 
     res.width = static_cast<size_t>(pict.xr);
     res.height = static_cast<size_t>(pict.yr);
-    // y coordinates of the options (GUI: top-down)
     yt = convertY(o, o.taskY, pict.yr);
     y_zone = convertY(o, o.zoneCenterY, pict.yr);
     y_disk = convertY(o, o.diskY, pict.yr);
@@ -6392,7 +6202,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
         yfillmin = pict.yr - 1 - o.fillYMin;
     }
 
-    // ---- several checks ----
     if (p->view.type == VT_PAR) {
         io.errf("error: wrong view type! must not be parallel ! \n");
         throw EvalGlareExit{1};
@@ -6413,7 +6222,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
         }
     }
 
-    // ---- check size of search radius ----
     int rmx = (p->xr / 2);
     int rmy = (p->yr / 2);
     int rx = (p->xr / 2 + 10);
@@ -6422,7 +6230,7 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
     {
         const double zero[3] = {0, 0, 0};
         const double *dc = p->inside(rmx, rmy) ? p->cdir(rmx, rmy) : zero;
-        const double *dr = p->inside(rx, ry) ? p->cdir(rx, ry) : zero;  // (outside: undefined in the original)
+        const double *dr = p->inside(rx, ry) ? p->cdir(rx, ry) : zero;
         r_center = std::acos(DOT(dc, dr)) * 2 / 10;
     }
     double search_pix = max_angle / r_center;
@@ -6435,14 +6243,12 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             io.errf("warning: search radius less than 3 pixels! -> %f \n", search_pix);
     }
 
-    // ---- check task position ----
     if (task_lum == 1) {
         if (xt >= p->xr || yt >= p->yr || xt < 0 || yt < 0) {
             io.errf("error: task position outside picture!! exit...");
             throw EvalGlareExit{1};
         }
     }
-    // port: the original does not check these positions (out-of-range access)
     if (zones > 0 && !p->inside(x_zone, y_zone))
         throw std::runtime_error("evalglare: zone center outside picture");
     if (set_lum_max2 >= 2 && !p->inside(x_disk, y_disk))
@@ -6457,10 +6263,9 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
     p->gl(igs, PICT_Z1_GSN) = 0;
     p->gl(igs, PICT_Z2_GSN) = 0;
 
-    std::vector<double> nopos, posw, posw2;  // port: samples for the medians (only when printed)
+    std::vector<double> nopos, posw, posw2;
 
     if (multi_image_mode < 1) {
-        // ---- cut out GUTH field of view and exit without glare evaluation (-g) ----
         if (cut_view == 2) {
             if (cut_view_type == 1) {
                 cutView(*p, 1);
@@ -6477,7 +6282,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             throw EvalGlareExit{1};
         }
 
-        // ---- write positionindex into checkfile and exit (-p) ----
         if (posindex_picture == 1) {
             for (x = 0; x < p->xr; x++)
                 for (y = 0; y < p->yr; y++) {
@@ -6492,13 +6296,12 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             throw EvalGlareExit{1};
         }
 
-        // ---- fill, if necessary from 0 to yfillmin ----
         if (fill == 1) {
             for (x = 0; x < p->xr; x++)
                 for (y = yfillmin; y > 0; y = y - 1) {
                     const int y1 = y + 1;
                     if (y1 >= p->yr)
-                        continue;  // (outside the picture: undefined in the original)
+                        continue;
                     lum = luminance(p->color(x, y1));
                     setGrey(p->color(x, y), lum / 179.0);
                 }
@@ -6506,7 +6309,7 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
 
         if (calcfast == 0) {
             const auto evBegin = std::chrono::steady_clock::now();
-            std::vector<float> posAt;   // port: position indices precomputed in parallel when needed
+            std::vector<float> posAt;
             bool posReady = false;
             auto posindexAt = [&](int px, int py) -> double {
                 if (!posReady && p->viewFixed) {
@@ -6544,14 +6347,13 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                         if (p->valid(x, y)) {
                             if (fill == 1 && y >= yfillmax) {
                                 const int y1 = y - 1;
-                                if (y1 >= 0) {  // (outside the picture: undefined in the original)
+                                if (y1 >= 0) {
                                     lum = luminance(p->color(x, y1));
                                     setGrey(p->color(x, y), lum / 179.0);
                                 }
                             }
                             if (lum > abs_max)
                                 abs_max = lum;
-                            // set luminance restriction, if -m is set
                             if (img_corr == 1) {
                                 if (set_lum_max == 1 && lum >= lum_max) {
                                     setGrey(p->color(x, y), new_lum_max / 179.0);
@@ -6595,7 +6397,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                 }
             logProfileStage("illuminance-loop", evBegin, std::chrono::steady_clock::now());
 
-            // check if image has black corners AND a perspective view
             if (zero_corner_px/n_corner_px > 0.70 && (p->view.type == VT_PER)) {
                 io.outf(" corner pixels are to  %f %% black! \n", zero_corner_px/n_corner_px*100);
                 io.outf("error! The image has black corners AND header contains a perspective view type definition !!!\n");
@@ -6656,7 +6457,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             E_v = E_vl_ext;
         }
 
-        // ---- cut out GUTH field of view for glare evaluation (-G) ----
         if (cut_view == 1) {
             if (cut_view_type == 1) {
                 cutView(*p, 1);
@@ -6683,7 +6483,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
         if (lum_thres > 100)
             lum_source = lum_thres;
 
-        // ---- local-only (port): restrict the glare source search to the mask/zone region ----
         std::vector<unsigned char> localRegion;
         if (o.localOnly) {
             localRegion.assign(npixels, 0);
@@ -6707,7 +6506,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             return localRegion.empty() || localRegion[p->idx(px, py)] != 0;
         };
 
-        // ---- first glare source scan: find primary glare sources ----
         const auto scanBegin = std::chrono::steady_clock::now();
         if (patchmode == 0) {
             int lastpixelwas_gs;
@@ -6745,7 +6543,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                 }
             }
         } else {
-            // patchmode on! calculation only for angular projection!
             const double angle_v = p->view.vert;
             const double angle_h = p->view.horiz;
             const int patch_pixdistance_x = static_cast<int>(std::floor(p->xr/angle_h*patch_angle));
@@ -6791,7 +6588,7 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                                 if (y_lines % 2 == 1)
                                     add = 1;
                                 if (i1 < 1 || i1 > igs)
-                                    continue;  // (outside the patch list: undefined in the original)
+                                    continue;
                                 if (y > p->gl(i1, PICT_DYMAX)) {
                                     if (x > p->gl(i1, PICT_DXMAX))
                                         i2 = i1+nx_patch+add;
@@ -6826,12 +6623,9 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
         if (calcfast == 1 || search_pix <= 1.0 || calcfast == 2 || patchmode > 0)
             skip_second_scan = 1;
 
-        // ---- second glare source scan: combine glare sources facing each other ----
         const auto scan2Begin = std::chrono::steady_clock::now();
         int change = 1;
         if (skip_second_scan == 0) {
-            // port: the pixels with gsn > 0 do not change during this scan; visit only them (in
-            // the original x-major order).
             std::vector<std::pair<int, int>> sourcePixels;
             for (x = 0; x < p->xr; x++)
                 for (y = 0; y < p->yr; y++)
@@ -6872,7 +6666,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
         }
         logProfileStage("second-scan", scan2Begin, std::chrono::steady_clock::now());
 
-        // ---- smoothing: add secondary glare sources ----
         int i_max = igs;
         if (sgs == 1) {
             const auto smoothBegin = std::chrono::steady_clock::now();
@@ -6887,8 +6680,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             }
             search_pix = max_angle / r_center / 1.75;
             const float r = static_cast<float>(search_pix);
-            // port: primary pixels (pgs == 1) do not change during the smoothing; windows without
-            // primary pixels of a source cannot add the pixel to that source (omega_gs = 0).
             std::vector<int> prefix(static_cast<size_t>(p->xr + 1) * static_cast<size_t>(p->yr + 1), 0);
             auto pref = [&](int px, int py) -> int & { return prefix[static_cast<size_t>(px) * static_cast<size_t>(p->yr + 1) + static_cast<size_t>(py)]; };
             for (int px = 0; px < p->xr; ++px)
@@ -6902,8 +6693,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                         continue;
                     if (!(p->valid(x, y) && p->gsn[p->idx(x, y)] == 0))
                         continue;
-                    // add_secondary_gs() window (float arithmetic, truncation and the "-2" clamp
-                    // of the original)
                     int x_min = static_cast<int>(static_cast<float>(x) - r);
                     if (x_min < 0)
                         x_min = 0;
@@ -6946,7 +6735,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             logProfileStage("smoothing", smoothBegin, std::chrono::steady_clock::now());
         }
 
-        // ---- extract extremes from glare sources to extra glare source ----
         if (splithigh == 1 && lum_total_max > limit) {
             const auto splitBegin = std::chrono::steady_clock::now();
             const double r_split = max_angle / 2.0;
@@ -7017,7 +6805,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             logProfileStage("peak-extraction", splitBegin, std::chrono::steady_clock::now());
         }
 
-        // ---- calculation of direct vertical illuminance for CGI and for disability glare, coloring glare sources ----
         if (calcfast == 0 || calcfast == 2) {
             for (x = 0; x < p->xr; x++)
                 for (y = 0; y < p->yr; y++) {
@@ -7036,7 +6823,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             lum_backg_cos = (E_v - E_v_dir) / 3.1415927;
         }
 
-        // ---- calc of band luminance distribution if applied ----
         if (band_calc == 1) {
             res.bandAssignments.assign(npixels, 0);
             const int x_max = p->xr - 1;
@@ -7084,8 +6870,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             res.bandMaxLuminance = bbox_band[1];
         }
 
-        // ---- glare source statistics ----
-        // position index (float, truncated centroid) of every glare source, computed once
         std::vector<float> posOf(static_cast<size_t>(igs + 1), 1.0f);
         auto refreshPosindex = [&]() {
             posOf.assign(static_cast<size_t>(igs + 1), 1.0f);
@@ -7121,7 +6905,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
         if (non_cos_lb == 2)
             lum_backg = E_v / 3.1415927;
 
-        // ---- masking ----
         if (masking == 1) {
             for (x = 0; x < p->xr; x++)
                 for (y = 0; y < p->yr; y++) {
@@ -7150,7 +6933,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             const double lum_mask_median = s_mask.median();
             double bbox[2] = {0.0, 0.0};
             s_mask.boundingBox(bbox);
-            // PSGV only why masking of window is applied!
             if (task_lum == 0 || lum_task == 0.0) {
                 io.errf(" warning: Task area not set or task luminance=0 ! pgsv cannot be calculated (set to -99)!!\n");
                 pgsv = -99;
@@ -7180,7 +6962,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             res.mask.verticalIlluminance = E_v_mask;
         }
 
-        // ---- zones ----
         if (zones > 0) {
             res.zoneAssignments.assign(npixels, 0);
             const AcosLeq inZone1(angle_z1, 2.0);
@@ -7192,7 +6973,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                             const double D = DOT(p->cdir(x, y), p->cdir(x_zone, y_zone));
                             const double lum_actual = luminance(p->color(x, y));
                             const int act_gsn = p->gsn[p->idx(x, y)];
-                            // zone 1
                             const bool z1 = inZone1(D);
                             if (z1) {
                                 res.zoneAssignments[static_cast<size_t>(y) * static_cast<size_t>(p->xr) + static_cast<size_t>(x)] = 1;
@@ -7220,7 +7000,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                                     p->gl(splitgs, PICT_EGLARE) = p->gl(splitgs, PICT_EGLARE) + delta_E;
                                 }
                             }
-                            // zone 2 (r_actual > angle_z1 && r_actual <= angle_z2)
                             if (!z1 && D >= -1.0 && D <= 1.0 && inZone2(D)) {
                                 res.zoneAssignments[static_cast<size_t>(y) * static_cast<size_t>(p->xr) + static_cast<size_t>(x)] = 2;
                                 i_z2 = i_z2+1;
@@ -7248,7 +7027,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                         }
                     }
                 }
-            // average luminance in zones, percentiles, median, min and max
             double lum_z2_std = 0.0, lum_z2_median = 0.0, bbox_z2[2] = {0.0, 0.0};
             if (zones == 2) {
                 lum_z2_av = lum_z2_av/omega_z2;
@@ -7270,7 +7048,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                 io.outf("zoning:z1_omega,z1_av_lum,z1_median_lum,z1_std_lum,z1_perc_75,z1_perc_95,z1_lum_min,z1_lum_max,Ez1,i_z1: %f %f %f %f %f %f %f %f %f %i\n",
                         omega_z1, lum_z1_av, lum_z1_median, std::sqrt(lum_z1_std), per_75_z1, per_95_z1, bbox_z1[0], bbox_z1[1], Ez1, i_z1);
                 if (zones == 2) {
-                    // port: prints the zone-2 pixel count (the original prints i_z1 here)
                     io.outf("zoning:z2_omega,z2_av_lum,z2_median_lum,z2_std_lum,z2_perc_75,z2_perc_95,z2_lum_min,z2_lum_max,Ez2,i_z2:  %f %f %f %f %f %f %f %f %f %i\n",
                             omega_z2, lum_z2_av, lum_z2_median, std::sqrt(lum_z2_std), per_75_z2, per_95_z2, bbox_z2[0], bbox_z2[1], Ez2, i_z2);
                 }
@@ -7300,7 +7077,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             refreshPosindex();
         }
 
-        // ---- resorting glare source numbers ----
         std::vector<int> new_gs_number(static_cast<size_t>(igs + 1), 0);
         i = 0;
         for (x = 0; x <= igs; x++) {
@@ -7312,7 +7088,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
         }
         no_glaresources = i;
 
-        // ---- glare sources (patch coefficient output) ----
         if (output == 4) {
             i = 0;
             for (x = 0; x <= igs; x++) {
@@ -7340,19 +7115,17 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                 }
         }
 
-        // per-source sigma (pict_get_sigma at the double centroid) for the detail output and Lveil
         std::vector<double> sigmaAt(static_cast<size_t>(igs + 1), 0.0);
         std::vector<unsigned char> sigmaOk(static_cast<size_t>(igs + 1), 0);
         for (int k = 0; k <= igs; ++k)
             if (p->gl(k, PICT_NPIX) > 0)
                 sigmaOk[static_cast<size_t>(k)] = pictGetSigma(*p, p->gl(k, PICT_AVPOSX), p->gl(k, PICT_AVPOSY), &sigmaAt[static_cast<size_t>(k)]);
 
-        // cached direction at the truncated centroid (x2 = av_posx etc.)
         const double zeroDir[3] = {0.0, 0.0, 0.0};
         auto centroidDir = [&](int k) -> const double * {
             const int x2 = truncCoord(p->gl(k, PICT_AVPOSX));
             const int y2 = truncCoord(p->gl(k, PICT_AVPOSY));
-            return p->inside(x2, y2) ? p->cdir(x2, y2) : zeroDir;  // (outside: undefined in the original)
+            return p->inside(x2, y2) ? p->cdir(x2, y2) : zeroDir;
         };
         double dgp = 0.0;
         std::vector<EvalGlareSourceDetail> details;
@@ -7374,7 +7147,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             return d;
         };
 
-        // ---- print detailed output ----
         if (detail_out == 1 && output < 3) {
             dgp = get_dgp(*p, E_v, igs, a1, a2, a3, a4, a5, c1, c2, c3, posOf);
             io.outf("%i No pixels x-pos y-pos L_s Omega_s Posindx L_b L_t E_v Edir Max_Lum Sigma xdir ydir zdir Eglare Lveil_cie teta glare_zone r_contrast r_dgp\n", i);
@@ -7421,7 +7193,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             }
         }
         if (details.empty() && no_glaresources > 0) {
-            // structured per-source data for callers that did not request the detailed output
             int number = 0;
             for (x = 0; x <= igs; x++) {
                 if (p->gl(x, PICT_NPIX) > 0) {
@@ -7435,7 +7206,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             }
         }
 
-        // ---- port: DGM (appended column) ----
         double dgmValue = 0.0, dgmTerm = 0.0;
         {
             ViewBasis basis;
@@ -7464,7 +7234,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             }
         }
 
-        // ---- calculation of indicees ----
         float dgi = 0, ugr = 0, vcp = 100, cgi = 0, dgr = 0;
         double ugp = 0, ugp2 = 0, ugr_exp = 0, dgi_mod = 0, Lveil = 0;
         double lum_nopos_median = 0, lum_pos_median = 0, lum_pos2_median = 0;
@@ -7473,7 +7242,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             if (E_v2 < 100)
                 io.errf("Notice: Vertical illuminance is below 100 lux !!\n");
             dgp = get_dgp(*p, E_v2, igs, a1, a2, a3, a4, a5, c1, c2, c3, posOf);
-            // low light correction
             if (lowlight == 1) {
                 if (E_v < 1000)
                     low_light_corr = 1.0*std::exp(0.024*E_v-4)/(1+std::exp(0.024*E_v-4));
@@ -7510,7 +7278,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                     vcp = 100.0;
                 }
             }
-            // check dgp range
             if (dgp <= 0.2)
                 io.errf("Notice: Low brightness scene. dgp below 0.2! dgp might underestimate glare sources\n");
             if (E_v < 380)
@@ -7529,12 +7296,10 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                         dgp = age_corr_factor*dgp;
                     }
                     if (o.simple) {
-                        // port: short summary line (-S)
                         io.outf("dgp,av_lum,E_v,lum_backg,E_v_dir,dgi,ugr,vcp,cgi,lum_sources,omega_sources,Lveil,Lveil_cie,dgm: %f %f %f %f %f %f %f %f %f %f %f %f %f %f\n",
                                 dgp, avlum, E_v, lum_backg, E_v_dir, static_cast<double>(dgi), static_cast<double>(ugr), static_cast<double>(vcp),
                                 static_cast<double>(cgi), lum_sources, omega_sources, Lveil, Lveil_cie_sum, dgmValue);
                     } else {
-                        // medians (muc_rvar_get_median)
                         RandVar rv;
                         rv.samples.swap(nopos);
                         rv.n = static_cast<int>(rv.samples.size());
@@ -7590,7 +7355,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             }
         }
 
-        // ---- structured results ----
         res.sourceCount = no_glaresources;
         res.averageLuminance = avlum;
         res.averageLuminancePos = lum_pos_mean;
@@ -7632,7 +7396,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             }
         res.completed = true;
     } else {
-        // ---- only multiimagemode ----
         const int num_scans = o.multiImageExtraScans;
         double r_split;
         int lastpixelwas_gs;
@@ -7643,7 +7406,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
             const int y_temp = o.yFromBottom ? mi.y : p->yr - mi.y - pcoeff.yr;
             for (int jj = 0; jj <= num_scans; jj++) {
                 const double scale = jj == 0 ? 1.0 : (static_cast<size_t>(jj - 1) < mi.scales.size() ? mi.scales[static_cast<size_t>(jj - 1)] : 0.0);
-                // copy luminance value into big image and remove glare sources
                 for (x = 0; x < pcoeff.xr; x++) {
                     for (y = 0; y < pcoeff.yr; y++) {
                         int xmap = x_temp+x;
@@ -7653,7 +7415,7 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                         if (ymap < 0)
                             ymap = 0;
                         if (!p->inside(xmap, ymap))
-                            continue;  // (outside the main picture: undefined in the original)
+                            continue;
                         const float g = pcoeff.grey[static_cast<size_t>(x) * static_cast<size_t>(pcoeff.yr) + static_cast<size_t>(y)];
                         float *c = p->color(xmap, ymap);
                         c[0] = static_cast<float>(scale*g);
@@ -7664,7 +7426,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                     }
                 }
                 actual_igs = 0;
-                // first glare source scan: find primary glare sources
                 for (x = 0; x < pcoeff.xr; x++) {
                     lastpixelwas_gs = 0;
                     for (y = 0; y < pcoeff.yr; y++) {
@@ -7701,7 +7462,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                         }
                     }
                 }
-                // peak extraction
                 const int i_max = igs;
                 r_split = max_angle / 2.0;
                 for (i = 0; i <= i_max; i++) {
@@ -7770,7 +7530,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                         }
                     }
                 }
-                // calculation of direct vertical illuminance for the multi-image-mode
                 for (x = 0; x < pcoeff.xr; x++)
                     for (y = 0; y < pcoeff.yr; y++) {
                         const int xmap = x_temp+x;
@@ -7814,7 +7573,6 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                     p->box[static_cast<size_t>(x)] = GsBox();
                 }
                 io.outf("\n");
-                // empty big image and remove glare sources
                 for (x = 0; x < pcoeff.xr; x++) {
                     for (y = 0; y < pcoeff.yr; y++) {
                         const int xmap = x_temp+x;
@@ -7832,17 +7590,14 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
         res.completed = true;
     }
 
-    // ---- output picture ----
     if (checkfile == 1)
         pictWrite(*p, o.checkPath, io);
 }
 
-} // namespace eg
+}
 
 namespace eg {
 
-// Structured re-formatting of a result in the original output format (used by formatEvalGlare()
-// when the result was produced with other output options than requested).
 std::string formatFromResult(const EvalGlareAnalysisResult &r, bool detailed, bool simple) {
     Io io;
     if (r.hasBand) {
@@ -7899,13 +7654,12 @@ std::string formatFromResult(const EvalGlareAnalysisResult &r, bool detailed, bo
     return io.out;
 }
 
-} // namespace eg
+}
 
-} // namespace
+}
 
 namespace {
 
-// image.c fprintview(), with 10 significant digits instead of 6 (values below 1e-12 are written as 0)
 std::string formatRadianceViewOptions(const eg::RadView &v) {
     const auto num = [](double value) {
         if (std::abs(value) < 1e-12)
@@ -7925,7 +7679,7 @@ std::string formatRadianceViewOptions(const eg::RadView &v) {
     return s;
 }
 
-} // namespace
+}
 
 RadianceCropView radianceCropView(const HdrImage &source, int left, int top, int width, int height) {
     using namespace eg;
@@ -7963,24 +7717,24 @@ RadianceCropView radianceCropView(const HdrImage &source, int left, int top, int
     const double hh = static_cast<double>(height);
     const double rx = w / W;
     const double ry = hh / H;
-    const auto viaTan = [](double angle, double r, double parts) {  // factor 2 tan(angle/parts)
+    const auto viaTan = [](double angle, double r, double parts) {
         return parts * std::atan(std::tan(angle * PI / (180.0 * parts)) * r) * 180.0 / PI;
     };
     switch (v.type) {
-        case VT_PAR:  // hn2 = horiz (world size)
-        case VT_ANG:  // x * horiz/180
+        case VT_PAR:
+        case VT_ANG:
             v.horiz *= rx;
             v.vert *= ry;
             break;
-        case VT_PER:  // 2 tan(horiz/2)
+        case VT_PER:
             v.horiz = viaTan(v.horiz, rx, 2.0);
             v.vert = viaTan(v.vert, ry, 2.0);
             break;
-        case VT_CYL:  // x * horiz, 2 tan(vert/2)
+        case VT_CYL:
             v.horiz *= rx;
             v.vert = viaTan(v.vert, ry, 2.0);
             break;
-        case VT_HEM:  // 2 sin(horiz/2)
+        case VT_HEM:
             v.horiz = 2.0 * std::asin(std::min(1.0, std::sin(v.horiz * PI / 360.0) * rx)) * 180.0 / PI;
             v.vert = 2.0 * std::asin(std::min(1.0, std::sin(v.vert * PI / 360.0) * ry)) * 180.0 / PI;
             break;
@@ -8022,7 +7776,7 @@ HdrLuminanceEvaluator resolveHdrLuminanceEvaluator(const HdrImage &image) {
 }
 
 HdrLuminanceEvaluator resolveHeaderLuminanceEvaluator(const std::vector<std::string> &rawHeaderLines) {
-    HdrImage header;  // no pixels: the colour rule only
+    HdrImage header;
     header.rawHeaderLines = rawHeaderLines;
     if (!rawHeaderLines.empty() && rawHeaderLines.front().compare(0, 2, "#?") == 0)
         header.magicLine = rawHeaderLines.front();
@@ -8163,7 +7917,6 @@ EvalGlareCliParseResult parseEvalGlareArguments(const std::vector<std::string> &
     };
     for (i = 1; i < argc && av[i][0] == '-'; i++) {
         const std::string tok = av[i];
-        // ---- port-only spellings ----
         if (tok == "--help" || tok == "-help") {
             r.showHelp = true;
             return r;
@@ -8207,7 +7960,6 @@ EvalGlareCliParseResult parseEvalGlareArguments(const std::vector<std::string> &
             fail(usageText);
             return r;
         } else {
-            // view options are tried first, like the original's getviewopt()
             eg::RadView scratch;
             const int rv = eg::getviewopt(scratch, argc - i, av.data() + i);
             if (rv >= 0) {
@@ -8538,7 +8290,7 @@ void runEvalGlareInto(const EvalGlareOptions &opts, EvalGlareAnalysisResult &res
     res.outputSimple = opts.simple;
 }
 
-} // namespace
+}
 
 void clearEvalGlareCaches() {
     eg::clearGeometryCache();
@@ -8560,7 +8312,6 @@ EvalGlareAnalysisResult analyzeEvalGlare(const EvalGlareOptions &opts) {
     }
     return res;
 }
-
 
 PerceptualMapResult analyzePerceptualMap(const PerceptualMapOptions &opts, PerceptualMapKind kind) {
     if (opts.inputPath.empty())
@@ -8608,8 +8359,6 @@ PerceptualMapResult analyzePerceptualMap(const PerceptualMapOptions &opts, Perce
         for (long long i = 0; i < static_cast<long long>(source.size()); ++i)
             result.values[static_cast<size_t>(i)] = static_cast<float>(std::max(0.0, source[static_cast<size_t>(i)]));
     } else {
-        // Reads only the vectors of this map kind, but a (re)computed entry gets all perceptual-map
-        // vectors, so that switching between map kinds of one picture reuses the cached entry.
         const HdrvdpPreparedImage &prepared = getPreparedHdrvdpImageCached(
             opts.inputPath,
             opts.inputPath,
@@ -8717,11 +8466,10 @@ ViewVisibilityPpdEstimate estimateViewVisibilityPpd(const HdrImage &image, const
     return estimate;
 }
 
-}  // namespace
+}
 
 ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySummaryOptions &requested) {
     std::lock_guard<std::recursive_mutex> engineLock(hdrvdpEngineMutex());
-    // A copy: with pixelsPerDegreeFromView the pixels per degree is replaced by the VIEW estimate.
     ViewVisibilitySummaryOptions opts = requested;
     if (opts.referencePath.empty() || opts.testPath.empty())
         throw std::runtime_error("Choose both reference and test HDR images first.");
@@ -8761,8 +8509,6 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
 
     const HdrImage &reference = readRadianceHDRCached(opts.referencePath, false, false);
     const HdrImage &test = readRadianceHDRCached(opts.testPath, false, false);
-    // The two mask decodings are only read by the loop below, so they are not kept in the picture
-    // cache (same reader and flags as readRadianceHDRCached, so the same pixels).
     HdrImage mask = readRadianceHDR(opts.maskPath, false, false);
     HdrImage maskForIntegrate = readRadianceHDR(opts.maskPath, true, false);
 
@@ -8786,8 +8532,6 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
     }
     double proxyPreservationSum = 0.0;
 
-    // The mask threshold value is only ever compared with 0.5, so per pixel only the outcome is
-    // kept: 1 if "> 0.5", 0 if "<= 0.5", 2 if neither (NaN).
     std::vector<double> maskValues(pixelCount, 0.0);
     std::vector<unsigned char> maskThresholdClass(pixelCount, 0);
     #if defined(_OPENMP)
@@ -8886,7 +8630,7 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
 
         }
         for (size_t i = 0; i < pixelCount; ++i) {
-            if (maskThresholdClass[i] == 0)  // maskThreshold <= 0.5
+            if (maskThresholdClass[i] == 0)
                 continue;
 
             const double refValue = refContrast[i];
@@ -8901,7 +8645,6 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
             std::min(10.0, 10.0 * proxyPreservationSum / std::max<size_t>(1, pixelCount)));
     } else {
         result.detailLabel = "HDR-VDP3";
-        // Only the adaptation and achromatic vectors are read below (kPreparedVisibilityFields).
         const HdrvdpPreparedImage &referenceContrastPrepared = getPreparedHdrvdpImageCached(
             opts.referencePath, opts.referencePath, opts.spectralEmissionPath, opts.sensitivityCorrection, opts.pixelsPerDegree,
             hdrvdpContrastMode(opts.xyzToDisplay), kPreparedVisibilityFields, kPreparedVisibilityFields, false, false, opts.inputColor, opts.coneFundamentals);
@@ -8914,9 +8657,6 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
         const HdrvdpPreparedImage &testSideBySidePrepared = getPreparedHdrvdpImageCached(
             opts.testPath, opts.testPath, opts.spectralEmissionPath, opts.sensitivityCorrection, opts.pixelsPerDegree,
             HdrvdpPreparedImageMode::NativeTransformed, kPreparedVisibilityFields, kPreparedVisibilityFields, false, false, opts.inputColor, opts.coneFundamentals);
-        // The diff mask compares the pre-MTF native channels of the two NativeTransformed
-        // preparations. They are recomputed from the same cached pictures with the same function
-        // and spectral-context matrix as in prepareHdrvdpImage() instead of being cached.
         std::vector<double> diffMask(pixelCount, 0.0);
         const double refInputScale = viewVisibilityInputScale(reference, opts.inputColor);
         const double testInputScale = viewVisibilityInputScale(test, opts.inputColor);
@@ -8942,9 +8682,6 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
                 hdrvdpDiffMaskChannelChanged(refB, testB);
             diffMask[i] = different ? maskValues[static_cast<size_t>(i)] : 0.0;
         }
-        // The side-by-side comparison and the two contrast maps are independent of each other;
-        // the comparison (the largest working set) runs first so that the contrast maps are not
-        // held while it runs.
         const HdrvdpSubsetSideBySideResult sideBySide = computeHdrvdpSubsetSideBySide(
             referenceSideBySidePrepared,
             testSideBySidePrepared,
@@ -9023,7 +8760,7 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
             quantizeRadianceGrayRoundTrip(result.referenceContrastMap[i])));
         result.visibilityTotal += pvalueDecimalRoundTrip(static_cast<double>(
             quantizeRadianceGrayRoundTrip(result.visibilityMap[i])));
-        if (maskThresholdClass[i] == 1) {  // maskThreshold > 0.5
+        if (maskThresholdClass[i] == 1) {
             result.viewSize += binaryMaskPixelValue;
             ++result.viewPixelCount;
         }
@@ -9076,7 +8813,6 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
 
 namespace {
 
-// Header lines with the ColorVideoVDP results: JOD, contrast retention per channel, colour ratio.
 std::vector<std::string> viewVisibilityColourHeaderLines(const ViewVisibilitySummaryResult &result) {
     std::vector<std::string> lines;
     std::ostringstream jod;
@@ -9095,7 +8831,7 @@ std::vector<std::string> viewVisibilityColourHeaderLines(const ViewVisibilitySum
     return lines;
 }
 
-}  // namespace
+}
 
 void writeViewVisibilityResultHdr(const std::string &path, const ViewVisibilitySummaryResult &result) {
     if (result.width == 0 || result.height == 0) {
@@ -9147,7 +8883,6 @@ void writeViewVisibilityResultHdr(const std::string &path, const ViewVisibilityS
         headerLines.push_back("MERGEHDR_VIEWVIS_Q= " + oss.str());
     }
 
-    // Written only with the options that produce them, so that other results keep their header.
     if (result.pixelsPerDegreeFromView) {
         std::ostringstream oss;
         oss << std::fixed << std::setprecision(6) << result.pixelsPerDegree;

@@ -133,8 +133,6 @@ Eigen::MatrixXd readTextData(const std::string &path) {
         std::vector<double> row;
         row.reserve(tokens.size());
         for (const std::string &token : tokens) {
-            // The whole token must be a number (like numpy.loadtxt in pylinearhdr): std::stod alone
-            // read "0.12,0.34,0.56" as 0.12 and "152,7" as 152 without an error.
             size_t used = 0;
             double value = 0.0;
             try {
@@ -449,7 +447,6 @@ Eigen::MatrixXd loadSampledData(const std::string &path, const std::string &cell
         HdrImage image = readRadianceHDR(path);
         if (headerOut)
             *headerOut = image.header;
-        // x 179 and / EXPOSURE, as pylinearhdr's load_data() reads pictures (pvalue -o, then x 179)
         return sampleCells(image, loadCellFile(cellsPath), 179.0 / hdrExposureProduct(image));
     }
     if (headerOut)
@@ -486,7 +483,6 @@ Eigen::VectorXd residualVectorFromMatrix(const Eigen::Matrix3d &matrix, const Ei
     return residual;
 }
 
-// Returns the 3N x 9 matrix (it was declared VectorXd, which kept only its first column).
 template <typename ResidualFunction>
 Eigen::MatrixXd finiteDifferenceJacobian(const Eigen::VectorXd &x, const Eigen::VectorXd &baseResidual,
         ResidualFunction residualFunction) {
@@ -763,8 +759,6 @@ CalibrationBundle calibrateColor(const ColorCalibrateOptions &opts) {
     std::map<std::string, std::string> testHeader;
     Eigen::MatrixXd refd = loadSampledData(opts.referencePath, opts.referenceCellsPath, &refHeader);
     Eigen::MatrixXd testd = loadSampledData(opts.testPath, opts.testCellsPath, &testHeader);
-    // The charts are paired patch by patch (#109): the same number of patches, the test with three
-    // channels, the reference with three or one (luminance only).
     if (testd.rows() != 3)
         throw std::runtime_error("Test data must have three channels per patch; it has " + std::to_string(testd.rows()) + ".");
     if (refd.rows() != 1 && refd.rows() != 3)
@@ -937,7 +931,7 @@ std::string formatMatrixLine(const std::string &label, const Eigen::Matrix3d &ma
     return oss.str();
 }
 
-} // namespace
+}
 
 int runColorCalibration(const ColorCalibrateOptions &opts, std::ostream &out, std::ostream &err) {
     CalibrationBundle bundle = calibrateColor(opts);

@@ -79,8 +79,6 @@ std::vector<CreateViewInlinePrimitive> parseCreateViewInlinePrimitives(const std
         int n1 = 0;
         int n2 = 0;
         int n3 = 0;
-        // Counts must be non-negative and the words they announce must exist: a negative count
-        // wrapped the size_t bound, and a primitive cut off after its strings read past the end.
         if (!tryParseInteger(tokens[i++], n1) || n1 < 0 || i + static_cast<size_t>(n1) > tokens.size()) {
             break;
         }
@@ -421,7 +419,6 @@ CreateViewEnvironmentInfo parseCreateViewEnvironment(const std::string& spec, co
     }
 
     fs::path path{value};
-    // error_code overloads: an odd or very long entry must not throw out of the refresh.
     std::error_code pathError;
     if (path.is_relative()) {
         const fs::path resolved = fs::weakly_canonical(workingDir / path, pathError);
@@ -503,9 +500,6 @@ CreateViewEnvironmentInfo parseCreateViewEnvironment(const std::string& spec, co
                 info.projectionLabel = "Assumed angular fisheye";
             }
 
-            // SKYSOURCE / SOLARSOURCE header text is copied into the scene that oconv reads, and oconv runs
-            // a '!' word as a shell command. Real source descriptions never contain '!', so such text
-            // in a picture's header is ignored instead of being run.
             std::string skySource = createViewHeaderValue(image, "SKYSOURCE");
             std::string solarSource = createViewHeaderValue(image, "SOLARSOURCE");
             std::vector<std::string> ignoredSources;
@@ -562,8 +556,6 @@ std::string buildCreateViewEnvironmentRadText(const CreateViewEnvironmentInfo& e
     if (!environmentInfo.valid) {
         return {};
     }
-    // A path is one word in a scene file: Radiance's fgetword() reads a quoted word, so a path with
-    // spaces is quoted (unquoted, "/Users/me/Lighting Study/sky.hdr" split the colorpict arguments).
     const auto radianceWord = [](const std::string& word) {
         if (word.find_first_of(" \t") == std::string::npos) {
             return word;
@@ -572,9 +564,6 @@ std::string buildCreateViewEnvironmentRadText(const CreateViewEnvironmentInfo& e
     };
     const std::string fisheyeCal = radianceWord(fisheyeCalPath.empty() ? std::string("fisheye.cal") : fisheyeCalPath.string());
 
-    // A .rad environment keeps its lines (commands and comments end at the line end), and its relative
-    // file names are made absolute from the .rad's folder, as oconv runs in the room folder. Before,
-    // the file was joined into one line and its first .hdr name was replaced by the .rad file itself.
     if (createViewLower(environmentInfo.sourcePath.extension().string()) == ".rad") {
         const fs::path radFolder = environmentInfo.sourcePath.parent_path();
         std::ostringstream out;
@@ -679,4 +668,4 @@ std::string buildCreateViewEnvironmentRadText(const CreateViewEnvironmentInfo& e
     return out.str();
 }
 
-} // namespace hdrspace::createview
+}

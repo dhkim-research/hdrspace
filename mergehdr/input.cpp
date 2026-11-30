@@ -14,16 +14,7 @@
 #include <exiv2/image.hpp>
 #include <exiv2/easyaccess.hpp>
 
-/**
- * Find all images in an exposure series and check that some sensible
- * base requirements are satisfied, i.e.
- *  - all images use the same ISO speed and aperture setting
- *  - the images were taken using the same camera settings
- */
 void ExposureSeries::add(const std::string &fmt) {
-    // A path that exists is one frame and is used as it is: '%' in a folder or file name ("Sun 100%")
-    // is not a pattern. A name that is not a frame-number pattern is a path as well (it was given to
-    // snprintf as the format before, which dropped such frames or crashed).
     if (access(fmt.c_str(), F_OK) == 0 || !isFrameNumberPattern(fmt)) {
         if (access(fmt.c_str(), F_OK) == 0)
             exposures.push_back(Exposure(fmt));
@@ -41,14 +32,13 @@ void ExposureSeries::add(const std::string &fmt) {
             break;
 
         if (exposure == 1 && strchr(fmt.c_str(), '%') == NULL)
-            break; /* Just one image -- stop */
+            break;
 
         success = true;
         exposures.push_back(exp);
     }
 
     if (!success) {
-        /* Maybe the sequence starts at 1? */
         for (int exposure = 1; ; ++exposure) {
             char filename[1024];
             snprintf(filename, sizeof(filename), fmt.c_str(), exposure);
@@ -63,7 +53,6 @@ void ExposureSeries::add(const std::string &fmt) {
 }
 
 float exposureTime(float shutterSpeedValue) {
-    /* lifted from libexiv2 */
     double tmp = std::exp(std::log(2.0) * shutterSpeedValue);
     if (tmp > 1)
         return 1.0f / ((int) (tmp + 0.5));
@@ -88,9 +77,8 @@ void ExposureSeries::check(bool allowVariableIso) {
         Exiv2::ExifData::const_iterator it;
         for (it = exifData.begin(); it != exifData.end(); ++it) {
             std::string value = it->toString();
-            if (value.length() > 100) /* Ignore huge attributes */
+            if (value.length() > 100)
                 continue;
-            /* Collect the remainder */
             if (metadata.find(it->key()) != metadata.end()) {
                 std::string current = metadata[it->key()];
                 if (value == current)
@@ -116,7 +104,6 @@ void ExposureSeries::check(bool allowVariableIso) {
             throw std::runtime_error("\"" + exp.filename + "\": could not extract the exposure time!");
         exp.shown_exposure = it->toFloat();
 
-        /* Fail if the images use different ISO values */
         it = Exiv2::isoSpeed(exifData);
         if (it == exifData.end())
             throw std::runtime_error("\"" + exp.filename + "\": could not extract the ISO speed!");
@@ -133,8 +120,6 @@ void ExposureSeries::check(bool allowVariableIso) {
             }
         }
 
-        /* Different apertures are only allowed with effective exposures
-           (t * ISO / (100 N^2) per frame), which account for them */
         it = Exiv2::fNumber(exifData);
         if (it == exifData.end())
             throw std::runtime_error("\"" + exp.filename + "\": could not extract the aperture setting!");
@@ -151,8 +136,6 @@ void ExposureSeries::check(bool allowVariableIso) {
             }
         }
 
-        /* Plain EXIF exposure times also need the exposure mode metadata (RAW frames; 8-bit
-           JPEG/TIFF frames are merged as hdrgen merges them, which does not ask for it) */
         if (!allowVariableIso && !isRgb8Path(exp.filename)) {
             it = Exiv2::exposureMode(exifData);
             if (it == exifData.end())
@@ -195,8 +178,6 @@ bool fexists(const std::string& name) {
 }
 
 void ExposureSeries::load(int commonBlackOverride, int fixedWhiteOverride) {
-    // With a profile (black and white given): one fixed black and white for every frame;
-    // LibRaw's own levels are only checked.
     const bool fixedBlack = commonBlackOverride >= 0;
     const bool fixedLevels = fixedBlack && fixedWhiteOverride >= 0;
     if (fixedLevels && (fixedWhiteOverride <= commonBlackOverride || fixedWhiteOverride > 65535))
@@ -249,9 +230,6 @@ void ExposureSeries::load(int commonBlackOverride, int fixedWhiteOverride) {
                 % exposures[i].filename).str());
     }
 
-    // Detect decoder scale mismatches per frame, never against the first frame's
-    // black/white pair: ISO and RAW bit depth can change within one bracket.
-    // With fixed levels every frame uses the profile white.
     if (fixedLevels) {
         for (DecodedRawFrame &frame : decoded)
             frame.whitepoint = fixedWhiteOverride;
@@ -279,10 +257,6 @@ void ExposureSeries::load(int commonBlackOverride, int fixedWhiteOverride) {
     if (this->whitepoint <= this->blacklevel)
         throw std::runtime_error("The common RAW white point must exceed the black baseline.");
 
-    // Fixed levels: every frame already has the common black/white, so this only clips
-    // at the white point.
-    // Otherwise: each frame's LibRaw black/white is moved to the common full scale, so
-    // every frame is scaled to its own maximum.
     std::ostringstream frameLevels;
     for (size_t i = 0; i < decoded.size(); ++i) {
         DecodedRawFrame &frame = decoded[i];
@@ -303,8 +277,6 @@ void ExposureSeries::load(int commonBlackOverride, int fixedWhiteOverride) {
         metadata["RAW_NORMALIZATION"] = "Per-frame LibRaw black/white to common full scale; saturation preserved";
     metadata["RAW_FRAME_LEVELS"] = frameLevels.str();
 
-    // Reproducibility check: record LibRaw's own levels and warn when they disagree
-    // with the fixed black or between frames (mixed ISO or bit depth).
     std::vector<std::string> names;
     std::vector<int> decoderBlack, decoderWhite;
     std::ostringstream decoderLevels;

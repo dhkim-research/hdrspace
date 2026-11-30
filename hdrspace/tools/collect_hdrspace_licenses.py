@@ -68,14 +68,6 @@ GNU General Public License v3; both texts follow. dht_demosaic_linearhdr.cpp kee
 its original notices (Anton Petrusevich, LibRaw; Stephen Wasilewski, EPFL).
 """
 
-# (name, version, license, used in, [sources]); a source is one of
-#   "path"                  file relative to the hdrspace source tree
-#   "mergehdr:path"         file relative to the sibling mergehdr source tree
-#   "brew:formula/file"     file in the Homebrew keg /opt/homebrew/opt/formula
-#   "tail:path:marker"      text of a file from the line containing marker
-#   "head:path:N"           first N lines of a file
-#   "text:KEY"              text kept in this script
-#   "as:LABEL:source"       any of the above, labelled as a generic license text
 COMPONENTS = [
     ("hdrspace and mergehdr", "this build", "GPL-3.0 (mergehdr: LGPL-3.0 / GPL-3.0)", GUI + "; " + CLI,
      ["text:MERGEHDR_NOTE", "mergehdr:COPYING.LESSER", "mergehdr:COPYING"]),

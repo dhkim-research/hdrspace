@@ -9,7 +9,6 @@ icon and branding images (unused by hdrspace) and the two DA3 Python helpers, wh
 are taken from mergehdr/tools (AI_HELPERS). License texts are added under
 Contents/Resources/licenses."""
 
-# Annotations such as "str | None" are not evaluated, so Python 3.9 can run it.
 from __future__ import annotations
 
 import argparse
@@ -28,12 +27,8 @@ APP_NAME = "hdrspace"
 BUNDLE_ID = "com.hdrspace.app"
 SYSTEM_PREFIXES = ("/System/Library/", "/usr/lib/")
 HELPERS = ("mergehdr", "mergehdrcore")
-# A leftover copy that is byte-identical to the file it backs up; dropped from the
-# bundle only after the hashes are confirmed equal.
-# The baseline's own icon and branding images; hdrspace ships its own icon and mark.
 REQUIRED_BASELINE_PAYLOAD = ("Contents/Frameworks", "Contents/Resources/radiance/bin",
                              "Contents/Resources/hdrvdp3/data", "Contents/Resources/ai")
-# Python helpers kept in sync with mergehdr/tools (same code, hdrspace paths and names).
 AI_HELPERS = ("da3_vos_helper.py", "install_da3_mps.py")
 DUPLICATE_BACKUPS = {
     "Contents/Resources/radiance/bin/rtrace.pre_progress_20260327": "Contents/Resources/radiance/bin/rtrace",
@@ -237,8 +232,6 @@ def package(args: argparse.Namespace) -> Path:
     if not (licenses_dir / "README.txt").is_file():
         raise RuntimeError("The license folder is incomplete; run tools/collect_hdrspace_licenses.py first.")
 
-    # Snapshot the complete source app as well as the payload that must survive
-    # replacement of its launcher, top-level signature and bundle identity.
     baseline_before = inventory(baseline)
     removed = []
     for backup, original in DUPLICATE_BACKUPS.items():
@@ -273,8 +266,6 @@ def package(args: argparse.Namespace) -> Path:
         if previous_info.get("CFBundleIdentifier") != BUNDLE_ID:
             raise RuntimeError("Refusing to replace a staged app with an unrelated identity.")
 
-    # Assemble in a sibling staging folder. An interrupted or failed build keeps
-    # the previous staged app available and never writes into the baseline app.
     with tempfile.TemporaryDirectory(prefix=".hdrspace-package-", dir=stage) as scratch:
         app = Path(scratch) / (APP_NAME + ".app")
         shutil.copytree(baseline, app, symlinks=True, copy_function=shutil.copy2)
@@ -315,10 +306,7 @@ def package(args: argparse.Namespace) -> Path:
             "CFBundleIconFile": "hdrspace.icns",
             "CFBundleVersion": built_info["CFBundleVersion"],
             "CFBundleShortVersionString": built_info["CFBundleShortVersionString"],
-            # The deployment target of the app and its helpers (MACOS_DEPLOYMENT_TARGET in
-            # build_hdrspace.py, passed on by CMake); check_minimum_macos() below holds it (#128).
             "LSMinimumSystemVersion": args.minimum_macos,
-            # Offered under Finder "Open With" for HDR images; never claims to be the default app.
             "CFBundleDocumentTypes": [
                 {
                     "CFBundleTypeName": "HDR image",
@@ -345,8 +333,6 @@ def package(args: argparse.Namespace) -> Path:
         signature = app / "Contents/_CodeSignature"
         if signature.exists():
             shutil.rmtree(signature)
-        # Do not use --deep here: re-signing nested tools/libraries would change
-        # their bytes and invalidate the deliberate runtime-payload preservation.
         run("/usr/bin/xattr", "-cr", str(app))
         run("/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none",
             "--identifier", BUNDLE_ID, str(app))

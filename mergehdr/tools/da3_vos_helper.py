@@ -25,7 +25,6 @@ from typing import Iterable
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-# PyTorch reads this when it is imported, so it is set before any torch import (#119).
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 
@@ -490,8 +489,6 @@ def collect_category_mask(
     instance_min_score: float,
 ) -> tuple[np.ndarray | None, list[str]]:
     paths = [Path(path).expanduser() for path in explicit_paths]
-    # A mask file given by name must exist: it was dropped silently before, and the category became
-    # an all-zero mask (V = 0 with quality "ok").
     missing = [str(path) for path in paths if not path.exists()]
     if missing:
         raise FileNotFoundError("Category mask file not found: " + ", ".join(missing))
@@ -932,7 +929,6 @@ def window_radial_distance(
 
 
 def inferred_window_distance(path: Path) -> float:
-    # The stem, so that "office_view_3m.hdr" matches the end-of-name alternative.
     match = re.search(r"(?:^|_)view_(\d+(?:\.\d+)?)m(?:_|$)", path.stem, flags=re.IGNORECASE)
     return float(match.group(1)) if match else 0.0
 
@@ -1209,7 +1205,6 @@ def category_summary(mask: np.ndarray, depth: np.ndarray, solid_angle: np.ndarra
         "solid_angle_sr": float(np.sum(solid_angle[mask], dtype=np.float64)),
         "median_depth_m": float(np.median(values)) if values.size else None,
         "vos_m3": total,
-        # Legacy alias retained for readers of earlier Image VOS output.
         "vos_m3_sr": total,
     }
 
@@ -1439,14 +1434,11 @@ def command_analyze(args: argparse.Namespace) -> int:
         "MERGEHDR_IMAGE_VOS_MAX_DEPTH_M": f"{args.max_depth:.6f}",
         "MERGEHDR_IMAGE_VOS_WINDOW_DISTANCE_M": f"{args.window_distance:.6f}",
     }
-    # resolve_projection returns no metadata for inputs without a Radiance VIEW (EXR, PNG, ...)
     radiance_view = (projection_metadata or {}).get("view")
     if isinstance(radiance_view, str) and radiance_view.strip():
         common_metadata["VIEW"] = radiance_view.strip()
     depth_rgb = np.repeat(depth[..., None], 3, axis=-1)
     write_radiance_hdr(output_dir / "depth_m.hdr", depth_rgb, {**common_metadata, "MERGEHDR_CHANNELS": "depth_m depth_m depth_m"})
-    # B stays 0: RGBE shares one exponent per pixel, and the radial depth in B (up to 100 m) left the
-    # per-pixel VOS (often below 0.1 m3) with a zero mantissa. The depth is in depth_m.hdr.
     packed = np.stack((building_vos_map, greenery_vos_map, np.zeros_like(building_vos_map)), axis=-1)
     write_radiance_hdr(
         output_dir / "image_vos.hdr",
@@ -1533,7 +1525,6 @@ def command_analyze(args: argparse.Namespace) -> int:
             "unit": "m3",
             "V_built_m3": building_summary["vos_m3"],
             "V_greenery_m3": greenery_summary["vos_m3"],
-            # Legacy aliases retained for compatibility.
             "V_built_m3_sr": building_summary["vos_m3_sr"],
             "V_greenery_m3_sr": greenery_summary["vos_m3_sr"],
         },
@@ -1768,8 +1759,6 @@ def aligned_external_reference(
     target_basis, target_has_pose = view_basis_from_result(internal_result)
     source_basis, source_has_pose = view_basis_from_result(external_result)
     if target_has_pose != source_has_pose:
-        # With a pose (-vd/-vu) on one side only, rotating by it against the other side's identity
-        # frame samples the external picture in an arbitrary direction: both views are taken as aligned.
         print(
             "Warning: only one of the two pictures has -vd/-vu in its VIEW; the two views are assumed to be aligned.",
             file=sys.stderr,
@@ -1915,9 +1904,6 @@ def estimate_window_distance_from_pair(
         -external[paired_valid] * cosine[paired_valid]
         + np.sqrt(np.maximum(discriminant[paired_valid], 0.0))
     )
-    # The trimmed median is taken over all finite candidates and only the estimate is checked against
-    # [0.10, 20] m: cutting the candidates to that range first removed noise on one side only and moved
-    # the median up (about 2.5 m for candidates around 1 m with 3 m of noise).
     paired_candidates = paired_candidates[np.isfinite(paired_candidates)]
     paired_median_out_of_range = None
     if paired_candidates.size >= 256:
@@ -2018,8 +2004,6 @@ def command_pair(args: argparse.Namespace) -> int:
         single.window_distance = analysis_window_distance
         single.window_mask = analysis_window_mask
         single.emit_result = False
-        # The pair command has its own concise final report. Keep SAM3/DA3
-        # progress messages and per-image JSON out of the user-facing terminal.
         quiet_output = io.StringIO()
         with contextlib.redirect_stdout(quiet_output), contextlib.redirect_stderr(quiet_output):
             command_auto(single)
@@ -2203,7 +2187,6 @@ def command_pair(args: argparse.Namespace) -> int:
         corrected_depth_rgb,
         {**corrected_metadata, "MERGEHDR_CHANNELS": "depth_m depth_m depth_m"},
     )
-    # B stays 0 for the same reason as image_vos.hdr; the depth is in corrected_depth_m.hdr.
     corrected_packed = np.stack(
         (corrected_building_vos, corrected_greenery_vos, np.zeros_like(corrected_building_vos)),
         axis=-1,
@@ -2220,7 +2203,6 @@ def command_pair(args: argparse.Namespace) -> int:
         "schema": "mergehdr.image_vos_pair.v1",
         "internal_input": str(internal_input),
         "external_input": str(external_input),
-        # Kept for compatibility with earlier consumers.
         "window_distance_m": float(window_distance),
         "window_distance": {
             "perpendicular_distance_m": float(window_distance),
@@ -2253,7 +2235,6 @@ def command_pair(args: argparse.Namespace) -> int:
             "integration": "sum(mask * solid_angle * max(object_depth^3 - glazing_depth^3, 0) / 3)",
             "V_built_m3": building["external_corrected_to_interior_observer"]["vos_m3"],
             "V_greenery_m3": greenery["external_corrected_to_interior_observer"]["vos_m3"],
-            # Legacy aliases retained for compatibility.
             "V_built_m3_sr": building["external_corrected_to_interior_observer"]["vos_m3_sr"],
             "V_greenery_m3_sr": greenery["external_corrected_to_interior_observer"]["vos_m3_sr"],
         },

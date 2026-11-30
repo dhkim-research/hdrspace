@@ -125,13 +125,13 @@ constexpr const char* kAppDisplayName = "hdrspace";
 constexpr const char* kNativeToneDescription = "Real-time global exposure with uniform, center-weighted, or Gaussian gaze metering.";
 constexpr const char* kHdrspaceAppIconAsset = "hdrspace_icon_1024.png";
 #if defined(_WIN32)
-constexpr const char* kCreateViewStripCr = " | tr -d '\\r'";  // Windows Radiance tools end lines with CR LF
+constexpr const char* kCreateViewStripCr = " | tr -d '\\r'";
 #else
 constexpr const char* kCreateViewStripCr = "";
 #endif
 
 #if defined(_WIN32)
-constexpr auto kDefaultToneMappingProvider = native::EPfsToneMappingProvider::Ward97;      // no pfstools on Windows
+constexpr auto kDefaultToneMappingProvider = native::EPfsToneMappingProvider::Ward97;
 #else
 constexpr auto kDefaultToneMappingProvider = native::EPfsToneMappingProvider::Reinhard02;
 #endif
@@ -339,7 +339,6 @@ struct HiddenFukuokaDemoOptions {
     bool maximizeWindow = true;
 };
 
-// hdrspace --gui-test <folder>: open every tool, save a picture of the window for each, quit.
 struct GuiTestOptions {
     fs::path outputDir;
     Vector2i windowSize{1440, 900};
@@ -415,8 +414,6 @@ fs::path safeCurrentPath() {
 
 fs::path userLibrarySubdir(const fs::path& relativePath) {
 #if defined(_WIN32)
-    // ~/Library/Application Support/hdrspace/X -> %LOCALAPPDATA%/hdrspace/X
-    // ~/Library/Caches/hdrspace/X              -> %LOCALAPPDATA%/hdrspace/cache/X
     {
         const fs::path base = hdrspaceLocalAppData();
         if (!base.empty()) {
@@ -490,12 +487,8 @@ void configureHdrspaceTheme(Theme* theme) {
         return;
     }
 
-    // Type scale shared with the tool rail: 18 titles, 14 body (rail items, labels,
-    // controls, section headings in bold) and 12 secondary text (rail details, notes).
     theme->m_standard_font_size = 14;
     theme->m_button_font_size = 14;
-    // Button and combo captions use the regular face, like the tool rail; bold is kept for
-    // panel titles and section headings.
     theme->m_button_font = "sans";
     theme->m_text_box_font_size = 14;
     theme->m_window_corner_radius = 4;
@@ -654,7 +647,6 @@ static Vector3f equidistantDirFromViewerPixel(int x, int y, size_t width, size_t
     // Radiance viewray(): pixel/size + shift - 0.5, with the lift counted upward (rows here count down).
     const double nx = (static_cast<double>(x) + 0.5) / static_cast<double>(width) - 0.5 + viewInfo.horizontalShift;
     const double ny = (static_cast<double>(y) + 0.5) / static_cast<double>(height) - 0.5 - viewInfo.verticalShift;
-    // Radius in the frame of the whole picture, whose circle has radius 0.5.
     const double cx = nx * viewInfo.horizontalDegrees / viewInfo.circleHorizontalDegrees;
     const double cy = ny * viewInfo.verticalDegrees / viewInfo.circleVerticalDegrees;
     const double radius = std::sqrt(cx * cx + cy * cy);
@@ -725,8 +717,6 @@ std::map<std::string, std::string> parseProfileFile(const fs::path& path) {
         return values;
     }
 
-    // Read like mergehdr's loadConfigValues: only lines before any section or inside [globals], keys
-    // in lower case, so the app shows what `mergehdr -profile` uses (#139).
     std::ifstream input{path};
     std::string line;
     bool inGlobals = true;
@@ -1008,9 +998,6 @@ std::string summarizeSelectedFiles(const std::vector<std::string>& files) {
     return oss.str();
 }
 
-// Starts a shell job (merge, Create View preview and render) with stdout and stderr in logPath.
-// The job is a registered child process group: the caller waits for it with waitChildProcess(),
-// and the app stops it when it closes.
 #if defined(_WIN32)
 pid_t spawnShellJob(const std::string& command, const fs::path& logPath) {
     const pid_t pid = hdrspaceSpawnShell(command, logPath);
@@ -1038,7 +1025,6 @@ pid_t spawnShellJob(const std::string& command, const fs::path& logPath) {
             _exit(127);
         }
         if (pid > 0) {
-            // Also here, so the group exists before anyone signals it.
             setpgid(pid, pid);
             registerChildProcess(pid, true);
         }
@@ -1117,7 +1103,7 @@ std::optional<double> lastPercentValueInLine(const std::string& line) {
 
 // rxpiece keeps one {short status; pid_t pid;} record per tile at the end of its (flat) output
 // picture while it renders (status 0 = waiting, -1 = rendering, 1 = done); Radiance readers ignore
-// that trailing table. Reading it replaces the former Python progress wrapper.
+// that trailing table.
 struct RxpieceTileCounts {
     int done = 0;
     int active = 0;
@@ -1172,8 +1158,6 @@ std::string formatRenderSeconds(std::optional<double> seconds) {
     return std::format("{}s", secs);
 }
 
-// "[rxpiece] [######------------------] 25.00% tiles=16/64 active=8 pending=40 elapsed=1m05s
-// eta=3m15s rate=0.25 tiles/s amb=12.3MB" (the line the Python wrapper used to print).
 std::string rxpieceProgressLine(const RxpieceTileCounts& counts, int totalTiles, double elapsedSeconds,
                                 std::optional<double> ambMegabytes) {
     const double progress = totalTiles > 0 ? std::clamp(static_cast<double>(counts.done) / totalTiles, 0.0, 1.0) : 0.0;
@@ -1339,7 +1323,6 @@ public:
 
     const std::string& text() const { return plainText_; }
 
-    // Shown, muted, while the area is empty: says where the result will appear.
     void setPlaceholder(std::string text) { placeholder_ = std::move(text); }
 
     void draw(NVGcontext* ctx) override {
@@ -1374,7 +1357,6 @@ public:
     void setResizable(bool enabled) { resizable_ = enabled; }
     void setMinPanelSize(const Vector2i& size) { minPanelSize_ = size; }
     void setMovable(bool enabled) { movable_ = enabled; }
-    // Floating card look (rounded, border, soft shadow) for windows that sit over the image.
     void setCardStyle(bool enabled) { cardStyle_ = enabled; }
 
     void draw(NVGcontext* ctx) override {
@@ -1533,12 +1515,10 @@ private:
     bool movable_ = true;
 };
 
-// The selected text/underline is the only accent in the workspace navigation.
-// Native Button input handling retains keyboard focus and ordinary click behavior.
 class HdrspaceTabButton final : public nanogui::Button {
 public:
     HdrspaceTabButton(Widget* parent, const std::string& text) : Button(parent, text) {
-        set_flags(0); // Selection is owned by workspace navigation, not a toggle.
+        set_flags(0);
         set_font_size(14);
         set_fixed_height(36);
     }
@@ -1566,20 +1546,17 @@ public:
     }
 };
 
-// Grouped tool rail entry (VIEW / CAPTURE / PROCESS / ANALYZE / MASKS / SCENE).
-// The amber marker is the only accent; compact mode keeps every tool one click away.
 class HdrspaceRailButton final : public nanogui::Button {
 public:
     HdrspaceRailButton(Widget* parent, const std::string& text, int icon, std::string detail)
         : Button(parent, text, icon), detail_(std::move(detail)) {
-        set_flags(0); // Selection is owned by the rail, not by the button press state.
+        set_flags(0);
         set_font_size(14);
         set_fixed_height(30);
     }
     void setSelected(bool selected) { selected_ = selected; }
     bool selected() const { return selected_; }
     void setCompact(bool compact) { compact_ = compact; }
-    // A tool that cannot run in this version: drawn greyed, still clickable (its panel says why).
     void setUnavailable(bool unavailable) { unavailable_ = unavailable; }
     void draw(NVGcontext* ctx) override {
         const float x = m_pos.x(), y = m_pos.y(), w = m_size.x(), h = m_size.y();
@@ -1632,9 +1609,6 @@ private:
     bool unavailable_ = false;
 };
 
-// Header toggle for the tool rail (left) or the inspector (right). The glyph is a
-// window outline whose side pane is filled while that panel is shown, so the button
-// states what it controls without an extra label.
 class PanelToggleButton final : public nanogui::Button {
 public:
     enum class Side { Left, Right };
@@ -1680,22 +1654,12 @@ private:
     bool panelVisible_ = true;
 };
 
-// ---------------------------------------------------------------------------------------
-// Inspector components (2026-10 inspector rules, DESIGN.md). Bold is reserved for panel
-// titles, section headings and result values; every row is a grey 13 label + 28 control.
 constexpr int kInspectorRowHeight = 28;
 constexpr int kInspectorRowLabelWidth = 104;
-// Rows whose controls sit 6 apart (a field and its buttons, two fields side by side): the
-// label is 2 wider, so the first control still starts 8 after the label column.
 constexpr int kInspectorTightRowLabelWidth = kInspectorRowLabelWidth + 2;
 constexpr int kInspectorActionBarHeight = 48;
-// Buttons in the run bar under the scroll area; every other control is kInspectorRowHeight.
 constexpr int kInspectorActionButtonHeight = 30;
-// Space under the last row when an inspector is scrolled to its end.
 constexpr int kInspectorScrollBottomPadding = 12;
-// The inspector's scroll area sits 4 inside the panel (window margin) and draws its content
-// 8 further in, so content (280) starts 12 from the panel edge; the scroll bar uses the
-// right gutter. Above the scroll area are the window header, the panel title and margins.
 constexpr int kInspectorScrollInset = 8;
 constexpr int kInspectorScrollWidthInset = 8;
 constexpr int kInspectorChromeHeight = 72;
@@ -1704,8 +1668,6 @@ inline Color inspectorFieldFill(bool hot = false) { return Color(255, 255, 255, 
 inline Color inspectorFieldBorder() { return Color(255, 255, 255, 28); }
 inline Color inspectorDivider() { return Color(255, 255, 255, 22); }
 
-// Section heading in the style of the tool-rail group titles: 11 bold capitals in grey,
-// with a hairline above that separates it from the previous section.
 class InspectorSectionHeader final : public nanogui::Widget {
 public:
     InspectorSectionHeader(Widget* parent, const std::string& title, bool divider = true)
@@ -1752,8 +1714,6 @@ private:
     bool divider_ = true;
 };
 
-// Small coloured dot in front of a status line. It reads the state from the caption of the
-// label next to it, so every place that already writes a status caption keeps working.
 class InspectorStatusDot final : public nanogui::Widget {
 public:
     InspectorStatusDot(Widget* parent, nanogui::Label* source) : Widget(parent), source_(source) {
@@ -1787,8 +1747,6 @@ private:
     nanogui::Label* source_ = nullptr;
 };
 
-// Drop-down with the value on the left and a down chevron on the right. The popup still
-// opens towards the canvas because the inspector sits at the right window edge.
 class InspectorComboBox final : public nanogui::ComboBox {
 public:
     InspectorComboBox(Widget* parent, const std::vector<std::string>& items, const std::vector<std::string>& shortItems)
@@ -1800,7 +1758,6 @@ public:
     }
     InspectorComboBox(Widget* parent, const std::vector<std::string>& items)
         : InspectorComboBox(parent, items, items) {}
-    // A bare selector draws no field: used for the metric name under a result value.
     void setBare(bool bare) {
         bare_ = bare;
         set_fixed_height(bare ? 16 : kInspectorRowHeight);
@@ -1848,7 +1805,6 @@ private:
     bool bare_ = false;
 };
 
-// Two-line choice tile (name + one grey detail line). Selection is owned by the panel.
 class InspectorTile final : public nanogui::Button {
 public:
     InspectorTile(Widget* parent, const std::string& name, std::string detail)
@@ -1887,7 +1843,6 @@ private:
     bool selected_ = false;
 };
 
-// One half of a two-way segmented choice. Selected = amber text and underline, not a fill.
 class InspectorSegmentButton final : public nanogui::Button {
 public:
     InspectorSegmentButton(Widget* parent, const std::string& caption) : Button(parent, caption) {
@@ -1925,7 +1880,6 @@ private:
     bool selected_ = false;
 };
 
-// "Advanced ▸" style text button that opens and closes a group of rows below it.
 class InspectorDisclosureButton final : public nanogui::Button {
 public:
     InspectorDisclosureButton(Widget* parent, const std::string& caption) : Button(parent, caption) {
@@ -1950,9 +1904,6 @@ public:
     }
 };
 
-// Check box in the inspector style: a 14 px box with the fields' fill and a light edge, so an
-// unchecked box stays visible on the dark panel; the caption 8 px after it; 28 high like
-// every inspector row.
 class InspectorCheckBox final : public nanogui::CheckBox {
 public:
     InspectorCheckBox(Widget* parent, const std::string& caption) : CheckBox(parent, caption) {
@@ -1996,11 +1947,9 @@ private:
     static constexpr float kGap = 8.0f;
 };
 
-// Bar pinned under an inspector's scroll area that holds the panel's run action.
 class InspectorActionBar final : public nanogui::Widget {
 public:
     explicit InspectorActionBar(Widget* parent) : Widget(parent) {}
-    // Run-bar buttons are 30 high whatever style they use (rows elsewhere are 28).
     nanogui::Vector2i preferred_size_impl(NVGcontext* ctx) const override {
         for (Widget* child : m_children) {
             child->set_fixed_height(kInspectorActionButtonHeight);
@@ -2020,7 +1969,6 @@ public:
     }
 };
 
-// One row of the glare source table: colour dot, index and right-aligned columns.
 class InspectorTableRow final : public nanogui::Button {
 public:
     InspectorTableRow(Widget* parent, Color dot, std::vector<std::string> cells, std::string wideCaption = {})
@@ -2077,7 +2025,6 @@ private:
     std::string wide_;
 };
 
-// Column captions for InspectorTableRow, drawn with the same column geometry.
 class InspectorTableHeader final : public nanogui::Widget {
 public:
     InspectorTableHeader(Widget* parent, std::vector<std::string> cells) : Widget(parent), cells_(std::move(cells)) {
@@ -2106,14 +2053,10 @@ private:
     std::vector<std::string> cells_;
 };
 
-// View Visibility result: reads the "Key: value" caption and draws two headline numbers
-// (Visibility ratio, Quality) plus key/value rows. Lines without "Key:" (errors) wrap below.
 class InspectorKeyValueSummary final : public nanogui::Label {
 public:
     InspectorKeyValueSummary(Widget* parent, const std::string& caption) : Label(parent, caption, "sans", 13) {}
-    // Keys drawn as big numbers above the rows (none: rows only).
     void setHeadlineKeys(std::vector<std::string> keys) { headlineKeys_ = std::move(keys); }
-    // Lines without "Key:" are errors (red) by default; muted for notes that only inform.
     void setNotesMuted(bool muted) { notesMuted_ = muted; }
 
     nanogui::Vector2i preferred_size_impl(NVGcontext* ctx) const override {
@@ -2188,7 +2131,6 @@ private:
         std::string notes;
     };
 
-    // The value as wide as the row allows; a longer one ends in "…" (UTF-8 aware).
     static std::string fitText(NVGcontext* ctx, const std::string& text, float maxWidth) {
         float bounds[4];
         if (nvgTextBounds(ctx, 0, 0, text.c_str(), nullptr, bounds) <= maxWidth) {
@@ -2252,8 +2194,6 @@ private:
     bool notesMuted_ = false;
 };
 
-// One name-value row drawn as InspectorKeyValueSummary draws its rows (name left, value right,
-// hairline under it, 24 high). The caption is the value, so set_caption keeps working.
 class InspectorKeyValueRow final : public nanogui::Label {
 public:
     InspectorKeyValueRow(Widget* parent, std::string key) : Label(parent, "--", "sans", 13), key_(std::move(key)) {
@@ -2288,8 +2228,6 @@ private:
     std::string key_;
 };
 
-// ---- Floating report window parts (Glare report) -------------------------------------------
-// Small × close button: icon only, background on hover.
 class CardCloseButton final : public nanogui::Button {
 public:
     explicit CardCloseButton(Widget* parent) : Button(parent, "") {
@@ -2315,7 +2253,6 @@ public:
     }
 };
 
-// Segmented "pill" switch: a dark track holding PillSegment buttons.
 class PillTrack final : public nanogui::Widget {
 public:
     explicit PillTrack(Widget* parent) : Widget(parent) {
@@ -2369,7 +2306,6 @@ private:
     float fontSize_;
 };
 
-// A header bar: first child pinned left, the rest right-aligned; hairline at the bottom.
 class CardHeaderBar final : public nanogui::Widget {
 public:
     explicit CardHeaderBar(Widget* parent, int leftPad = 18, int rightPad = 12)
@@ -2411,7 +2347,6 @@ private:
     int rightPad_;
 };
 
-// Title (15 bold) over a one-line subtitle (11 grey).
 class CardTitleBlock final : public nanogui::Widget {
 public:
     CardTitleBlock(Widget* parent, std::string title) : Widget(parent), title_(std::move(title)) {}
@@ -2447,7 +2382,6 @@ private:
     std::string subtitle_;
 };
 
-// Row of headline numbers (20 bold value over an 11 grey caption) with a bottom hairline.
 class CardMetricsStrip final : public nanogui::Widget {
 public:
     explicit CardMetricsStrip(Widget* parent) : Widget(parent) { set_fixed_height(60); }
@@ -2483,7 +2417,6 @@ private:
     std::vector<std::pair<std::string, std::string>> metrics_;
 };
 
-// Striped monospace table: a sticky-free header row then data rows, each with a colour dot.
 class CardDataTable final : public nanogui::Widget {
 public:
     explicit CardDataTable(Widget* parent) : Widget(parent) {}
@@ -2563,8 +2496,6 @@ private:
     std::vector<Color> dots_;
 };
 
-// Colour ramp of the perceptual map on the canvas: Turbo (false colour) or grey, with the
-// value range and unit under it.
 class PerceptualLegendBar final : public nanogui::Widget {
 public:
     explicit PerceptualLegendBar(Widget* parent) : Widget(parent) {}
@@ -2616,12 +2547,7 @@ private:
     bool falseColor_ = true;
 };
 
-// Logo B ("fisheye"): a 180-degree sky frame with the sun above the horizon, drawn
-// natively so it stays sharp at every size. Keep in sync with
-// tools/generate_hdrspace_icon.swift and assets/branding/hdrspace.svg.
 void drawHdrspaceFisheyeMark(NVGcontext* ctx, float cx, float cy, float radius) {
-    // Proportions of the 1024 px icon: ring centre radius 300, ring width 28, so the
-    // outer edge (radius) is 314 and the sky frame inside the ring is 286.
     const float ringRadius = radius * (300.0f / 314.0f);
     const float ringWidth = radius * (28.0f / 314.0f);
     const float inner = radius * (286.0f / 314.0f);
@@ -2637,7 +2563,6 @@ void drawHdrspaceFisheyeMark(NVGcontext* ctx, float cx, float cy, float radius) 
     nvgCircle(ctx, cx, cy, inner);
     nvgFillPaint(ctx, glow);
     nvgFill(ctx);
-    // Ground: a horizon that bows slightly upwards, closed along the frame's lower arc.
     const float horizonY = cy + 0.34f * inner;
     const float halfChord = std::sqrt(std::max(0.0f, inner * inner - (horizonY - cy) * (horizonY - cy)));
     const float rightAngle = std::atan2(horizonY - cy, halfChord);
@@ -2745,9 +2670,6 @@ public:
         panels.erase(std::remove(panels.begin(), panels.end(), this), panels.end());
     }
 
-    // An inspector's main scroll area: no box of its own (DESIGN.md: no card layers), content
-    // inset by kInspectorScrollInset, kInspectorScrollBottomPadding under the last row when
-    // scrolled to the end. Lists nested in a panel keep the box.
     void setInspectorStyle(bool inspector) {
         inspector_ = inspector;
         auto& panels = inspectorPanels();
@@ -2757,7 +2679,6 @@ public:
         }
     }
 
-    // Every inspector scroll area (the gui-test pictures the lower part of those that scroll).
     static std::vector<DesktopScrollPanel*>& inspectorPanels() {
         static std::vector<DesktopScrollPanel*> panels;
         return panels;
@@ -3436,8 +3357,6 @@ public:
         return shouldTrigger;
     }
 
-    // collapsed_ == true draws a chevron pointing right (the tab sits on the left edge
-    // and opens a panel to the right); false points left (tab on the right edge).
     void draw(NVGcontext* ctx) override {
         const bool hovered = m_mouse_focus || pressed_;
         const float x = static_cast<float>(m_pos.x());
@@ -3446,7 +3365,6 @@ public:
         const float h = static_cast<float>(m_size.y());
 
         nvgSave(ctx);
-        // Flat edge tab in the panel colour; only the side facing the canvas is rounded.
         nvgBeginPath(ctx);
         if (collapsed_) {
             nvgRoundedRectVarying(ctx, x, y, w, h, 0.0f, 5.0f, 5.0f, 0.0f);
@@ -3512,8 +3430,6 @@ public:
         }
     }
 
-    // hdrspace 2026-11: on the canvas the viewport is opaque and fills the canvas, and the
-    // canvas tabs choose between the 3D view and the top view.
     enum class CanvasView { Card, ThreeD, Top };
     void setCanvasView(CanvasView view) {
         if (canvasView_ == view) {
@@ -3534,7 +3450,7 @@ public:
             return false;
         }
         if (canvasView_ == CanvasView::Top && (button == GLFW_MOUSE_BUTTON_1 || button == GLFW_MOUSE_BUTTON_2)) {
-            return true;  // the top view is a fixed plan: no orbit, pan or surface picking
+            return true;
         }
         if (button == GLFW_MOUSE_BUTTON_1 || button == GLFW_MOUSE_BUTTON_2) {
             if (down) {
@@ -3605,7 +3521,6 @@ public:
 
         nvgSave(ctx);
         if (canvas) {
-            // The canvas itself is the viewport: opaque, edge to edge, no card and no title.
             nvgBeginPath(ctx);
             nvgRect(ctx, x, y, w, h);
             nvgFillColor(ctx, Color(20, 22, 24, 255));
@@ -3642,7 +3557,6 @@ public:
             nvgFontSize(ctx, 11.5f);
             nvgFillColor(ctx, hdrspaceMutedInk(210));
             nvgTextAlign(ctx, NVG_ALIGN_RIGHT | NVG_ALIGN_TOP);
-            // On the canvas it lines up with the surface counts under it.
             nvgText(ctx, x + w - (canvas ? 30.0f : 14.0f), y + 13.0f, state_.projectionLabel.c_str(), nullptr);
         }
 
@@ -3682,7 +3596,6 @@ public:
         };
 
         if (canvas) {
-            // no frame: the canvas tab names the view
         } else if (largeMode) {
             drawPanel(innerX, innerY, innerW, innerH, "3D View");
         } else {
@@ -4032,7 +3945,6 @@ public:
         std::sort(faces.begin(), faces.end(), [](const auto& a, const auto& b) { return a.depth > b.depth; });
 
         if (!canvas) {
-            // In the inspector card the 3D view sits in its own well; on the canvas the canvas is the well.
             nvgBeginPath(ctx);
             nvgRoundedRect(ctx, mainX + 8.0f, mainY + 24.0f, mainW - 16.0f, mainH - 34.0f, 12.0f);
             nvgFillPaint(ctx, nvgLinearGradient(
@@ -4139,7 +4051,6 @@ public:
         }
 
         if (canvas) {
-            // the top view has its own canvas tab
         } else if (largeMode) {
             const float insetW = std::min(300.0f, mainW * 0.30f);
             const float insetH = std::min(220.0f, mainH * 0.34f);
@@ -4461,9 +4372,6 @@ static void createViewFillCircle(std::vector<uint8_t>& rgba, int width, int heig
     }
 }
 
-// Fills a polygon with the non-zero winding rule, like the NanoVG path of the on-screen preview, so
-// concave outlines and seam polygons (a wall around its window hole) look as Radiance means them; a
-// fan from vertex 0 painted outside concave outlines and filled the holes (#52).
 static void createViewFillPolygon(
     std::vector<uint8_t>& rgba,
     int width,
@@ -4490,7 +4398,7 @@ static void createViewFillPolygon(
             const Vector2f& a = polygon[i];
             const Vector2f& b = polygon[(i + 1) % polygon.size()];
             if ((a.y() <= sampleY) == (b.y() <= sampleY)) {
-                continue;  // the edge does not cross the centre line of this row
+                continue;
             }
             const float t = (sampleY - a.y()) / (b.y() - a.y());
             crossings.emplace_back(a.x() + t * (b.x() - a.x()), b.y() > a.y() ? 1 : -1);
@@ -4502,7 +4410,6 @@ static void createViewFillPolygon(
             if (winding == 0) {
                 continue;
             }
-            // pixel centres x + 0.5 in [crossing k, crossing k + 1)
             const int xStart = std::max(0, static_cast<int>(std::ceil(crossings[k].first - 0.5f)));
             const int xEnd = std::min(width - 1, static_cast<int>(std::ceil(crossings[k + 1].first - 0.5f)) - 1);
             for (int x = xStart; x <= xEnd; ++x) {
@@ -4511,7 +4418,6 @@ static void createViewFillPolygon(
         }
     }
 }
-
 
 static std::vector<uint8_t> renderCreateViewTurntableFrameToRgba(
     const CreateViewPreviewState& state,
@@ -4897,8 +4803,6 @@ public:
         renderRequestCallback_ = std::move(callback);
     }
 
-    // hdrspace 2026-11: in the canvas Preview tab the widget fills the canvas with no card,
-    // title or button; the render is started from the inspector.
     void setCanvasStyle(bool canvas) {
         canvas_ = canvas;
         if (screen()) {
@@ -5083,8 +4987,6 @@ public:
             nvgIntersectScissor(ctx, content.x, content.y, content.w, content.h);
             NVGpaint paint = nvgImagePattern(ctx, drawX, drawY, drawW, drawH, 0.0f, imageHandle_, 1.0f);
             nvgBeginPath(ctx);
-            // Only the picture: the sampler clamps to the edge, so a fill of the whole content
-            // smeared the first and last rows or columns over the letterbox bars (#53).
             nvgRect(ctx, drawX, drawY, drawW, drawH);
             nvgFillPaint(ctx, paint);
             nvgFill(ctx);
@@ -5986,7 +5888,6 @@ public:
         bool active = false;
     };
 
-    // A perceptual map's value statistics (the false-colour ramp and the readouts).
     struct PerceptualStats {
         double min = 0.0, max = 0.0, median = 0.0, mean = 0.0, p01 = 0.0, p99 = 0.0;
     };
@@ -6172,13 +6073,8 @@ public:
     void startHiddenFukuokaDemo(const HiddenFukuokaDemoOptions& options);
     void startGuiTest(const GuiTestOptions& options);
 
-    // Called once after the window has closed. Stops the child processes that are still running
-    // (merge and render jobs, shell commands, the AI helper: SIGTERM, then SIGKILL) and waits for
-    // the background threads. Returns false when a calculation was still running after the wait.
     bool finishBackgroundWork() {
         {
-            // An idle AI helper is stopped here. During a request its thread holds the lock; the
-            // helper is then stopped with the other children and the thread ends.
             std::unique_lock<std::mutex> lock{glareAiProcess_.mutex, std::try_to_lock};
             if (lock.owns_lock()) {
                 stopPersistentAiProcessLocked();
@@ -6279,7 +6175,6 @@ private:
         }
 
 #if defined(_WIN32)
-        // Windows package: <root>/bin/hdrspace.exe, <root>/tools/mergehdr/bin/mergehdr.exe
         const fs::path bundledMergehdr = out.appRoot / "tools" / "mergehdr" / "bin" / "mergehdr.exe";
 #else
         const fs::path bundledMergehdr = out.appRoot / "MacOS" / "mergehdr";
@@ -6365,7 +6260,7 @@ private:
     std::string createViewShellEnvironmentPrefix() const {
         std::ostringstream env;
 #if defined(_WIN32)
-        const char* separator = "\";\"";  // ";" quoted, or sh would read it as the end of the command
+        const char* separator = "\";\"";
 #else
         const char* separator = ":";
 #endif
@@ -6477,20 +6372,16 @@ private:
             }
             if (options.quitOnFinish && viewer_ && viewer_->glfw_window()) {
                 glfwSetWindowShouldClose(viewer_->glfw_window(), GLFW_TRUE);
-                // The main loop checks the flag after its next event; without one it waited
-                // until something else happened (up to minutes).
                 glfwPostEmptyEvent();
             }
         });
     }
 
-    // gui-test: the app reads its own frames back (nanogui copies the Metal drawable), so nothing
-    // drives the mouse and macOS asks for no screen-recording permission.
     std::pair<std::vector<uint8_t>, Vector2i> captureGuiTestFrame() {
         auto promise = std::make_shared<std::promise<std::pair<std::vector<uint8_t>, Vector2i>>>();
         auto future = promise->get_future();
         runOnUiThreadSync([this, promise]() {
-            viewer_->cursor_pos_callback_event(-1000.0, -1000.0);  // no hover, no tooltip in the picture
+            viewer_->cursor_pos_callback_event(-1000.0, -1000.0);
             viewer_->capture_next_frame([promise](std::vector<uint8_t> rgba, Vector2i size) {
                 promise->set_value({std::move(rgba), size});
             });
@@ -6525,13 +6416,12 @@ private:
             }
             std::this_thread::sleep_for(1500ms);
 
-            // Every tool in the rail, plus the states a single click does not show.
             struct Step {
                 Step(std::string stepName, std::function<void()> stepAction, std::function<bool()> stepReady = {})
                     : name(std::move(stepName)), action(std::move(stepAction)), ready(std::move(stepReady)) {}
                 std::string name;
                 std::function<void()> action;
-                std::function<bool()> ready;  // optional: background work to wait for before the picture
+                std::function<bool()> ready;
             };
             auto slug = [](const std::string& text) {
                 std::string out;
@@ -6566,7 +6456,6 @@ private:
                     steps.push_back({"calibrate-shutter", [this]() { setActiveSection(LeftSection::Shutter); refreshHdrspaceNavigation(); }});
                     steps.push_back({"calibrate-aperture", [this]() { setActiveSection(LeftSection::Aperture); refreshHdrspaceNavigation(); }});
                 } else if (names[i] == "Perceptual maps") {
-                    // A map computed on its background job, pictured once it is shown.
                     steps.push_back({"perceptual-map", [this]() { computePerceptualMap(); }, [this]() {
                         std::lock_guard<std::mutex> lock{perceptualTask_.mutex};
                         return !perceptualTask_.active && perceptualStats_.has_value();
@@ -6584,9 +6473,6 @@ private:
                     }});
                 }
             }
-            // HDRSPACE_GUI_TEST_VIEW_VISIBILITY="reference|test|mask": that pair computed with PPD from
-            // VIEW and the colour metrics, pictured with the summary and detail table. Last among the
-            // tools, because the result then stays on the canvas.
             if (const char* pairText = std::getenv("HDRSPACE_GUI_TEST_VIEW_VISIBILITY")) {
                 std::vector<std::string> parts;
                 std::stringstream pairStream{std::string(pairText)};
@@ -6620,13 +6506,13 @@ private:
                 const std::string file = std::format("{:02}-{}.png", s + 1, steps[s].name);
                 runOnUiThreadSync([this, &steps, s]() {
                     steps[s].action();
-                    viewer_->cursor_pos_callback_event(-1000.0, -1000.0);  // no hover, no tooltip
+                    viewer_->cursor_pos_callback_event(-1000.0, -1000.0);
                     relayoutDesktopPanelsPreserveViewerUi();
                 });
                 if (steps[s].ready && !waitForUiCondition(steps[s].ready, 120s)) {
                     throw std::runtime_error(steps[s].name + " did not finish within 2 minutes");
                 }
-                std::this_thread::sleep_for(900ms);  // the inspector slides in
+                std::this_thread::sleep_for(900ms);
                 const auto savePicture = [&](const std::string& name) {
                     auto [rgba, size] = captureGuiTestFrame();
                     if (rgba.empty()) {
@@ -6640,7 +6526,6 @@ private:
                     ++saved;
                 };
                 savePicture(file);
-                // An inspector taller than its panel: a second picture of its lower part.
                 const auto scrollInspectors = [](float to) {
                     bool any = false;
                     for (DesktopScrollPanel* panel : DesktopScrollPanel::inspectorPanels()) {
@@ -6669,7 +6554,7 @@ private:
         viewer_->scheduleToUiThread([this]() {
             if (viewer_ && viewer_->glfw_window()) {
                 glfwSetWindowShouldClose(viewer_->glfw_window(), GLFW_TRUE);
-                glfwPostEmptyEvent();  // as for the demo above
+                glfwPostEmptyEvent();
             }
         });
     }
@@ -6921,7 +6806,7 @@ private:
         button->set_padding(compact ? Vector2i{12, 6} : Vector2i{14, 8});
         button->set_icon_position(Button::IconPosition::LeftCentered);
         button->set_font_size(compact ? 13 : 14);
-        button->set_fixed_height(compact ? kInspectorRowHeight : 34);  // the run bar makes its buttons 30
+        button->set_fixed_height(compact ? kInspectorRowHeight : 34);
     }
 
     void styleSecondaryButton(Button* button, bool compact = false) {
@@ -7682,8 +7567,6 @@ private:
         makeSectionButton(sectionRowBottom, "Aperture", LeftSection::Aperture);
         makeSectionButton(sectionRowBottom, "Settings", LeftSection::Settings);
 
-        // Calibrate groups the three camera calibrations under one rail entry. This
-        // segmented row switches between their existing pages; the pages are unchanged.
         calibrationTabsRow_ = new Widget(content);
         calibrationTabsRow_->set_layout(new GridLayout{Orientation::Horizontal, 3, Alignment::Fill, 0, 0});
         for (const LeftSection section : {LeftSection::Color, LeftSection::Shutter, LeftSection::Aperture}) {
@@ -7906,8 +7789,6 @@ private:
                 : "hdrvdp3";
         const std::string inputColorSuffix = viewVisibilityInputColorKey(
             viewVisibilityInputColorCombo_ ? viewVisibilityInputColorCombo_->selected_index() : 0);
-        // Each stem is sanitised on its own: sanitizeStem() takes path.stem(), which cut the joined name
-        // at a '.' in a stem ("office.v2") and dropped the mode and colour suffixes.
         const std::string stem =
             (referencePath.empty() ? std::string("reference") : sanitizeStem(referencePath)) + "_" +
             (testPath.empty() ? std::string("test") : sanitizeStem(testPath)) + "_" + modeSuffix + "_" + inputColorSuffix +
@@ -7961,7 +7842,6 @@ private:
             : (viewVisibilityDetailCombo_ && viewVisibilityDetailCombo_->selected_index() == 1 ? "Contrast proxy" : "HDR-VDP3");
     }
 
-    // Input colour list order: Radiance RGB, linear sRGB, XYZ (Radiance units), XYZ in cd/m².
     static const char* viewVisibilityInputColorKey(int index) {
         switch (index) {
             case 1: return "srgb";
@@ -8020,7 +7900,6 @@ private:
             case 1: return tev::EChannelMask::Green;
             case 2: return tev::EChannelMask::Red;
             case 3: return tev::EChannelMask::Blue;
-            // Colour maps (second file): G colour visibility, R colour test contrast, B colour reference contrast.
             case 4: return tev::EChannelMask::Green;
             case 5: return tev::EChannelMask::Red;
             case 6: return tev::EChannelMask::Blue;
@@ -8048,7 +7927,6 @@ private:
 
         pendingViewVisibilityPair_.reset();
         viewer_->selectReference(nullptr);
-        // A new computation rewrites the same cache file, so a result that is already shown is read again.
         if (!alreadyShowingResult || reloadResult) {
             loadImageIntoViewer(shownPath);
         }
@@ -8168,7 +8046,6 @@ private:
             const fs::path outputDir = fs::path(folders.front()) /
                 (sanitizeStem(referencePath) + "_" + sanitizeStem(testPath) + "_view_visibility_steps");
             setViewVisibilityStatusCaption("Exporting native visibility step maps...");
-            // As the visibility itself, on a background job.
             jobs_.start([this, opts, outputDir]() {
                 std::string error;
                 try {
@@ -8198,8 +8075,6 @@ private:
         }
     }
 
-    // Detail-size table: one row per detail band, the detail size (half a period) and the contrast
-    // retention of A, RG and YV; "–" where the band holds under 1 % of the reference's response.
     static std::string viewVisibilityDetailTableCaption(const CvvdpViewResult& colour) {
         std::string text = "Detail size: A / RG / YV";
         for (const CvvdpViewBand& band : colour.bands) {
@@ -8307,8 +8182,6 @@ private:
             return;
         }
 
-        // HDR-VDP takes seconds to minutes: it runs on a background job, and the result is shown
-        // when it is there, so the window keeps responding.
         {
             std::lock_guard<std::mutex> lock{viewVisibilityTask_.mutex};
             if (viewVisibilityTask_.active) {
@@ -8438,7 +8311,6 @@ private:
             auto* header = new InspectorSectionHeader(content, title);
             header->set_fixed_width(kInspectorContentWidth);
         };
-        // Status line (dot + caption) at the top of the panel.
         auto* vvStatusRow = new Widget(content);
         vvStatusRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Minimum, 0, 6});
         vvStatusRow->set_fixed_width(kInspectorContentWidth);
@@ -8570,7 +8442,6 @@ private:
             spectrumBody->set_visible(open);
             relayoutDesktopPanelsPreserveViewerUi();
         });
-        // Combo rows of the Advanced body: tight label column, the control up to the right edge.
         auto bodyCombo = [&](const std::string& title, const std::vector<std::string>& items) {
             auto* host = new Widget(spectrumBody);
             host->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
@@ -8849,8 +8720,6 @@ private:
             auto* label = new Label(column, title, "sans", 14);
             label->set_color(Color(210, 255));
 
-            // Same row inset and footprint as an angle field (box + unit), so the columns line
-            // up and the shifted second column never overlaps the first.
             auto* row = new Widget(column);
             row->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 4, 0});
             row->set_fixed_width(kGlareHalfRowWidth);
@@ -9000,8 +8869,6 @@ private:
         glareDisableSplitCheck_->set_fixed_height(kInspectorRowHeight);
         glareDisableSplitCheck_->set_font_size(14);
 
-        // Each flag sets a fixed height as well: NanoGUI's CheckBox reports its fixed
-        // size as its preferred size, so a fixed width alone gives it zero height.
         auto* glareFlagsRow = new Widget(advancedPanel);
         glareFlagsRow->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 6, 0});
         glareFlagsRow->set_fixed_width(kGlareFullRowWidth);
@@ -9073,7 +8940,6 @@ private:
         metricsCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
         metricsCard->set_fixed_width(kGlareFullRowWidth);
 
-
         auto* glareHeadlineRow = new Widget(metricsCard);
         glareHeadlineRow->set_layout(new GridLayout{Orientation::Horizontal, 3, Alignment::Fill, 4, 0});
         glareHeadlineRow->set_fixed_width(kGlareFullRowWidth);
@@ -9088,7 +8954,7 @@ private:
             outValue->set_color(hdrspaceInk());
             outTitle = new Label(card, title, "sans", 11);
             outTitle->set_color(hdrspaceMutedInk(200));
-            outTitle->set_visible(false); // the metric selector below shows the name
+            outTitle->set_visible(false);
             glareHeadlineCards[static_cast<size_t>(glareHeadlineCardIndex++)] = card;
         };
         makeGlareHeadlineCard(glareHeadlineRow, "DGP", glareHeadlinePrimaryTitleLabel_, glareHeadlinePrimaryValueLabel_);
@@ -9097,8 +8963,6 @@ private:
 
         int glareMetricCardIndex = 0;
         auto makeMetricRow = [&](Widget* host, const std::vector<std::string>& items, ComboBox*& selector, Button*& valueButton, auto&& callback) {
-            // The selector sits under its result value as the metric name; the old value
-            // button is kept (hidden) because the refresh code still writes its caption.
             Widget* card = glareHeadlineCards[static_cast<size_t>(glareMetricCardIndex++)];
             auto* metricSelector = new InspectorComboBox(card, items);
             metricSelector->setBare(true);
@@ -9263,10 +9127,6 @@ private:
         auto* content = new Widget(aiSegScroll_);
         content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
 
-        // 2026-10 inspector parts, as in View Visibility and Statistics: a status line, section
-        // headings without numbers (the old notes are their tooltips), grey 13 labels with 28
-        // controls, and the run action in the bar: Generate, or Calculate Image VOS when the
-        // panel is opened as View Volume.
         constexpr int kFullRowWidth = kInspectorContentWidth;
         constexpr int kFieldWidth = kFullRowWidth - kInspectorRowLabelWidth - 8;
         constexpr int kHalfButtonWidth = (kFullRowWidth - 8) / 2;
@@ -9284,7 +9144,7 @@ private:
             line->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, spacing});
             line->set_fixed_width(kFullRowWidth);
             auto* label = new Label(line, title, "sans", 13);
-            label->set_fixed_width(kInspectorRowLabelWidth + 8 - spacing);  // first control 8 after the label column
+            label->set_fixed_width(kInspectorRowLabelWidth + 8 - spacing);
             label->set_color(hdrspaceMutedInk(215));
             return line;
         };
@@ -9310,9 +9170,6 @@ private:
             dot->setSource(outLabel);
         };
 
-        // The panel serves two tools with their own sections: AI Segmentation (status, Generate,
-        // Review, Apply) and View Volume (status, Image VOS). Only the part of the tool that
-        // opened the panel is shown (applyControlsPlacement), each with its status line on top.
         Widget* const scrollContent = content;
         aiSegSectionHost_ = new Widget(scrollContent);
         aiSegSectionHost_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
@@ -9454,7 +9311,7 @@ private:
         glareAiCandidatesHintLabel_ = new Label(content, "", "sans", 12);
         glareAiCandidatesHintLabel_->set_fixed_width(kFullRowWidth);
         glareAiCandidatesHintLabel_->set_color(hdrspaceMutedInk(200));
-        glareAiCandidatesHintLabel_->set_visible(false);  // the list itself says "No candidates yet"
+        glareAiCandidatesHintLabel_->set_visible(false);
 
         glareAiCandidatesScroll_ = new DesktopScrollPanel(content);
         glareAiCandidatesScroll_->set_fixed_width(kFullRowWidth);
@@ -9544,8 +9401,6 @@ private:
         imageVosSummaryLabel_->set_fixed_width(kFullRowWidth);
         imageVosSummaryLabel_->set_color(hdrspaceMutedInk(200));
 
-        // The run action sits in the bar under the scroll, as in the other inspectors. The panel
-        // serves two tools, so the bar shows the action of the tool that opened it.
         aiSegActionBar_ = new InspectorActionBar(aiSegWindow_);
         aiSegActionBar_->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 8, 8});
         glareAiGenerateButton_ = new Button(aiSegActionBar_, "Generate");
@@ -9585,8 +9440,6 @@ private:
         auto* content = new Widget(imageStatsScroll_);
         content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
 
-        // 2026-10 inspector parts, as in View Visibility: status line, section headings, grey
-        // 13 labels with 28 controls, exports under the result, the run action in the bar.
         constexpr int kFullRowWidth = kInspectorContentWidth;
         constexpr int kHalfButtonWidth = (kFullRowWidth - 8) / 2;
         constexpr int kThirdWidth = (kFullRowWidth - 2 * 6) / 3;
@@ -9678,7 +9531,6 @@ private:
             updateGlareOverlay();
         });
 
-        // The region's size and place, with the ROI refresh beside it.
         auto* areaRow = row(content, "Area");
         imageStatsRegionSummaryLabel_ = new Label(areaRow, "--", "sans", 13);
         imageStatsRegionSummaryLabel_->set_fixed_width(kFieldWidth - 28 - 8);
@@ -9714,8 +9566,6 @@ private:
             }
         });
 
-        // Shown only when Angle (deg) is chosen but the image has no usable VIEW; otherwise the
-        // Axis menu's tooltip says whether the angle axis is available.
         imageStatsAngularLabel_ = new Label(content, "", "sans", 12);
         imageStatsAngularLabel_->set_fixed_width(kFullRowWidth);
         imageStatsAngularLabel_->set_color(hdrspaceMutedInk(190));
@@ -9869,9 +9719,6 @@ private:
             toneMappingProviderInfoLabel_->set_caption(spec.description);
         }
 
-        // Map the operator's parameters onto the basic slots (shown) and the advanced slots
-        // (under "Advanced"). The mapped arrays stay indexed by the operator's own parameter
-        // order, so saving and command building are unchanged.
         for (size_t slot = 0; slot < kMaxPfsToneMappingParameters; ++slot) {
             if (toneMappingPfsBasicRowSlots_[slot]) toneMappingPfsBasicRowSlots_[slot]->set_visible(false);
             if (toneMappingPfsAdvancedRowSlots_[slot]) toneMappingPfsAdvancedRowSlots_[slot]->set_visible(false);
@@ -10029,8 +9876,6 @@ private:
         startToneMappingPfsRender(false);
     }
 
-    // An operator tile selects the operator (through the hidden provider combo, so every
-    // existing path sees the same selection) and immediately renders a preview.
     void selectToneMappingOperator(native::EPfsToneMappingProvider provider) {
         if (!toneMappingProviderCombo_ || toneMappingPfsRunActive()) {
             return;
@@ -10051,7 +9896,6 @@ private:
         startToneMappingPfsRender(false);
     }
 
-    // Source HDR of a pfstools preview shown in this session (each preview has its own cache file).
     std::optional<fs::path> toneMappingPfsPreviewSource(const fs::path& path) const {
         if (path.empty() || toneMappingPfsPreviewSources_.empty()) {
             return std::nullopt;
@@ -10070,7 +9914,6 @@ private:
             return toneMappingPfsInputPath_;
         }
         const fs::path currentPath = viewer_->currentImage()->path();
-        // Any earlier preview, not only the latest, stands for its own source HDR (#57).
         if (const auto source = toneMappingPfsPreviewSource(currentPath)) {
             return *source;
         }
@@ -10183,7 +10026,7 @@ private:
         const std::string key = toneMappingPfsCacheKey(keyRequest);
         const std::string stem = inputPath.stem().string();
 #if defined(_WIN32)
-        const std::string previewExtension = ".bmp";   // Radiance ra_bmp writes the Windows preview
+        const std::string previewExtension = ".bmp";
 #else
         const std::string previewExtension = ".png";
 #endif
@@ -10411,8 +10254,6 @@ private:
             return std::nullopt;
         }
         double value = std::numeric_limits<double>::quiet_NaN();
-        // A partly read number ('1,79e2' read as 1) must not become the scale: anything that is not a
-        // whole number gives NaN, which resolveLuminance reports as an invalid scale (#56).
         if (!tryParseFloating(text, value)) {
             value = std::numeric_limits<double>::quiet_NaN();
         }
@@ -11151,7 +10992,6 @@ private:
         options.gaussianSigmaDegrees = toneMappingRadiusSlider_ ? toneMappingRadiusSlider_->value() : 2.0;
         options.centerSigmaDegrees = 12.0;
         options.targetGrey = toneMappingTextValue(toneMappingTargetGreyBox_, 0.18, 0.01, 0.9);
-        // Exposure is applied to the original linear texture, not to an inspection preview.
         options.displayScale = 1.0;
         options.displayGeometry = toneMappingDisplayGeometry();
         options.protectGazeHighlights =
@@ -11310,8 +11150,6 @@ private:
             if (viewer_ && viewer_->currentImage()) {
                 const fs::path currentPath = viewer_->currentImage()->path();
                 bool isPreview = false;
-                // An earlier preview picked in the image list stands for its own source, so Render and
-                // Restore use that HDR and not the 8-bit preview (#57).
                 if (const auto source = toneMappingPfsPreviewSource(currentPath)) {
                     isPreview = true;
                     toneMappingPfsInputPath_ = *source;
@@ -11339,8 +11177,6 @@ private:
         if (viewer_ && viewer_->currentImage()) {
             const Vector2i size = viewer_->currentImage()->size();
             toneMappingGazePoint_ = Vector2i{size.x() / 2, size.y() / 2};
-            // Meter immediately so the user can verify the inferred input encoding and
-            // luminance before enabling any display adaptation.
             recomputeToneMapping();
         } else {
             toneMappingGazePoint_.reset();
@@ -11373,7 +11209,6 @@ private:
         auto* scrollContent = new Widget(toneMappingScroll_);
         scrollContent->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
 
-        // Status line (dot + one caption) and the render progress under it.
         auto* toneStatusRow = new Widget(scrollContent);
         toneStatusRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Minimum, 0, 6});
         toneStatusRow->set_fixed_width(kInspectorContentWidth);
@@ -11449,12 +11284,12 @@ private:
             }
         });
 
-        toneMappingProviderCombo_->set_visible(false); // driven by the operator tiles below
+        toneMappingProviderCombo_->set_visible(false);
 
         auto* operatorHeader = new InspectorSectionHeader(scrollContent, "Operator");
         operatorHeader->set_fixed_width(kInspectorContentWidth);
 #if defined(_WIN32)
-        operatorHeader->setDetail("Radiance");   // pfstools is not part of the Windows version
+        operatorHeader->setDetail("Radiance");
 #else
         operatorHeader->setDetail("pfstools · Radiance");
 #endif
@@ -11468,7 +11303,7 @@ private:
             }
 #if defined(_WIN32)
             if (spec.provider != native::EPfsToneMappingProvider::Ward97) {
-                continue;   // pfstools operators: pfstools is not part of the Windows version
+                continue;
             }
 #endif
             auto* tile = new InspectorTile(tileGrid, spec.shortName, spec.detail);
@@ -11488,7 +11323,6 @@ private:
         toneMappingPfsPanel_->set_fixed_width(kInspectorContentWidth);
         toneMappingPfsPanel_->set_visible(false);
 
-        // Preset: the source-code defaults or the operator's man-page example.
         auto* presetHeader = new InspectorSectionHeader(toneMappingPfsPanel_, "Preset");
         presetHeader->set_fixed_width(kInspectorContentWidth);
         auto* presetRow = new Widget(toneMappingPfsPanel_);
@@ -11506,7 +11340,6 @@ private:
         toneMappingPresetNoteLabel_->set_fixed_width(kInspectorContentWidth);
         toneMappingPresetNoteLabel_->set_color(hdrspaceMutedInk(185));
 
-        // Parameters: grey label + 28 px field per row; rarely changed ones under Advanced.
         auto* parameterHeader = new InspectorSectionHeader(toneMappingPfsPanel_, "Parameters");
         parameterHeader->set_fixed_width(kInspectorContentWidth);
         const auto makeParameterSlot = [this](Widget* host, Widget*& outRow, Label*& outLabel, TextBox*& outBox) {
@@ -11581,7 +11414,6 @@ private:
             toneMappingPfsToggleChecks_[index] = toneMappingPfsBasicToggleSlots_[index];
         }
 
-        // Output: preview size, input scaling and the exact command.
         auto* outputHeader = new InspectorSectionHeader(toneMappingPfsPanel_, "Output");
         outputHeader->set_fixed_width(kInspectorContentWidth);
         auto* previewRow = new Widget(toneMappingPfsPanel_);
@@ -11662,7 +11494,6 @@ private:
         pfsMethodLabel->set_fixed_width(kInspectorContentWidth);
         pfsMethodLabel->set_color(hdrspaceMutedInk(170));
 
-        // Pinned action bar under the scroll area.
         toneMappingActionBar_ = new InspectorActionBar(toneMappingWindow_);
         toneMappingActionBar_->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 8, 8});
         toneMappingPfsRenderButton_ = new Button(toneMappingActionBar_, "Render full size");
@@ -12223,7 +12054,6 @@ private:
 #endif
             std::string tooltip = shortcutKey != 0 ? std::format("{}  -  {}+{}", label, kToolShortcut, shortcutKey - GLFW_KEY_0) : label;
 #if defined(_WIN32)
-            // SAM 3 and Depth Anything 3 run on macOS only: the two AI tools show greyed and say why.
             if (plane == RightPlane::AiSegmentation) {
                 button->setUnavailable(true);
                 tooltip += "\nNot available in the Windows version (the AI models run on macOS only)";
@@ -12299,7 +12129,6 @@ private:
             });
             workspaceVisibilityButtons_[i] = button;
         }
-        // Create View shows its canvas tabs in the same row.
         const std::array<std::string, 4> createViewTabs{"3D view", "Top view", "Preview", "HDR"};
         const std::array<std::string, 4> createViewTabTips{
             "Drag to orbit, Shift-drag or right-drag to pan, scroll to zoom; click a surface to select its material",
@@ -12372,10 +12201,8 @@ private:
         hdrspaceRailActivating_ = true;
         hdrspaceRailSelection_ = static_cast<int>(index);
         if (item.plane == RightPlane::MergeHdr) {
-            // Calibrate reopens the calibration page that was used last.
             setActiveSection(item.section == LeftSection::Color ? lastCalibrationSection_ : item.section);
         }
-        // View Volume and AI Segmentation share one panel; its title follows the tool.
         if (item.plane == RightPlane::AiSegmentation && aiSegPanelHeader_) {
             aiSegPanelHeader_->set_caption(item.focus == RailFocus::Vos ? "View Volume" : "AI Segmentation");
         }
@@ -12384,14 +12211,13 @@ private:
         switch (item.focus) {
         case RailFocus::Crop: viewer_->focusCropControls(); break;
         case RailFocus::Perceptual: viewer_->openInspectionModeMenu(); break;
-        case RailFocus::Vos: scrollAiPanelTo(nullptr); break;  // its own sections start at the top
+        case RailFocus::Vos: scrollAiPanelTo(nullptr); break;
         case RailFocus::Top: scrollAiPanelTo(nullptr); break;
         case RailFocus::None: break;
         }
         refreshHdrspaceNavigation();
     }
 
-    // Scrolls the existing AI panel to a section; nullptr scrolls to the top.
     void scrollAiPanelTo(Widget* anchor) {
         if (!aiSegScroll_ || !viewer_ || aiSegScroll_->child_count() == 0) {
             return;
@@ -12409,11 +12235,6 @@ private:
         viewer_->redraw();
     }
 
-    // Workspace shortcuts, consulted before tev's own bindings. Typing in a focused text
-    // box is consumed by NanoGUI before this handler runs.
-    //   macOS:   Opt+Cmd+1..5 primary tools, Cmd+B inspector (tev's "toggle GUI"),
-    //            Ctrl+Cmd+S tool rail (macOS "Show Sidebar"), Shift+Cmd+F focus on the image
-    //   Windows: Ctrl+Alt+1..5, Ctrl+B, Ctrl+Alt+S, Ctrl+Shift+F (Ctrl takes Cmd's place)
     bool handleHdrspaceShortcut(int key, int modifiers) {
         const int mods = modifiers & (GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER);
 #if defined(__APPLE__)
@@ -12447,8 +12268,6 @@ private:
         return false;
     }
 
-    // Panel visibility. Focus hides the rail, the inspector and the result/recent strips
-    // so the canvas uses the whole window; any panel toggle (or choosing a tool) ends it.
     void toggleToolRail() {
         if (focusMode_) {
             focusMode_ = false;
@@ -12499,8 +12318,6 @@ private:
         return focusMode_ ? kHdrspaceStatusHeight : kHdrspaceBottomReserve;
     }
 
-    // The canvas keeps the inspector's space until the slide-out finishes, then grows
-    // into it. Expanding reserves the space first, so the panel never covers pixels.
     int hdrspaceRightReserve() const {
         return rightInspectorCollapsed_ && rightInspectorReveal_ <= 0.0f ? 0 : kHdrspaceInspectorWidth;
     }
@@ -12518,8 +12335,6 @@ private:
         return width;
     }
 
-    // Middle ellipsis by UTF-8 code point keeps the start and the end (suffix and
-    // extension) of a long file name readable without covering neighbouring controls.
     std::string fitTextMiddle(const std::string& text, const char* face, float size, float maxWidth) const {
         if (text.empty() || maxWidth <= 0.0f || hdrspaceTextWidth(text, face, size) <= maxWidth) {
             return text;
@@ -12657,8 +12472,6 @@ private:
         place(workspacePreviewBar_, railWidth, headerHeight, canvasWidth, kHdrspacePreviewBarHeight);
         const int filenameWidth = std::max(160, canvasWidth - 194);
         place(workspaceFilename_, 14, 8, filenameWidth, 22);
-        // View Visibility shows five preview tabs in this row. On a narrow canvas the
-        // focus button yields first (it stays on Shift+Cmd+F), then the tabs tighten.
         const bool visibilityTabs = activeRightPlane_ == RightPlane::ViewVisibility;
         constexpr int kVisibilityTabsWidth = 88 + 65 + 65 + 88 + 65;
         const bool focusButtonFits = !visibilityTabs || canvasWidth >= 8 + kVisibilityTabsWidth + 152;
@@ -12683,7 +12496,6 @@ private:
         place(workspaceStatusLabel_, 16, 3, width - 32, 20);
         const auto image = viewer_->currentImage();
         const std::string name = image ? image->path().filename().string() : "Open an HDR image to begin";
-        // Fitted strings are cached so ordinary redraws neither re-measure nor invalidate text.
         const std::string filenameKey = std::format("{}\n{}", name, filenameWidth);
         if (filenameKey != hdrspaceFilenameFitKey_) {
             hdrspaceFilenameFitKey_ = filenameKey;
@@ -12711,8 +12523,6 @@ private:
             return;
         }
 
-        // Edge tabs appear only while a panel is hidden: the right one reopens the
-        // inspector, the left one (focus mode) brings the tool list back.
         rightInspectorToggle_ = new InspectorPeekToggle(viewer_);
         rightInspectorToggle_->setCollapsed(false);
         rightInspectorToggle_->set_fixed_size({16, 52});
@@ -13489,13 +13299,9 @@ private:
         if (!hdrspaceRailActivating_) hdrspaceRailSelection_ = -1;
         if (!keepWorkspace) hdrspaceWorkspace_ = workspaceForPlane(plane);
         hdrspaceLastPlane_[static_cast<size_t>(hdrspaceWorkspace_)] = plane;
-        // Popups opened from the viewer inspector (colours, false colour, value modes)
-        // belong to that panel; they must not stay on the canvas once it is replaced.
         if (viewer_ && plane != RightPlane::ImageViewer) viewer_->closeSidebarPopups();
-        // The perceptual map replaces the file's values on the canvas only inside its tool.
         if (activeRightPlane_ == RightPlane::PerceptualMaps && plane != RightPlane::PerceptualMaps) leavePerceptualMaps();
         activeRightPlane_ = plane;
-        // Choosing a tool always shows its inspector, which also ends focus mode.
         focusMode_ = false;
         rightInspectorCollapsed_ = false;
         rightInspectorReveal_ = 1.0f;
@@ -13548,7 +13354,7 @@ private:
         if (perceptualWindow_) {
             perceptualWindow_->set_visible(plane == RightPlane::PerceptualMaps);
             if (plane == RightPlane::PerceptualMaps) {
-                perceptualLastImageId_ = -2; // re-read the image section on the next frame
+                perceptualLastImageId_ = -2;
             }
         }
 
@@ -13622,8 +13428,6 @@ private:
 
     void setMergeExpertMode(bool expert) {
         mergeExpertMode_ = expert;
-        // The chosen mode reads like other selected toggles (pushed, light text); an amber
-        // primary fill under NanoGUI's pushed shade looked like a disabled action.
         if (mergeBasicModeButton_) {
             styleSecondaryButton(mergeBasicModeButton_, true);
             mergeBasicModeButton_->set_pushed(!expert);
@@ -13642,8 +13446,6 @@ private:
                 widget->set_visible(expert);
             }
         }
-        // Expert mode opens these sections, so their headers show the open state and the
-        // first click collapses them.
         for (Button* header : mergeExpertAccordionHeaders_) {
             if (header) {
                 header->set_pushed(expert);
@@ -13672,7 +13474,6 @@ private:
             rightInspectorReveal_ = rightInspectorRevealTarget_;
         }
         const bool inspectorAnimating = std::abs(rightInspectorRevealTarget_ - rightInspectorReveal_) > 0.0005f;
-
 
         tryActivatePendingViewVisibilityPair();
 
@@ -13829,14 +13630,12 @@ private:
             if (aiSegActionBar_) {
                 aiSegActionBar_->set_fixed_size({panelSize.x() - kInspectorScrollWidthInset, kInspectorActionBarHeight});
                 aiSegActionBar_->set_size({panelSize.x() - kInspectorScrollWidthInset, kInspectorActionBarHeight});
-                // The panel title says which tool opened it; the bar runs that tool.
                 const bool volume = aiSegPanelHeader_ && aiSegPanelHeader_->caption() == "View Volume";
                 if (glareAiGenerateButton_ && imageVosAnalyzeButton_ && glareAiGenerateButton_->visible() == volume) {
                     glareAiGenerateButton_->set_visible(!volume);
                     imageVosAnalyzeButton_->set_visible(volume);
                     aiSegActionBar_->perform_layout(viewer_->nvg_context());
                 }
-                // ... and the scroll shows that tool's sections only.
                 if (aiSegSectionHost_ && imageVosSectionHost_ && aiSegSectionHost_->visible() == volume) {
                     aiSegSectionHost_->set_visible(!volume);
                     imageVosSectionHost_->set_visible(volume);
@@ -13889,7 +13688,6 @@ private:
             createViewCanvasPreview_->set_visible(activeRightPlane_ == RightPlane::CreateView && createViewCanvasTab_ <= 1);
         }
         if (createViewCanvasRenderPreview_ && createViewCanvasPreview_) {
-            // The Preview tab shows the quick render where the viewport is.
             createViewCanvasRenderPreview_->set_position(createViewCanvasPreview_->position());
             createViewCanvasRenderPreview_->set_fixed_size(createViewCanvasPreview_->size());
             createViewCanvasRenderPreview_->set_size(createViewCanvasPreview_->size());
@@ -13961,7 +13759,6 @@ private:
             contextStripWindow_->set_fixed_size(contextSize);
             contextStripWindow_->set_size(contextSize);
             contextStripWindow_->set_visible(!focusMode_);
-            // Five equal columns (the grid would size each by its text).
             const int cardWidth = std::max(1, (stripWidth - 2 * 12) / 5);
             for (Label* title : {contextStripCardATitleLabel_, contextStripCardBTitleLabel_, contextStripCardCTitleLabel_,
                                  contextStripCardDTitleLabel_, contextStripCardETitleLabel_}) {
@@ -13984,8 +13781,6 @@ private:
                 if (recentResized) recentHdrBarWindow_->perform_layout(viewer_->nvg_context());
             }
         }
-        // Edge tabs: shown once the inspector has finished sliding out, and for the
-        // tool list only in focus mode (otherwise the compact rail stays visible).
         if (rightInspectorToggle_) {
             const bool show = rightInspectorCollapsed_ && rightInspectorReveal_ <= 0.0f;
             rightInspectorToggle_->set_visible(show);
@@ -14023,7 +13818,6 @@ private:
 
     TextBox* smallTextBox(Widget* parent, std::string_view placeholder = {}) {
         auto* box = new TextBox(parent, "");
-        // Same look as InspectorComboBox: flat fill, light edge, 4 px corners.
         box->set_flat_style(inspectorFieldFill(false), inspectorFieldFill(true), inspectorFieldBorder());
         box->set_corner_radius(4.0f);
         box->set_font_size(14);
@@ -14038,9 +13832,6 @@ private:
         return box;
     }
 
-    // Brings an older inspector subtree onto the 2026-10 rules: 13 grey field labels,
-    // 28 px fields and drop-downs, 13 px check boxes and secondary buttons. Notes (12),
-    // headings and result values (bold) keep their own sizes.
     void applyInspectorTypography(Widget* root) {
         if (!root) {
             return;
@@ -14066,7 +13857,6 @@ private:
             } else if (dynamic_cast<InspectorDisclosureButton*>(child) ||
                        dynamic_cast<InspectorTile*>(child) || dynamic_cast<InspectorSegmentButton*>(child) ||
                        dynamic_cast<InspectorTableRow*>(child)) {
-                // already on the new rules
             } else if (auto* combo = dynamic_cast<ComboBox*>(child)) {
                 combo->set_font_size(13);
                 combo->set_fixed_height(kInspectorRowHeight);
@@ -14082,7 +13872,6 @@ private:
         }
     }
 
-    // A caption above a field or text area: grey 13, as the names in the inspector rows.
     Label* panelFieldLabel(Widget* parent, std::string_view text) {
         auto* label = new Label(parent, text, "sans", 13);
         label->set_fixed_width(kInspectorContentWidth);
@@ -14090,9 +13879,6 @@ private:
         return label;
     }
 
-    // Status, hint and summary lines that sit directly in an inspector's vertical
-    // stack wrap at the inspector width instead of running past its edge. Labels in
-    // rows, grids and fixed-width columns keep their own sizes.
     void wrapInspectorLabels(Widget* root) {
         if (!root) {
             return;
@@ -14456,10 +14242,6 @@ private:
                blurHeaderContainsInsensitive(image, "camera=tt");
     }
 
-    // Same test as glareeval's headerDeclaresRadianceRgbe(): a FORMAT value of 32-bit_rle_rgbe (any
-    // case), or no FORMAT line in a "#?RADIANCE" file. readRadianceHDR() stores "FORMAT= ..." and
-    // keeps the magic line out of headerLines, so searching headerLines for "format=32-bit_rle_rgbe"
-    // or "#?radiance" never matched and plain Radiance pictures were not recognised.
     static bool blurHeaderDeclaresRadianceRgbe(const HdrImage& image) {
         bool sawFormat = false;
         for (const auto& [key, value] : image.header) {
@@ -14925,7 +14707,7 @@ private:
         const double maxLevel = static_cast<double>(pyramid.size() - 1);
 
         for (size_t displayY = 0; displayY < input.height; ++displayY) {
-            const size_t imageY = displayY; // rgb rows are bottom-up, like screenY (0 = bottom of the view)
+            const size_t imageY = displayY;
             for (size_t x = 0; x < input.width; ++x) {
                 const auto& d00 = row0[x];
                 const auto& d10 = row0[x + 1];
@@ -15087,7 +14869,7 @@ private:
         const double maxLevelYV = static_cast<double>(yellowVioletPyramid.size() - 1);
 
         for (size_t displayY = 0; displayY < input.height; ++displayY) {
-            const size_t imageY = displayY; // rgb rows are bottom-up, like screenY (0 = bottom of the view)
+            const size_t imageY = displayY;
             for (size_t x = 0; x < input.width; ++x) {
                 const auto& d00 = row0[x];
                 const auto& d10 = row0[x + 1];
@@ -15241,7 +15023,7 @@ private:
             parsedView.vv = static_cast<double>(image.height) / manualPpdY;
             info.viewInfo = parsedView;
 
-            // A perspective view spans less than 180°: tan(vh/2) changes sign beyond it (#65).
+            // A perspective view spans less than 180°: tan(vh/2) changes sign beyond it.
             if (parsedView.vh <= 0.0 || parsedView.vv <= 0.0 || parsedView.vh >= 180.0 || parsedView.vv >= 180.0) {
                 info.note = "Blur ready. Manual PPD must produce a valid perspective FoV.";
                 return info;
@@ -15394,7 +15176,7 @@ private:
                 const auto& d11 = row1[x + 1];
                 const auto& d01 = row1[x];
                 const double pixelSolidAngle = createViewSphericalQuadSolidAngle(d00, d10, d11, d01);
-                const size_t imageY = displayY; // rgb rows are bottom-up, like screenY (0 = bottom of the view)
+                const size_t imageY = displayY;
                 const double luminance = std::max(0.0, evaluateHdrLuminance(image, x, imageY, imageInfo.luminanceEvaluator));
                 if (luminance < threshold) {
                     continue;
@@ -15576,9 +15358,6 @@ private:
         return graph;
     }
 
-    // ---- Perceptual maps panel -------------------------------------------------------------
-    // The maps (HDR-VDP 3 early stages and equivalent luminance) are computed by mergehdr's
-    // analyzePerceptualMap and shown on the canvas in place of the file's values.
     struct PerceptualMapInfo {
         const char* name;
         const char* unit;
@@ -15677,7 +15456,6 @@ private:
             label->set_fixed_width(kInspectorContentWidth);
         };
         perceptualTiles_.clear();
-        // One row of up to two tiles (a GridLayout spaced the rows unevenly here).
         auto tileGrid = [&](int) {
             auto* grid = new Widget(content);
             grid->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
@@ -15839,7 +15617,6 @@ private:
         refreshPerceptualMapsUi();
     }
 
-    // Value of a top-level Radiance header line of the current image ("" if absent).
     std::string currentImageHeaderValue(std::string_view key) const {
         if (!viewer_ || !viewer_->currentImage()) return {};
         std::string found;
@@ -15869,8 +15646,6 @@ private:
         CreateViewViewInfo parsed;
         const auto viewTokens = splitWhitespace(viewLine);
         const bool completeView = parseCreateViewViewTokens(viewTokens, parsed);
-        // -vp and -vd are not needed for pixels per degree: a line such as 'VIEW= -vta -vh 180 -vv 180'
-        // (as evalglare-prepared fisheyes carry it) gives them from the projection and -vh (#66).
         const bool hasViewWidth = std::find(viewTokens.begin(), viewTokens.end(), "-vh") != viewTokens.end();
         if (!completeView && (parsed.projectionToken.empty() || !hasViewWidth)) {
             if (description) *description = "VIEW could not be read";
@@ -15883,7 +15658,6 @@ private:
         return std::nullopt;
     }
 
-    // -1 when the current file's colour can't feed the maps; else 0 Rad, 1 sRGB, 2 XYZ.
     int perceptualInputColor() const {
         if (!viewer_) return -1;
         switch (viewer_->sourceColorKind()) {
@@ -15908,7 +15682,6 @@ private:
         const int id = image ? image->id() : -1;
         if (id != perceptualLastImageId_) {
             perceptualLastImageId_ = id;
-            // A map belongs to the picture and settings it was computed for.
             if (viewer_->perceptualMapShown()) {
                 viewer_->showSourceValues();
                 restorePerceptualTonemap();
@@ -16042,12 +15815,10 @@ private:
         return perceptualConesCombo_ ? perceptualConesCombo_->selected_index() : 0;
     }
 
-    // 0 spectrum file, 1 built-in Mallett & Yuksel (2019) primaries x D65.
     int perceptualPrimariesIndex() const {
         return perceptualPrimariesCombo_ ? perceptualPrimariesCombo_->selected_index() : 0;
     }
 
-    // 0 direct (X, Y, Z as the display's R, G, B), 1 convert to the display's RGB (HDR-VDP 3).
     int perceptualXyzIndex() const {
         return perceptualXyzCombo_ ? perceptualXyzCombo_->selected_index() : 0;
     }
@@ -16095,8 +15866,6 @@ private:
             : inputColor == 2 ? ViewVisibilitySummaryOptions::InputColor::Xyz
             : inputColor == 3 ? ViewVisibilitySummaryOptions::InputColor::XyzCdm2
                               : ViewVisibilitySummaryOptions::InputColor::Rad;
-        // The map (and its statistics) take seconds: they run on a background job. A request made
-        // meanwhile is remembered and computed with the settings of that moment afterwards.
         {
             std::lock_guard<std::mutex> lock{perceptualTask_.mutex};
             if (perceptualTask_.active) {
@@ -16126,7 +15895,7 @@ private:
                     perceptualRecomputePending_ = false;
                 }
                 if (again && settingsKey != perceptualSettingsKey()) {
-                    computePerceptualMap();  // the settings changed meanwhile: this result is stale
+                    computePerceptualMap();
                     return;
                 }
                 if (!error.empty()) {
@@ -16150,8 +15919,6 @@ private:
             stats.min = sorted.front();
             stats.max = sorted.back();
             stats.median = at(0.5);
-            // Colour ramp: percentiles of the values above the engine's 1e-6 floor (dark corners
-            // of a fisheye would otherwise stretch a log ramp over six empty decades).
             const auto firstPositive = std::upper_bound(sorted.begin(), sorted.end(), 2e-6f);
             if (firstPositive != sorted.end()) {
                 const size_t offset = static_cast<size_t>(firstPositive - sorted.begin());
@@ -16209,8 +15976,6 @@ private:
         refreshPerceptualMapsUi();
     }
 
-    // The false-colour ramp: the 1st to 99th percentile, and in log scale at most four decades below the
-    // 99th. The legend shows this same range (in log scale it showed the 1st percentile, below the ramp).
     std::pair<double, double> perceptualRampRange(double p01, double p99) const {
         double lo = p01;
         double hi = p99;
@@ -16223,8 +15988,6 @@ private:
         if (viewer_ && viewer_->perceptualMapShown()) {
             if (!perceptualSavedTonemap_) perceptualSavedTonemap_ = viewer_->tonemap();
             if (perceptualFalseColor_ && perceptualStats_) {
-                // The ramp is in the map's own units, so the display exposure and offset
-                // (which the shader applies first) are held at zero while it is shown.
                 if (!perceptualSavedExposure_) {
                     perceptualSavedExposure_ = std::make_pair(viewer_->exposure(), viewer_->offset());
                     viewer_->setExposure(0.0f);
@@ -16293,7 +16056,7 @@ private:
                     : perceptualInputColor() == 2 ? "xyz"
                     : perceptualInputColor() == 3 ? "xyz-cdm2" : "rad"),
         };
-        // Only maps made with the CIE 2006 cones say so; the default keeps the former header.
+        // Only maps made with the CIE 2006 cones say so.
         if (perceptualResultCones_ == 1) lines.back() += " cones cie2006";
         if (perceptualResultMallett_ == 1) lines.back() += " primaries mallett2019-d65";
         if (perceptualResultXyz_ == 1) lines.back() += " xyz convert";
@@ -16341,7 +16104,6 @@ private:
             }
             return heading;
         };
-        // One row per value: grey label on the left, the control on the right.
         constexpr int kBlurFieldWidth = kInspectorContentWidth - kInspectorRowLabelWidth - 8;
         auto blurRow = [&](Widget* host, const std::string& title) {
             auto* row = new Widget(host);
@@ -16368,7 +16130,6 @@ private:
         blurStatusLabel_->set_color(hdrspaceMutedInk(220));
         blurStatusDot->setSource(blurStatusLabel_);
 
-        // One row per value, as Perceptual maps' Image section; a note goes under the rows.
         auto* imageRows = new InspectorKeyValueSummary(imageCard, "File: --");
         imageRows->setHeadlineKeys({});
         imageRows->setNotesMuted(true);
@@ -16416,7 +16177,6 @@ private:
             syncBlurUiToCurrentImage(true);
             return true;
         });
-
 
         blurMmPerPixelBox_ = smallTextBox(blurRow(settingsCard, "Pixel size"), "0.598");
         blurMmPerPixelBox_->set_fixed_width(kBlurFieldWidth);
@@ -16541,7 +16301,6 @@ private:
         refreshBlurUi();
     }
 
-    // "Key: value" lines for the Image rows; the note (without the leading "Blur ready.") under them.
     static std::string formatBlurImageSummary(const BlurPerspectiveImageInfo& info) {
         if (!info.valid) {
             return "File: --\n" + (info.note.empty() ? std::string("Open a saved HDR image first.") : info.note);
@@ -16584,7 +16343,6 @@ private:
         );
     }
 
-    // "Key: value" lines for one block of source-metric rows (the block's caption is a label above).
     static std::string formatBlurMetricsSummary(const BlurThresholdMetrics& metrics) {
         if (!metrics.valid) {
             std::string note = metrics.note.empty() ? std::string("No thresholded source metrics yet.") : metrics.note;
@@ -16958,8 +16716,6 @@ private:
             currentPath = viewer_->currentImage()->path();
         }
 
-        // blurResultsJustStored_: the finished run loads its output asynchronously, and the sync that
-        // loadImageIntoViewer runs at once still sees the previous image (#71).
         const bool preserveResults = blurResultsJustStored_ ||
             (!currentPath.empty() && (currentPath == blurInputPath_ || currentPath == blurResultPath_));
         if (!preserveResults) {
@@ -17048,9 +16804,6 @@ private:
         if (outputPath.extension().empty()) {
             outputPath += ".hdr";
         }
-        // Both paths are made canonical, and an existing output is also tested with fs::equivalent:
-        // an absolute output typed as /tmp/scene.hdr for /private/tmp/scene.hdr (or in another letter
-        // case on a case-insensitive disk) passed the check and the blur overwrote the original.
         std::error_code samePathError;
         const fs::path normalizedInput = fs::weakly_canonical(inputPath, samePathError);
         std::error_code outputPathError;
@@ -17087,7 +16840,6 @@ private:
             blurProgressBar_->set_value(0.08f);
         }
 
-        // The worker must not read the widgets: PPD and projection are read here, on the UI thread (#69).
         double manualPpdX = 0.0;
         double manualPpdY = 0.0;
         bool hasManualPpd = false;
@@ -17253,8 +17005,6 @@ private:
         }
     }
 
-    // Canvas tabs above Create View: 0 3D view, 1 Top view, 2 Preview (after a quick render),
-    // 3 HDR (the image itself, with the viewport out of the way).
     void refreshCreateViewViewportVisibility() {
         if (createViewCanvasTab_ == 2 && !createViewPreviewRequested_) {
             createViewCanvasTab_ = 0;
@@ -17499,9 +17249,6 @@ private:
             createViewQuickPreviewState_.pid = -1;
         }
 
-        // Until the job is started, an exception (an unwritable room folder, a failing file system
-        // call) must not leave it marked as running: nanogui only printed the error, and Preview and
-        // Render stayed refused until restart. The wrapper shows the message.
         bool jobStarted = false;
         auto resetUnlessStarted = [this, &jobStarted](void*) {
             if (!jobStarted) {
@@ -17552,8 +17299,6 @@ private:
 
         std::ostringstream command;
         command << "set -euo pipefail && ";
-        // Not the log: the shell already writes into it (spawnShellJob truncates it), and removing it
-        // hid every failure message (#73).
         command << "rm -f " << shellQuote(rawPreviewPath.string()) << " " << shellQuote(outputPath.string()) << " && ";
         command << "cd " << shellQuote(roomPath.parent_path().string()) << " && ";
         command << createViewShellEnvironmentPrefix();
@@ -17568,7 +17313,6 @@ private:
                 << kCreateViewStripCr << ") && ";
         command << "printf 'Preview actual resolution: %sx%s\\n' \"$2\" \"$4\" && ";
 #if defined(_WIN32)
-        // Windows Radiance has no rxpiece: one rpict process renders the preview.
         command << "rpict"
                 << " -x \"$2\" -y \"$4\""
                 << " " << buildCreateViewRenderViewArgs()
@@ -17597,7 +17341,6 @@ private:
             createViewCanvasRenderPreview_->setBusy(true);
             createViewCanvasRenderPreview_->setStatusText("Rendering a fast preview at a 1000 × 1000 request...");
         }
-        // The Preview tab follows the render from the start.
         createViewPreviewRequested_ = true;
         createViewCanvasTab_ = 2;
         refreshCreateViewViewportVisibility();
@@ -17608,8 +17351,6 @@ private:
             try {
                 pid = spawnShellJob(commandText, logPath);
             } catch (const std::exception& e) {
-                // spawnShellJob throws when fork() fails (on Windows also when the shell or the log
-                // cannot be opened); an exception leaving this thread would end the app.
                 const std::string message = std::string("Create View preview could not start: ") + e.what();
                 {
                     std::lock_guard<std::mutex> lock{createViewQuickPreviewState_.mutex};
@@ -17702,7 +17443,6 @@ private:
 
         int width = 6000;
         int height = 6000;
-        // The boxes only show 6000 as a placeholder; an empty box asks for a number.
         if (trim(createViewRenderWidthBox_ ? createViewRenderWidthBox_->value() : "").empty() ||
             trim(createViewRenderHeightBox_ ? createViewRenderHeightBox_->value() : "").empty()) {
             showMessage("Enter the render size in pixels in both Size W / H boxes (for example 6000 and 6000).");
@@ -17725,9 +17465,6 @@ private:
             createViewRenderState_.pid = -1;
         }
 
-        // Until the job is started, an exception (an unwritable room folder, a failing file system
-        // call) must not leave it marked as running: nanogui only printed the error, and Preview and
-        // Render stayed refused until restart. The wrapper shows the message.
         bool jobStarted = false;
         auto resetUnlessStarted = [this, &jobStarted](void*) {
             if (!jobStarted) {
@@ -17778,7 +17515,6 @@ private:
         const fs::path ambPath = renderCacheDir / (renderStem + ".amb");
         const fs::path logPath = renderCacheDir / (renderStem + "_render.log");
         {
-            // Progress is now read in-process; remove the Python helper earlier versions wrote here.
             std::error_code removeError;
             fs::remove(renderCacheDir / "rxpiece_progress.py", removeError);
         }
@@ -17820,7 +17556,6 @@ private:
         command << "printf 'Actual view resolution: %sx%s\\n' \"$ACT_X\" \"$ACT_Y\" && ";
         if (fastDirectMode) {
 #if defined(_WIN32)
-            // Windows Radiance has no rxpiece: one rpict process renders the picture.
             command << "printf 'Fast direct mode enabled (no overture, direct-only rpict).\\n' && ";
             command << "printf 'Starting fast direct rpict render...\\n' && ";
             command << "rpict "
@@ -17853,7 +17588,6 @@ private:
             command << "OV_X=$(( ACT_X / 6 )) && OV_Y=$(( ACT_Y / 6 )) && ";
             command << "printf 'Using overture resolution: %sx%s\\n' \"$OV_X\" \"$OV_Y\" && ";
 #if defined(_WIN32)
-            // Windows: rtrace and rpict run as one process each (no -n, no rxpiece); busybox sh has no $SECONDS.
             command << "ot0=$(date +%s) && ";
             command << "cnt -s \"$OV_X\" \"$OV_Y\" | "
                     << "vwrays -ff -i " << buildCreateViewRenderViewArgs()
@@ -17927,13 +17661,12 @@ private:
         jobStarted = true;
         jobs_.start([this, commandText = command.str(), logPath, outputPath, smallOutputPath, rawOutputPath, ambPath,
                      applyPfiltDownsample, fastDirectMode]() {
-            constexpr int kRxpieceTiles = 8;  // rxpiece -X 8 -Y 8 above
+            constexpr int kRxpieceTiles = 8;
             constexpr int kRxpieceTileCount = kRxpieceTiles * kRxpieceTiles;
             pid_t pid = -1;
             try {
                 pid = spawnShellJob(commandText, logPath);
             } catch (const std::exception& e) {
-                // As for the preview: an exception leaving this thread would end the app.
                 const std::string message = std::string("Create View render could not start: ") + e.what();
                 {
                     std::lock_guard<std::mutex> lock{createViewRenderState_.mutex};
@@ -17975,7 +17708,6 @@ private:
                     cancelled = createViewRenderState_.cancelRequested;
                 }
 
-                // rxpiece progress: its tile table at the end of the raw output picture.
                 if (!rxpieceStart && log.find(fastDirectMode ? "Starting fast direct rxpiece render" : "Starting rxpiece final render") != std::string::npos) {
                     rxpieceStart = std::chrono::steady_clock::now();
                 }
@@ -18897,7 +18629,6 @@ private:
         refreshCreateViewMaterialChoiceUi();
         refreshCreateViewMaterialEditorUi();
         refreshCreateViewSummaryLabels();
-        // Without a room the empty material editor stays folded; it opens when a room is loaded.
         if (createViewRoomInfo_.valid != createViewMaterialsRoomLoaded_) {
             createViewMaterialsRoomLoaded_ = createViewRoomInfo_.valid;
             createViewMaterialsExpanded_ = createViewRoomInfo_.valid;
@@ -18906,7 +18637,6 @@ private:
         if (createViewCanvasRenderPreview_) {
             createViewCanvasRenderPreview_->clearPreview(kCreateViewPreviewHint);
         }
-        // A new scene drops the old quick render, so the Preview tab waits for the next one.
         createViewPreviewRequested_ = false;
         refreshCreateViewViewportVisibility();
         if (createViewRenderProgressBar_) {
@@ -18966,8 +18696,6 @@ private:
         createViewStatusLabel_->set_color(hdrspaceMutedInk(220));
         createViewStatusDot->setSource(createViewStatusLabel_);
 
-        // Scene inputs as in View Visibility: label, path, choose, and one more action. The 3D
-        // viewport lives on the canvas (tabs above it), so the inspector keeps only the inputs.
         makeStepHeading("Scene", "Room geometry, camera view and environment. Typing a path and pressing Enter also loads it.");
         constexpr int kCreateViewPathWidth = kInspectorContentWidth - kInspectorTightRowLabelWidth - 3 * 6 - 2 * 28;
         auto pathRow = [&](const std::string& title, TextBox*& box, const std::string& placeholder,
@@ -19034,8 +18762,6 @@ private:
             refreshCreateViewAnalysis();
         });
 
-        // What hdrspace read from the three files, folded away; the context strip under the
-        // canvas keeps the short version in view.
         auto* sceneDetailsButton = new InspectorDisclosureButton(content, "Scene details");
         sceneDetailsButton->set_fixed_width(kInspectorContentWidth);
         auto* sceneDetails = new Widget(content);
@@ -19194,7 +18920,6 @@ private:
         auto* renderPostRow = new Widget(renderCard);
         renderPostRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
         renderPostRow->set_fixed_width(kInspectorContentWidth);
-        // Captions fit the inspector width; the exact commands are in the tooltips.
         createViewRenderConvertRgbeCheck_ = new InspectorCheckBox(renderPostRow, "Convert with ra_rgbe -r");
         createViewRenderConvertRgbeCheck_->set_font_size(14);
         createViewRenderConvertRgbeCheck_->set_tooltip("Runs ra_rgbe -r on the rendered picture.");
@@ -19290,7 +19015,6 @@ private:
         };
 
         auto makeFieldColumn = [&](Widget* host, const std::string& title) {
-            // One row: grey label on the left, the field on the right (inspector rules).
             auto* column = new Widget(host);
             column->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
             column->set_fixed_width(kMergeContentWidth);
@@ -19343,7 +19067,6 @@ private:
         inputSummaryLabel_->set_fixed_width(kMergeContentWidth);
         inputSummaryLabel_->set_color(Color{214, 217, 220, 220});
 
-        // JPEG brackets: the camera response and hdrgen's steps (mergehdr's port of hdrgen)
         jpegOptionsBox_ = new Widget(parent);
         jpegOptionsBox_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
         jpegOptionsBox_->set_fixed_width(kMergeContentWidth);
@@ -19400,7 +19123,6 @@ private:
         });
         jpegSaveResponseBox_ = makeJpegCheck(jpegChecks, "Save response",
             "Save the response used next to the output, as <name>.rsp in hdrgen's format");
-        // The steps one by one (Expert mode); hdrspace's fixes are the defaults
         jpegStepsBox_ = new Widget(jpegOptionsBox_);
         jpegStepsBox_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
         jpegStepsBox_->set_fixed_width(kMergeContentWidth);
@@ -19715,8 +19437,6 @@ private:
         constexpr int kTabFieldFont = 14;
         constexpr int kTabActionFont = 14;
 
-        // 2026-10 inspector parts: one row per file (label, path, choose, view), dropdowns
-        // with the chevron on the right, the run action in the Calibrate bar.
         constexpr int kRowField = kTabContentWidth - kInspectorRowLabelWidth - 8;
         auto heading = [&](const std::string& title, bool divider = true) {
             auto* header = new InspectorSectionHeader(parent, title, divider);
@@ -19731,7 +19451,6 @@ private:
             label->set_color(hdrspaceMutedInk(215));
             return line;
         };
-        // A file or chart-cell row: the field and its buttons 6 apart (kInspectorTightRowLabelWidth).
         auto tightRow = [&](const std::string& title) -> Widget* {
             auto* line = row(title);
             line->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
@@ -20046,7 +19765,6 @@ private:
             box->set_tooltip(tooltip);
             return box;
         };
-        // The "Set a valid mergehdr path in Settings." messages point here (#84).
         mergehdrPathBox_ = pathRow("mergehdr", "bundled", "mergehdr path (leave empty for the bundled mergehdr)");
         (void)kTabFieldFont;
         (void)kTabActionFont;
@@ -20117,8 +19835,6 @@ private:
             }
         }
 
-        // Every field must be a whole number: std::stod/std::stoi alone read '2,000' as 2 and
-        // '10,5' as 10 without an error.
         const auto wholeDouble = [](const std::string& text) {
             double value = 0.0;
             if (!tryParseFloating(text, value)) {
@@ -20280,7 +19996,6 @@ private:
             return buffer;
         }
 
-        // The band pixels evalglare used (row 0 = bottom), shown top-down.
         for (size_t i = 0; i < result.bandAssignments.size(); ++i) {
             if (!result.bandAssignments[i]) {
                 continue;
@@ -20333,7 +20048,6 @@ private:
             return;
         }
 
-        // The task-area pixels evalglare used (row 0 = bottom), shown top-down.
         for (size_t i = 0; i < result.taskAssignments.size(); ++i) {
             if (!result.taskAssignments[i]) {
                 continue;
@@ -20688,9 +20402,6 @@ private:
     }
 
     void clearAiCandidateMasks() {
-        // Whatever cleared the candidates (another picture, Clear points, a new prompt, new points), a
-        // SAM3 result still running for the old state is stale: it was loaded and resampled onto the
-        // new picture before.
         ++glareAiPreviewRevision_;
         glareAiCandidates_.clear();
         glareAiCandidateButtons_.clear();
@@ -20756,7 +20467,7 @@ private:
             const bool selected = glareAiCandidates_[i].selected;
             const auto color = aiCandidatePaletteColor(i);
             button->set_pushed(selected);
-            button->set_background_color(Color(  // Color holds 0..1 floats
+            button->set_background_color(Color(
                 static_cast<int>(color.r() * 255.0f),
                 static_cast<int>(color.g() * 255.0f),
                 static_cast<int>(color.b() * 255.0f),
@@ -20801,8 +20512,6 @@ private:
             auto* button = new Button(glareAiCandidatesPanel_, caption.str());
             button->set_font_size(13);
             button->set_flags(Button::ToggleButton);
-            // The selection follows the button's state: a toggle button calls set_callback only when
-            // it ends up pushed, so the first click on a selected candidate did not deselect it.
             button->set_change_callback([this, index = static_cast<int>(i)](bool pushed) {
                 if (index < 0 || index >= static_cast<int>(glareAiCandidates_.size())) {
                     return;
@@ -20977,7 +20686,6 @@ private:
         return (error ? path : canonical).string();
     }
 
-    // Keeps a glare result for a picture that is not shown, so it comes back with that picture.
     void stashGlareResult(const fs::path& imagePath, EvalGlareAnalysisResult result, std::string text,
                           std::optional<EvalGlareOptions> options, double bandAngle) {
         const std::string key = glareResultKey(imagePath);
@@ -20995,8 +20703,6 @@ private:
             return;
         }
         glareUiImageKey_ = currentImageKey;
-        // The glare result (metrics, sources, report, Save, profile mask) always belongs to the shown
-        // picture: another picture's result is parked and comes back when that picture is shown again.
         const fs::path currentPath = viewer_ && viewer_->currentImage() ? viewer_->currentImage()->path() : fs::path{};
         const std::string currentKey = currentPath.empty() ? std::string{} : glareResultKey(currentPath);
         if (glareResult_ && (glareResultPath_.empty() || glareResultKey(glareResultPath_) != currentKey)) {
@@ -21019,7 +20725,6 @@ private:
                 glareResultPath_ = currentPath;
                 glareSelectedSource_ = -1;
                 stashedGlareResults_.erase(it);
-                // Draw its source overlay again once this frame is done.
                 viewer_->scheduleToUiThread([this] { updateGlareOverlay(); });
             }
         }
@@ -21043,7 +20748,7 @@ private:
 
     static std::string compactFilenameLabel(const fs::path& path, size_t maxChars = 28) {
         const std::string name = path.filename().string();
-        std::vector<size_t> starts; // UTF-8 code point offsets; never split a character
+        std::vector<size_t> starts;
         for (size_t i = 0; i < name.size(); ++i) {
             if ((static_cast<unsigned char>(name[i]) & 0xC0) != 0x80) {
                 starts.push_back(i);
@@ -21220,8 +20925,6 @@ private:
         }
     }
 
-    // Fills the report window from the current glare result: subtitle, headline numbers,
-    // source table (same values evalglare -d prints) and the raw report text.
     void refreshGlareReportWindowContent() {
         if (glareReportTextArea_) {
             glareReportTextArea_->setText(glareResultText_);
@@ -21748,8 +21451,6 @@ private:
             throw std::runtime_error("Mask circle center must lie inside the current image.");
         }
 
-        // The circle is placed with the angular-fisheye model, which distorts it on other projections
-        // (#88). Glare itself needs an equidistant picture unless Force is ticked.
         if (viewer_->currentProjectionLabel() != "equidistant") {
             throw std::runtime_error("The mask circle needs an equidistant (angular fisheye) image.");
         }
@@ -21787,8 +21488,6 @@ private:
                     -1.0,
                     1.0
                 );
-                // R° is the radius of the circle, as in Image Statistics (evalglare's -t/-l angles are
-                // full opening angles; this test used that convention before).
                 const double rActual = std::acos(cosine);
                 if (rActual > radiusRadians) {
                     continue;
@@ -21811,9 +21510,6 @@ private:
         if (const char* envPath = std::getenv("MLX_SAM3_PYTHON")) {
             fs::path candidate{envPath};
             if (fs::exists(candidate)) {
-                // Preserve a virtual-environment launcher path. Canonicalizing
-                // its symlink resolves to the base Homebrew interpreter and
-                // makes Python ignore the venv's installed packages.
                 return fs::absolute(candidate).lexically_normal();
             }
         }
@@ -22069,7 +21765,6 @@ private:
             }
         }
         std::smatch distanceMatch;
-        // The stem, so that "office_view_3m.hdr" matches the end-of-name alternative.
         const std::string sourceFilename = sourceImagePath.stem().string();
         if (!explicitWindowDistance && std::regex_search(
                 sourceFilename,
@@ -22428,8 +22123,6 @@ private:
             return options;
         }
 
-        // Whole numbers only: std::stoi threw on text such as 'abc' (the UI refresh then stopped and
-        // could close the app) and read '7,5' as 7. Invalid text leaves the circle unset.
         int centerX = 0;
         int centerY = 0;
         double radiusDegrees = 0.0;
@@ -22499,7 +22192,6 @@ private:
         if (!viewer_ || !viewer_->currentImage() || !glareResult_.has_value()) {
             return std::nullopt;
         }
-        // Only the shown picture's own glare result gives its source mask (not one of the same size).
         if (viewer_->currentImage()->path().empty() || glareResultPath_.empty() ||
                 glareResultKey(viewer_->currentImage()->path()) != glareResultKey(glareResultPath_)) {
             return std::nullopt;
@@ -23065,7 +22757,6 @@ private:
         return candidate;
     }
 
-    // A graph CSV export writes <base>.csv for one graph and <base>_<title>.csv for several graphs.
     static bool graphCsvBaseIsTaken(const fs::path& base) {
         std::error_code error;
         if (fs::exists(base, error) || fs::exists(ensureCsvExtension(base), error)) {
@@ -23082,8 +22773,6 @@ private:
         return false;
     }
 
-    // The save dialog only asks about <base>.csv, but several graphs are written as <base>_<title>.csv:
-    // existing files of those are confirmed here before they are replaced.
     void writeGraphCsvsAfterConfirm(const fs::path& basePath, std::vector<native::ImageStatisticsGraph> graphs,
                                     std::function<void(const std::vector<fs::path>&)> onSaved,
                                     std::function<void(const std::string&)> onError) {
@@ -23528,7 +23217,6 @@ private:
             imageVosAnalyzeButton_->set_enabled(hasCurrentImage && !imageVosTask_.active);
         }
 #if defined(_WIN32)
-        // The AI models (SAM 3, Depth Anything 3) are not part of the Windows version.
         for (Button* button : {glareAiPickPositiveButton_, glareAiPickNegativeButton_, glareAiPointUndoButton_,
                  glareAiPointClearButton_, glareAiGenerateButton_, glareAiReplaceButton_, glareAiAddButton_,
                  glareAiSubtractButton_, aiSegSelectAllButton_, aiSegSelectNoneButton_, aiSegSavePreviewButton_,
@@ -23663,7 +23351,6 @@ private:
 
             const auto color = aiCandidatePaletteColor(candidateIndex);
             const auto* src = candidate.pixels->data<float>();
-            // nanogui Color(int, int, int, int) already stores r/255: r() is 0..1.
             const float r = color.r();
             const float g = color.g();
             const float b = color.b();
@@ -23724,7 +23411,7 @@ private:
                 if (src[i * 3] <= 0.5f) {
                     continue;
                 }
-                image.rgb[i * 3 + 0] = color.r();  // 0..1 (Color already divided by 255)
+                image.rgb[i * 3 + 0] = color.r();
                 image.rgb[i * 3 + 1] = color.g();
                 image.rgb[i * 3 + 2] = color.b();
             }
@@ -24023,7 +23710,6 @@ private:
             glareAiProcess_.stdoutFd = -1;
         }
         if (glareAiProcess_.pid > 0) {
-            // SIGTERM, and SIGKILL if it has not ended after 2 s.
             stopChildProcess(glareAiProcess_.pid, false, std::chrono::milliseconds{2000});
             glareAiProcess_.pid = -1;
         }
@@ -24079,13 +23765,11 @@ private:
         const std::string launchKey = pythonPath.string() + "|" + helperPath.string() + "|" + runtimeRoot.string() + "|" + paths_.aiHfHomeDir.string() + "|" + weightsDir.string();
 
         if (glareAiProcess_.pid > 0 && glareAiProcess_.launchKey == launchKey) {
-            // kill(pid, 0) also succeeds for a helper that exited but was not reaped; the next write
-            // to its pipe then raised SIGPIPE. waitpid() tells a running helper from an exited one.
             int status = 0;
             if (waitChildProcess(glareAiProcess_.pid, &status, WNOHANG) == 0) {
                 return true;
             }
-            glareAiProcess_.pid = -1;  // exited and reaped: nothing to stop
+            glareAiProcess_.pid = -1;
         }
 
         stopPersistentAiProcessLocked();
@@ -24093,8 +23777,6 @@ private:
         int stdinPipe[2] = {-1, -1};
         int stdoutPipe[2] = {-1, -1};
         char stderrTemplate[] = "/tmp/hdrspace-ai-stderr-XXXXXX";
-        // The pipes and the log are close-on-exec, and no other child is forked while they are
-        // made: a merge or render started later must not keep the helper's stdin open.
         std::unique_lock<std::mutex> spawnLock{childSpawnMutex()};
         const int stderrFd = mkstemp(stderrTemplate);
         if (stderrFd < 0 || pipe(stdinPipe) != 0 || pipe(stdoutPipe) != 0) {
@@ -24115,8 +23797,6 @@ private:
             fcntl(fd, F_SETFD, FD_CLOEXEC);
         }
 
-        // The helper's arguments and environment are prepared here: between fork() and exec the
-        // child may only make async-signal-safe calls (no allocation, no setenv) (#123).
         std::string childPython = pythonPath.string();
         std::string childHelper = helperPath.string();
         std::string childServer = "--server";
@@ -24197,8 +23877,6 @@ private:
 #endif
     }
 
-    // Read on the UI thread before an AI request goes to a worker thread: the worker must not read
-    // the current image or the Mask fit menu (#91, #101).
     struct AiRequestSettings {
         Vector2i targetSize{0, 0};
         double threshold = 0.50;
@@ -24213,7 +23891,6 @@ private:
         return settings;
     }
 
-    // Runs on worker threads (AI preview, Image VOS): an exception leaving it would end the app (#100).
     ProcessResult runPersistentAiPrediction(
         const fs::path& previewPath,
         const fs::path& candidateDirPath,
@@ -24320,8 +23997,6 @@ private:
                 result.exitCode = 1;
                 result.stderrText = responseLine->substr(4);
             } else {
-                // A stray line (a print from inside the model code, say) leaves the real reply in the
-                // pipe, and every later request would read the one before it: restart the helper (#136).
                 stopPersistentAiProcessLocked();
                 result.exitCode = 1;
                 result.stderrText = "Unexpected MLX SAM3 helper response: " + *responseLine;
@@ -24360,8 +24035,6 @@ private:
         }
 
         const bool resetTextMode = useResetTextAiPreview();
-        // Text-only SAM3 generation sees a neutral "reset" render, but still respects the user's fit/detail tuning.
-        // Click-driven refinement keeps following the current viewer appearance so interaction remains intuitive.
         const auto rgbaData = resetTextMode
             ? viewer_->imageCanvas()->getFullImageRgbaLdrImageDataWithOverrides(
                   true,
@@ -24695,9 +24368,6 @@ private:
         viewer_->setUiVisible(wasUiVisible);
         viewer_->redraw();
 
-        // evalglare stops with "no valid view specified" for a picture without a Radiance view.
-        // When the viewer identifies such a picture as an equidistant fisheye (hdrspace
-        // metadata), it is evaluated with the angular fisheye view earlier versions assumed.
         std::vector<std::string> fallbackView;
         if (viewer_->currentProjectionLabel() == "equidistant") {
             const EquidistantViewInfo viewInfo = detectEquidistantViewInfo(viewer_->currentImage());
@@ -24724,7 +24394,6 @@ private:
                     }
                     viewNote = "hdrspace: the picture has no VIEW line; evaluated with " + view + ".\n";
                 }
-                // evalglare's stderr notes (warnings) follow its report, as in a terminal.
                 std::string text = formatEvalGlare(result, true, opts.simple);
                 const std::string notes = viewNote + result.messages;
                 if (!notes.empty()) {
@@ -24740,7 +24409,6 @@ private:
                     }
                     const fs::path shownPath = viewer_ && viewer_->currentImage() ? viewer_->currentImage()->path() : fs::path{};
                     if (shownPath.empty() || glareResultKey(shownPath) != glareResultKey(inputPath)) {
-                        // The picture changed while evalglare ran: keep the result for its own picture.
                         stashGlareResult(inputPath, std::move(result), std::move(text), glareLastOptions_, bandAngle);
                         glareStatusLabel_->set_caption("Result for " + inputPath.filename().string() + " is ready; select that image to see it.");
                         refreshGlareUi();
@@ -24789,8 +24457,6 @@ private:
 
     void loadSettingsIntoUi() {
         if (mergehdrPathBox_) {
-            // Only the configured override: empty means the bundled mergehdr, so saving the settings
-            // does not pin the path of today's bundle.
             auto settings = readKeyValueFile(paths_.settingsFile);
             mergehdrPathBox_->set_value(trim(settings["mergehdrPath"]));
         }
@@ -24805,7 +24471,6 @@ private:
     }
 
     void saveSettings() {
-        // The file is rewritten as a whole: start from it, so keys this tab does not show are kept (#84).
         std::map<std::string, std::string> values = readKeyValueFile(paths_.settingsFile);
         if (mergehdrPathBox_) {
             const std::string mergehdrPath = normalizedTextBoxValue(mergehdrPathBox_->value());
@@ -24843,8 +24508,6 @@ private:
         if (auto* canvas = viewer_->imageCanvas()) {
             canvas->setCrop(std::nullopt);
         }
-        // The merge crop goes back to the selected profile's sensor crop: cleared, the next fisheye
-        // merge of the session stopped with "Fisheye correction needs a crop first".
         cropBox_->set_value(selectedProfileCrop_);
         viewer_->setCropUi(std::nullopt);
         auto existing = viewer_->imageByPath(path);
@@ -24878,8 +24541,6 @@ private:
         cropBox_->set_value(currentViewerCropString());
     }
 
-    // Checks here (an exception reaches the viewer's message), then mergehdr writes the file on a
-    // background job and `done` reports on the UI thread.
     void saveCropWithMergehdr(const fs::path& inputPath, const fs::path& outputPath, const tev::Box2i& crop,
                               tev::ImageViewer::SaveDone done) {
         if (paths_.mergehdr.empty() || !fs::exists(paths_.mergehdr)) {
@@ -24926,8 +24587,6 @@ private:
         runMergehdrSaveJob(cmd.str(), outputPath, "mergehdr convertprojection finished without writing the projected HDR.", std::move(done));
     }
 
-    // Runs a mergehdr command that writes outputPath on a background job; `done` gets the error
-    // (empty when the file was written) on the UI thread.
     void runMergehdrSaveJob(std::string command, fs::path outputPath, std::string missingMessage, tev::ImageViewer::SaveDone done) {
         jobs_.start([this, command = std::move(command), outputPath, missingMessage = std::move(missingMessage),
                      done = std::move(done)]() {
@@ -24979,7 +24638,6 @@ private:
         syncMergeInputKind();
     }
 
-    // Frames that are already 8-bit RGB pictures (JPEG or TIFF), merged with a camera response
     static bool isJpegPath(const std::string& path) {
         const std::string ext = tev::toLower(fs::path(path).extension().string());
         return ext == ".jpg" || ext == ".jpeg" || ext == ".tif" || ext == ".tiff";
@@ -24990,7 +24648,6 @@ private:
             std::all_of(inputFiles_.begin(), inputFiles_.end(), [](const std::string& file) { return isJpegPath(file); });
     }
 
-    // hdrspace's defaults for the hdrgen steps of a JPEG merge
     void resetJpegSteps() {
         if (!jpegLimitsCombo_) {
             return;
@@ -25002,14 +24659,13 @@ private:
         jpegExifTimeBox_->set_checked(false);
     }
 
-    // JPEG brackets show the response and hdrgen's steps; the RAW-only controls are greyed out
     void syncMergeInputKind() {
         if (!jpegOptionsBox_) {
             return;
         }
         const bool jpeg = mergeInputsAreJpeg();
         if (jpeg && profileCombo_ && profileCombo_->selected_index() != 0) {
-            profileCombo_->set_selected_index(0);   // profiles hold RAW calibrations
+            profileCombo_->set_selected_index(0);
             applyProfileFromSelection(0);
         }
         jpegOptionsBox_->set_visible(jpeg);
@@ -25218,8 +24874,6 @@ private:
             showMessage("Fisheye correction needs a crop first.");
             return;
         }
-        // The crop is part of the /bin/zsh command line: only four whole numbers go through, written
-        // again from the parsed values (#103).
         if (!crop.empty()) {
             std::istringstream cropWords{crop};
             std::vector<int> cropValues;
@@ -25257,7 +24911,6 @@ private:
             outputName += "." + outputFormat;
         } else if ((outputNameExtension == ".hdr" || outputNameExtension == ".pic" || outputNameExtension == ".exr") &&
                    outputNameExtension != "." + outputFormat) {
-            // The extension follows the chosen format, so EXR data never lands in a .hdr file.
             fs::path renamed(outputName);
             renamed.replace_extension("." + outputFormat);
             outputName = renamed.string();
@@ -25308,7 +24961,6 @@ private:
             if (rawgridBox_->checked()) cmd << "--rawgrid ";
             if (bloomPreventBox_->checked()) cmd << "--bloom-prevent ";
         } else if (jpegHdrgenBox_->checked()) {
-            // every hdrgen step as hdrgen -a runs it; the response stays the chosen one
             cmd << "--hdrgen ";
             if (jpegResponse != "fit") cmd << "--response " << shellQuote(jpegResponse) << " ";
         } else {
@@ -25428,7 +25080,6 @@ private:
                                 : "Output path already existed and was not updated during this run");
                         }
                         if (dualFisheye) {
-                            // Load right first so the left (primary) view remains current.
                             loadImageIntoViewer(secondaryOutputPath);
                         }
                         loadImageIntoViewer(outputPath);
@@ -25663,7 +25314,6 @@ private:
             std::ostringstream output;
             output << "Reference chart XYZ (A-D top-to-bottom, 1-6 left-to-right)\n";
             output << "Color transform: " << colorInfo.description << "\n";
-            // EXPOSURE is undone as in colorcalibrate and pylinearhdr (pvalue -o, then x 179).
             const double exposureProduct = hdrExposureProduct(image);
             if (exposureProduct == 1.0) {
                 output << "Sample scale: HDR values x 179\n\n";
@@ -25850,8 +25500,6 @@ private:
             << shellQuote(image.string()) << " -o " << shellQuote(cells.string())
             << " -preview " << shellQuote(preview.string()) << " --white-first";
 
-        // Both chart detections belong to the Color tab: the camera one ran on the Shutter tab's slot,
-        // so it blocked shutter calibration and did not hold back Run color calibration (#105).
         startWorkerTask(colorTask_, [cmd = cmd.str()]() { return std::pair<std::string, std::string>{cmd, {}}; },
             [this, reference, cells, preview](ProcessResult result) {
                 if (result.exitCode != 0) {
@@ -25866,7 +25514,6 @@ private:
                 if (fs::exists(preview)) {
                     loadImageIntoViewer(preview);
                 }
-                // chartcells warns when it fell back to a doubtful grid (#112).
                 if (const std::string warnings = collectWarnings(result.stderrText); !warnings.empty()) {
                     showMessage("chartcells:\n" + warnings);
                 }
@@ -25992,8 +25639,6 @@ private:
     std::optional<tev::ETonemap> perceptualSavedTonemap_;
     std::optional<std::pair<float, float>> perceptualSavedExposure_;
     DesktopPanelWindow* createViewWindow_ = nullptr;
-    // Grouped tool rail. RailFocus scrolls or opens the matching existing control
-    // after the panel switch; tools keep using the shared canvas, images and results.
     enum class RailFocus { None, Top, Crop, Perceptual, Vos };
     struct HdrspaceRailItem {
         std::string group;
@@ -26027,8 +25672,8 @@ private:
     Label* workspaceCrumbGroup_ = nullptr;
     Label* workspaceCrumbTool_ = nullptr;
     Widget* imageVosSectionAnchor_ = nullptr;
-    Widget* aiSegSectionHost_ = nullptr;     // AI Segmentation's sections in the shared panel
-    Widget* imageVosSectionHost_ = nullptr;  // View Volume's sections in the shared panel
+    Widget* aiSegSectionHost_ = nullptr;
+    Widget* imageVosSectionHost_ = nullptr;
     std::string hdrspaceFilenameFitKey_;
     std::string hdrspaceFilenameFitValue_;
     std::string hdrspaceStatusFitKey_;
@@ -26036,7 +25681,7 @@ private:
     HdrspaceWorkspace hdrspaceWorkspace_ = HdrspaceWorkspace::View;
     std::array<RightPlane, 4> hdrspaceLastPlane_{RightPlane::ImageViewer, RightPlane::ToneMapping, RightPlane::MergeHdr, RightPlane::EvaluateGlare};
     std::array<HdrspaceTabButton*, 5> workspaceVisibilityButtons_{};
-    std::array<HdrspaceTabButton*, 4> workspaceCreateViewButtons_{};   // 3D view, Top view, Preview, HDR
+    std::array<HdrspaceTabButton*, 4> workspaceCreateViewButtons_{};
     DesktopFooterRailWindow* workspaceHeader_ = nullptr;
     DesktopFooterRailWindow* workspaceRail_ = nullptr;
     DesktopFooterRailWindow* workspacePreviewBar_ = nullptr;
@@ -26045,7 +25690,7 @@ private:
     Label* workspaceFilename_ = nullptr;
     Label* workspaceStatusLabel_ = nullptr;
     Label* mergePanelHeader_ = nullptr;
-    Label* aiSegPanelHeader_ = nullptr;   // "AI Segmentation", or "View Volume" when opened from that tool
+    Label* aiSegPanelHeader_ = nullptr;
     Button* workspaceExport_ = nullptr;
     Button* workspaceSettings_ = nullptr;
     PanelToggleButton* workspaceInspector_ = nullptr;
@@ -26108,7 +25753,6 @@ private:
     TextBox* rawMultipliersBox_ = nullptr;
     TextBox* xyzcamBox_ = nullptr;
     TextBox* cropBox_ = nullptr;
-    // JPEG brackets (mergehdr's port of hdrgen)
     Widget* jpegOptionsBox_ = nullptr;
     Widget* jpegResponseFileRow_ = nullptr;
     Widget* jpegStepsBox_ = nullptr;
@@ -26121,7 +25765,7 @@ private:
     CheckBox* jpegCleanBox_ = nullptr;
     CheckBox* jpegDecodeBox_ = nullptr;
     CheckBox* jpegExifTimeBox_ = nullptr;
-    std::string selectedProfileCrop_;  // the sensor crop of the selected merge profile
+    std::string selectedProfileCrop_;
     TextBox* extraArgsBox_ = nullptr;
     Button* runMergeButton_ = nullptr;
     Button* copyCommandButton_ = nullptr;
@@ -26183,7 +25827,7 @@ private:
     InspectorActionBar* blurActionBar_ = nullptr;
     InspectorActionBar* createViewActionBar_ = nullptr;
     InspectorActionBar* imageStatsActionBar_ = nullptr;
-    InspectorActionBar* aiSegActionBar_ = nullptr;   // Generate, or Calculate Image VOS as View Volume
+    InspectorActionBar* aiSegActionBar_ = nullptr;
     InspectorActionBar* calibrateActionBar_ = nullptr;
     Button* calibrateRunButton_ = nullptr;
     std::array<Widget*, kMaxPfsToneMappingParameters> toneMappingPfsBasicRowSlots_{};
@@ -26198,7 +25842,6 @@ private:
     ToneMappingPfsRunState toneMappingPfsRunState_;
     fs::path toneMappingPfsInputPath_;
     fs::path toneMappingPfsOutputPath_;
-    // Source HDR of each pfstools preview shown in this session, by canonical preview path.
     std::map<fs::path, fs::path> toneMappingPfsPreviewSources_;
     std::string toneMappingPfsLastCommand_;
 
@@ -26291,9 +25934,9 @@ private:
     CreateViewWindowFovInfo createViewWindowFovInfo_;
     CreateViewWindowMaskFovInfo createViewWindowMaskFovInfo_;
     bool createViewMaterialsExpanded_ = false;
-    bool createViewMaterialsRoomLoaded_ = false;  // a room was loaded when the editor last opened or folded
-    int createViewCanvasTab_ = 0;              // see refreshCreateViewViewportVisibility
-    bool createViewPreviewRequested_ = false;  // a quick render ran for the current scene
+    bool createViewMaterialsRoomLoaded_ = false;
+    int createViewCanvasTab_ = 0;
+    bool createViewPreviewRequested_ = false;
     static constexpr const char* kCreateViewPreviewHint = "Render a 1000 px preview from the inspector to see it here";
     std::string createViewSelectedMaterialCategory_ = "All";
     std::vector<std::string> createViewMaterialNames_;
@@ -26560,11 +26203,10 @@ private:
     WorkerTask glareAiTask_;
     WorkerTask glareAiPreviewTask_;
     WorkerTask imageVosTask_;
-    WorkerTask viewVisibilityTask_;   // HDR-VDP visibility on a background job
-    WorkerTask perceptualTask_;       // perceptual map on a background job
-    bool perceptualRecomputePending_ = false;  // asked again while a map was being computed
+    WorkerTask viewVisibilityTask_;
+    WorkerTask perceptualTask_;
+    bool perceptualRecomputePending_ = false;
     PersistentAiProcess glareAiProcess_;
-    // Every background thread of the tools runs here (see finishBackgroundWork()).
     hdrspace::JobRunner jobs_;
     std::atomic<uint64_t> mergeToken_{0};
     struct PendingViewVisibilityPair {
@@ -26588,7 +26230,7 @@ private:
         double cvvdpJod = 0.0;
         std::array<double, 3> retention{};
         double colourVisibilityRatio = 0.0;
-        std::string detailTable;   // caption of the detail-size table
+        std::string detailTable;
         fs::path colourResultPath;
     };
     std::optional<PendingViewVisibilityPair> pendingViewVisibilityPair_;
@@ -26849,7 +26491,7 @@ CreateViewTurntableExportResult DesktopController::exportCreateViewTurntable(con
     return result;
 }
 
-} // namespace
+}
 
 namespace tev {
 
@@ -26865,7 +26507,7 @@ void redrawWindow() {
     }
 }
 
-} // namespace tev
+}
 
 int runHdrspaceNativeApp(int argc, char** argv) {
     Imf::setGlobalThreadCount(std::thread::hardware_concurrency());
@@ -26946,8 +26588,6 @@ int runHdrspaceNativeApp(int argc, char** argv) {
         imagesLoader->enqueue(path, "", false, nullptr);
     }
 #ifdef __APPLE__
-    // Finder double-click and "Open With": macOS hands the files to the application delegate
-    // instead of argv (Info.plist declares the HDR / EXR / PFM document types).
     if (startupImages.empty() && !demoRequested) {
         if (const char* const* openedFiles = glfwGetOpenedFilenames()) {
             for (auto p = openedFiles; *p; ++p) {
@@ -26970,13 +26610,9 @@ int runHdrspaceNativeApp(int argc, char** argv) {
     }
     nanogui::run(nanogui::RunMode::Lazy);
 
-    // The window has closed: stop the jobs that are still running before GLFW and the viewer go.
     const bool backgroundWorkEnded = controller->finishBackgroundWork();
     const int exitCode = guiTestRequested ? sGuiTestExitCode.load() : 0;
     if (!backgroundWorkEnded) {
-        // A calculation (Glare, Blur, ...) is still running and cannot be interrupted. A normal
-        // return would destroy objects it still uses, so the process ends here; its child
-        // processes are already stopped.
         std::cout.flush();
         std::cerr.flush();
         std::fflush(nullptr);

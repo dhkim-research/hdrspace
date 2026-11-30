@@ -6,25 +6,19 @@
 #include <string>
 #include <vector>
 
-// Radiance resolution-line orientation flags (resolu.h).
 constexpr int kRadianceXDecr = 1;
 constexpr int kRadianceYDecr = 2;
 constexpr int kRadianceYMajor = 4;
-constexpr int kRadiancePixStandard = kRadianceYMajor | kRadianceYDecr; // "-Y <h> +X <w>"
+constexpr int kRadiancePixStandard = kRadianceYMajor | kRadianceYDecr;
 
 struct HdrImage {
     size_t width = 0;
     size_t height = 0;
-    std::vector<float> rgb; // Stored bottom-up (row 0 = bottom), the row order the cell files use.
+    std::vector<float> rgb;
     std::vector<std::string> headerLines;
     std::map<std::string, std::string> header;
-    // Added for Radiance-faithful consumers (evalglare). Defaults describe a standard file.
-    std::string magicLine;                    // first header line verbatim (e.g. "#?RADIANCE")
-    std::vector<std::string> rawHeaderLines;  // every information-header line verbatim (magic line,
-                                              // '#' lines and lines without '='), without the '\n'
-    // Radiance orientation flags of the stored pixel grid, normalised like Radiance pictool's
-    // pict_read(): kRadianceYMajor is always set; for an X-major file ("+X w +Y h" etc.) width and
-    // height are swapped and the scanlines become rows. XDECR/YDECR are kept from the file.
+    std::string magicLine;
+    std::vector<std::string> rawHeaderLines;
     int radianceOrientation = kRadiancePixStandard;
 };
 
@@ -42,15 +36,11 @@ double hdrExposureProduct(const HdrImage &image);
 //  - The colour keys (radianceColourKey) come from the left-justified lines when any of them is
 //    there; otherwise all of them come from the nearest copied header that has any.
 bool radianceColourKey(const std::string &key);
-// key -> value by the rule above; comment lines and lines without '=' are skipped, keys and values
-// are trimmed, and a later line wins over an earlier one at the same level.
 std::map<std::string, std::string> radianceDescribingValues(const std::vector<std::string> &rawHeaderLines);
 // Product of the left-justified EXPOSURE= lines (Radiance isexpos/exposval); 1 when there are none.
 double radianceHeaderExposureProduct(const std::vector<std::string> &rawHeaderLines);
 // HDRSPACE_COLOR marks the values as cd/m² (the viewer's "Interpret file as ... (cd/m²)").
 bool radianceValuesInCdm2(const std::map<std::string, std::string> &values);
-// The information header of a Radiance picture file, line by line (the magic line first); empty
-// when the file is not a Radiance picture.
 std::vector<std::string> radianceHeaderLinesOfFile(const std::string &path);
 // Reads a Radiance picture. All eight resolution-line orientations are accepted and mapped exactly
 // like Radiance fgetsresolu() + pictool pict_read(): scanline number s (0 = first in the file) becomes
@@ -60,10 +50,6 @@ std::vector<std::string> radianceHeaderLinesOfFile(const std::string &path);
 // row 0 (bottom-up); flipY=false stores row 0 = Radiance row height-1 (top-down). Standard
 // "-Y h +X w" files are read exactly as before.
 HdrImage readRadianceHDR(const std::string &path, bool addHalfStep = true, bool flipY = true);
-// Writes `image` (rgb stored bottom-up, as returned by readRadianceHDR(path, true, true)) with the
-// given orientation flags exactly like Radiance pictool's pict_write(): "#?RADIANCE", the header
-// lines verbatim, "FORMAT=32-bit_rle_rgbe", the resolution line for `orientation` and the scanlines
-// in the corresponding order (truncating RGBE quantisation like Radiance setcolr()).
 void writeRadianceHDROriented(const std::string &path,
         const HdrImage &image,
         const std::vector<std::string> &verbatimHeaderLines,

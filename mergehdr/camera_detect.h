@@ -25,9 +25,6 @@ bool detectRawLevelsAuto(const std::string &filename, RawLevelInfo &info, std::s
 bool detectRawLevelsAuto(const std::vector<std::string> &filenames, RawLevelInfo &info,
                          std::string *errorMessage = nullptr);
 
-// LibRaw stores a base black level in black, DNG BlackLevelRepeatDim values
-// in cblack[6..], and per-channel corrections in cblack[0..3]. MergeHDR
-// reports one scalar baseline after LibRaw has applied the full table.
 int effectiveRawBlackLevel(unsigned black, const unsigned *cblack, std::size_t cblackCount);
 
 int adjustRawWhitepointForObservedScale(int blacklevel, int decoderWhitepoint,

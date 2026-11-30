@@ -1,7 +1,3 @@
-// Tests for the shared Radiance header rule (mergehdr hdrimage.h): which header lines describe a
-// picture. Glare, extract, Blur, Statistics, gaze tone mapping and the viewer all read headers with
-// it, so a change here changes every tool at once.
-
 #include "TestHarness.h"
 
 #include "hdrimage.h"
@@ -16,10 +12,9 @@ std::string valueOf(const std::map<std::string, std::string>& values, const std:
     return it == values.end() ? std::string{"<none>"} : it->second;
 }
 
-} // namespace
+}
 
 TEST_CASE("header: colour keys on the top lines win over copied headers") {
-    // A pylinearhdr picture converted again: the top lines say Radiance RGB, the copy says sRGB.
     const std::vector<std::string> lines = {
         "#?RADIANCE",
         "\tLuminanceRGB= 0.21263901 0.71516868 0.07219232",
@@ -46,7 +41,6 @@ TEST_CASE("header: without colour keys on top, the nearest copied header gives t
     const auto values = radianceDescribingValues(lines);
     CHECK(valueOf(values, "LuminanceRGB") == "0 1 0");
     CHECK(valueOf(values, "PRIMARIES") == "1 0 0 1 0 0 0.3333 0.3333");
-    // Geometry and exposure count only on the top lines, as in Radiance and evalglare.
     CHECK(valueOf(values, "VIEW") == "<none>");
     CHECK_NEAR(radianceHeaderExposureProduct(lines), 1.0, 1e-12);
 }

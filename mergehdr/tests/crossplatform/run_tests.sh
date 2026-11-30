@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# Runs the cross-platform mergehdr checks and writes every result into OUT_DIR.
-#   run_tests.sh MERGEHDR HDRVDP_DIR DATA_DIR OUT_DIR
-# MERGEHDR    mergehdr executable
-# HDRVDP_DIR  folder that contains data/ with the HDR-VDP spectra (mergehdr/hdrvdp3)
-# DATA_DIR    test inputs (a47.hdr, a64.hdr)
-# The same script makes the macOS reference (reference/) and the Windows results;
-# compare.py compares the two folders. Commands run inside a work folder with relative
-# paths, so nothing machine-specific ends up in the text output.
 set -euo pipefail
 MERGEHDR=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 HDRVDP_DIR=$(cd "$2" && pwd)

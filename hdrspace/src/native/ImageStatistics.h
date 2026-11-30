@@ -112,4 +112,4 @@ void saveImageStatisticsCsv(const std::filesystem::path& path, const ImageStatis
 bool imageStatisticsSupportsAngularAxis(const tev::Image& image);
 std::string imageStatisticsAngularAxisMessage(const tev::Image& image);
 
-} // namespace native
+}

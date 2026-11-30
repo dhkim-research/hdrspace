@@ -1016,8 +1016,6 @@ HdrImage applyAlignment(const HdrImage &image, int shiftX, int shiftY, int margi
     const int srcX1 = std::min(static_cast<int>(image.width), shiftX + static_cast<int>(image.width) - margin);
     const int srcY1 = std::min(static_cast<int>(image.height), shiftY + static_cast<int>(image.height) - margin);
 
-    // Same as pylinearhdr do_alignment while margin + shift >= 0. A shift larger than the margin
-    // used to be applied as -margin; the destination now starts where the clamped source lands.
     const int dstX0 = std::max(0, -(margin + shiftX));
     const int dstY0 = std::max(0, -(margin + shiftY));
     const int copyWidth = std::min(std::max(0, srcX1 - srcX0), outWidth - dstX0);
@@ -1241,8 +1239,6 @@ std::array<double, 3> integrateSourceRgbExact(const HdrImage &image, const Vec3d
             if (!sourceVm.inView(ray))
                 continue;
             const double omega = baseVm.pixelOmega({{static_cast<double>(x) + 0.5, static_cast<double>(y) + 0.5}}, res);
-            // Ray (x, y) is paired with image row height-1-y: a transpose plus a vertical
-            // flip of the Radiance scanlines. Keep this pairing, the sun integral depends on it.
             const size_t idx = (image.height - 1 - static_cast<size_t>(y)) * image.width + static_cast<size_t>(x);
             sum[0] += image.rgb[idx * 3 + 0] * omega;
             sum[1] += image.rgb[idx * 3 + 1] * omega;
@@ -1375,10 +1371,6 @@ void addSourceToBlend(HdrImage &blend, const std::vector<PixelGeometry> &geometr
     const double sigma = static_cast<double>(imageRes) / viewVm.viewAngle * 0.0625;
     lumMap = gaussianBlurReflect(lumMap, blend.width, blend.height, sigma);
 
-    // A normalized image-space Gaussian preserves the sum of pixel values, not
-    // the solid-angle integral of an equidistant (-vta) image.  Renormalize the
-    // blurred raster with each output pixel's actual omega so the source energy
-    // remains exactly what was deposited by the subpixel source rasterizer.
     double blurredEnergy = 0.0;
     for (size_t i = 0; i < lumMap.size(); ++i) {
         if (!(lumMap[i] > 0.0) || !geometry[i].valid)
@@ -1418,7 +1410,7 @@ std::vector<std::string> checkHeaderLines(const std::string &name) {
     return lines;
 }
 
-} // namespace
+}
 
 ShadowbandMergeResult mergeShadowbandNative(
     const HdrImage &horizontalIn,
@@ -1463,8 +1455,6 @@ ShadowbandMergeResult mergeShadowbandNative(
         v = cropMargin(v, margin);
         s = cropMargin(s, margin);
     } else if (opts.fisheye && opts.margin > 0) {
-        // pylinearhdr: without alignment the margin beyond 180 degrees is still cropped
-        // before the reprojection, so the reprojected square is exactly 180 degrees.
         h = cropMargin(h, opts.margin);
         v = cropMargin(v, opts.margin);
         s = cropMargin(s, opts.margin);

@@ -1,7 +1,5 @@
 #pragma once
 
-// Reading a Create View environment (fisheye HDR or .rad sky) and writing it for the renderer.
-
 #include "Types.h"
 
 struct HdrImage;
@@ -64,4 +62,4 @@ CreateViewEnvironmentInfo parseCreateViewEnvironment(const std::string& spec, co
 
 std::string buildCreateViewEnvironmentRadText(const CreateViewEnvironmentInfo& environmentInfo, const fs::path& fisheyeCalPath);
 
-} // namespace hdrspace::createview
+}

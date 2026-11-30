@@ -102,7 +102,7 @@ int RLEWrite(FILE *file, Trgbe *scanline, int size) {
     return 0;
 }
 
-} // namespace
+}
 
 void writeOpenEXR(const std::string &filename, size_t w, size_t h, int nChannels, float *data, const StringMap &metadata, bool writeHalf) {
 #if !MERGEHDR_ENABLE_OPENEXR
@@ -131,9 +131,6 @@ void writeOpenEXR(const std::string &filename, size_t w, size_t h, int nChannels
             channels.insert("G", Imf::Channel(Imf::HALF));
             channels.insert("B", Imf::Channel(Imf::HALF));
 
-            /* Though it would be nicer to do the conversion scanline by scanline,
-               this would prevent us from using OpenEXR's multithreading abilities.
-               Hence, convert everything at once with a full-sized buffer */
             half *buffer = new half[3*w*h];
             for (size_t j=0; j<3*w*h; ++j)
                 buffer[j] = *data++;
@@ -163,9 +160,6 @@ void writeOpenEXR(const std::string &filename, size_t w, size_t h, int nChannels
         if (writeHalf) {
             channels.insert("Y", Imf::Channel(Imf::HALF));
 
-            /* Though it would be nicer to do the conversion scanline by scanline,
-               this would prevent us from using OpenEXR's multithreading abilities.
-               Hence, convert everything at once with a full-sized buffer */
             half *buffer = new half[w*h];
             for (size_t j=0; j<w*h; ++j)
                 buffer[j] = *data++;
@@ -245,7 +239,6 @@ void writeJPEG(const std::string &filename, size_t w, size_t h, float *data, int
     }
     jpeg_write_scanlines(&cinfo, scanlines, (int) h);
 
-    /* Release the libjpeg data structures */
     jpeg_finish_compress(&cinfo);
     jpeg_destroy_compress(&cinfo);
     delete[] buffer;
@@ -305,7 +298,6 @@ void writeRGBE(const std::string &filename, size_t w, size_t h, float *data,
 
     for (size_t y=0; y<h; ++y) {
         if (w < 8 || w > 0x7fff) {
-            // Radiance fwritecolrs(): scanlines outside [MINELEN, MAXELEN] are written flat.
             for (size_t x = 0; x < w; ++x) {
                 const Trgbe flat[4] = {scanlineR[y * w + x], scanlineG[y * w + x], scanlineB[y * w + x], scanlineE[y * w + x]};
                 fwrite(flat, sizeof(Trgbe), 4, file);

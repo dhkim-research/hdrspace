@@ -23,7 +23,7 @@ enum class EGazeProjection {
     AngularFisheye,
     HemisphericalFisheye,
     Perspective,
-    // Equal-area fisheye (MERGEHDR_PROJECTION=equisolid): theta = 2 asin(r / 2) (#137).
+    // Equal-area fisheye (MERGEHDR_PROJECTION=equisolid): theta = 2 asin(r / 2).
     EquisolidFisheye,
 };
 
@@ -84,9 +84,6 @@ struct GazeAdaptationOptions {
     double highlightHeadroom = 0.95;
     double highlightRadiusSigmas = 3.0;
     EGazeOutputMapping outputMapping = EGazeOutputMapping::Clipping;
-    // When enabled, degree-based weighting is measured at the viewer's eye
-    // after fitting the image to the physical display. Otherwise, source-image
-    // projection angles are used.
     GazeDisplayGeometry displayGeometry;
 };
 
@@ -206,4 +203,4 @@ std::string_view gazeMeteringModeLabel(EGazeMeteringMode mode);
 std::string_view gazeProjectionLabel(EGazeProjection projection);
 std::string_view gazeInputEncodingLabel(EGazeInputEncoding encoding);
 
-} // namespace native
+}

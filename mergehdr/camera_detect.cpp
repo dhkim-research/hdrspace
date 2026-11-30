@@ -128,10 +128,6 @@ bool prepareBlackNormalizedRaw(LibRaw &raw, int &blacklevel, int &absoluteWhitep
         return false;
     }
 
-    // subtract_black() applies LibRaw's complete per-channel and repeated
-    // BlackLevel table and changes maximum to the usable level above the
-    // common black component. Add our reporting scalar back so the existing
-    // merge core can continue to use one scalar black/absolute-white pair.
     const int usableWhitepoint = raw.imgdata.color.maximum
         ? static_cast<int>(raw.imgdata.color.maximum)
         : std::max(1, sourceWhitepoint - blacklevel);
@@ -139,13 +135,9 @@ bool prepareBlackNormalizedRaw(LibRaw &raw, int &blacklevel, int &absoluteWhitep
     return true;
 }
 
-} // namespace
+}
 
 int effectiveRawBlackLevel(unsigned black, const unsigned *cblack, std::size_t cblackCount) {
-    // LibRaw layout: cblack[4] and cblack[5] hold BlackLevelRepeatDim,
-    // followed by the repeated pattern at cblack[6]. cblack[0..3] are
-    // channel corrections. The scalar is only a reporting/reconstruction
-    // baseline; LibRaw performs the actual per-pixel subtraction.
     std::uint64_t total = black;
 
     if (cblack && cblackCount != 0) {

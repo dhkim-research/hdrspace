@@ -34,7 +34,6 @@ std::mutex &childrenMutex() {
     return mutex;
 }
 
-// pid -> true when the entry is a process group
 std::map<pid_t, bool> &children() {
     static std::map<pid_t, bool> table;
     return table;
@@ -49,7 +48,7 @@ void signalChild(pid_t pid, bool processGroup, int signal) {
     kill(processGroup ? -pid : pid, signal);
 }
 
-}  // namespace
+}
 
 void registerChildProcess(pid_t pid, bool processGroup) {
     if (pid <= 0)
@@ -102,7 +101,7 @@ void stopChildProcess(pid_t pid, bool processGroup, std::chrono::milliseconds gr
     while (true) {
         const pid_t result = waitChildProcess(pid, nullptr, WNOHANG);
         if (result == pid || (result < 0 && errno != EINTR))
-            return;  // reaped, or not a child of this process any more
+            return;
         if (std::chrono::steady_clock::now() >= deadline)
             break;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -117,7 +116,6 @@ void stopChildProcess(pid_t pid, bool processGroup, std::chrono::milliseconds gr
 }
 
 #if defined(_WIN32)
-// Windows: the command is a POSIX shell command line; it runs in the bundled busybox sh.
 ProcessResult runShellCommandWithCapturedOutput(const std::string &command) {
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -137,8 +135,6 @@ ProcessResult runShellCommandWithCapturedOutput(const std::string &command) {
         }
         return result + "'";
     };
-    // Command lines written for macOS start with "zsh -lc '<script>'"; busybox sh has no zsh,
-    // so it runs the quoted script itself.
     std::string script = command;
     if (script.rfind("zsh -lc ", 0) == 0)
         script = "eval " + script.substr(8);
@@ -173,7 +169,6 @@ void resetSignalsInChild() {
     action.sa_handler = SIG_DFL;
     sigemptyset(&action.sa_mask);
     sigaction(SIGPIPE, &action, nullptr);
-    // A mask blocked in the forking thread would stay blocked in the command (SIGTERM included).
     sigset_t none;
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, nullptr);
@@ -200,8 +195,6 @@ ProcessResult runShellCommandWithCapturedOutput(const std::string &command) {
 
     std::string shellCommand =
         command + " 1>\"" + std::string(stdoutTemplate) + "\" 2>\"" + std::string(stderrTemplate) + "\"";
-    // /bin/sh -c as std::system() did, but in a process group of its own and registered as a
-    // child, so the app can stop the command and everything it started when it closes.
     pid_t pid = -1;
     {
         std::lock_guard<std::mutex> lock{childSpawnMutex()};
@@ -217,7 +210,7 @@ ProcessResult runShellCommandWithCapturedOutput(const std::string &command) {
             registerChildProcess(pid, true);
         }
     }
-    int rc = -1;  // as std::system() when the shell could not be started
+    int rc = -1;
     if (pid > 0) {
         int status = 0;
         pid_t waited = -1;

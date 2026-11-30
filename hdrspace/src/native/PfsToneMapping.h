@@ -27,8 +27,6 @@ struct PfsToneMappingParameterSpec {
     std::string defaultValue;
     std::string tooltip;
     bool optional = false;
-    // Presentation only (inspector): shown under "Advanced", and the value used by the
-    // original pfstools man-page example (empty = same as the default).
     bool advanced = false;
     std::string exampleValue;
 };
@@ -39,7 +37,7 @@ struct PfsToneMappingToggleSpec {
     bool defaultValue = false;
     std::string tooltip;
     bool advanced = false;
-    int exampleValue = -1; // -1 = same as the default
+    int exampleValue = -1;
 };
 
 struct PfsToneMappingProviderSpec {
@@ -50,8 +48,6 @@ struct PfsToneMappingProviderSpec {
     std::string description;
     std::vector<PfsToneMappingParameterSpec> parameters;
     std::vector<PfsToneMappingToggleSpec> toggles;
-    // Presentation only: tile name, tile detail line and the man-page example command
-    // (empty = the man page has no example that differs from the defaults).
     std::string shortName;
     std::string detail;
     std::string exampleCommand;
@@ -60,7 +56,7 @@ struct PfsToneMappingProviderSpec {
 struct PfsToneMappingRequest {
     EPfsToneMappingProvider provider = EPfsToneMappingProvider::NativeInteractive;
     std::filesystem::path toolsDirectory;
-    std::filesystem::path radianceDirectory; // Radiance bin (pcond, pfilt) for Ward97
+    std::filesystem::path radianceDirectory;
     std::filesystem::path inputPath;
     std::filesystem::path outputPath;
     std::vector<std::string> parameterValues;
@@ -81,4 +77,4 @@ const PfsToneMappingProviderSpec& pfsToneMappingProviderSpec(EPfsToneMappingProv
 std::filesystem::path detectPfsToolsDirectory();
 PfsToneMappingCommand buildPfsToneMappingCommand(const PfsToneMappingRequest& request);
 
-} // namespace native
+}

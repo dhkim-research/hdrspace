@@ -311,7 +311,7 @@ GazeProjectionInfo detectProjection(const tev::Image& image, EGazeProjection pro
                 info.projection = EGazeProjection::AngularFisheye;
                 info.source = "MERGEHDR_PROJECTION";
             } else if (name.find("equisolid") != std::string::npos) {
-                // Equal-area, not Radiance's orthographic -vth (#137).
+                // Equal-area, not Radiance's orthographic -vth.
                 info.projection = EGazeProjection::EquisolidFisheye;
                 info.source = "MERGEHDR_PROJECTION";
             } else if (name.find("hemispherical") != std::string::npos ||
@@ -640,9 +640,6 @@ ChannelSelection selectChannels(
         return selection;
     }
 
-    // The canvas can retain a synthetic display group such as "R,G,B" that is
-    // not one of the image's stored group names. Find the first real compatible
-    // group before falling back to the raw source-channel list.
     for (const auto& group : image.channelGroups()) {
         selection = resolveNames(group.channels);
         if (usable(selection)) {
@@ -676,7 +673,7 @@ double angularDistance(const nanogui::Vector3f& a, const nanogui::Vector3f& b) {
     return std::acos(dot);
 }
 
-} // namespace
+}
 
 std::string_view gazeMeteringModeLabel(EGazeMeteringMode mode) {
     switch (mode) {
@@ -759,7 +756,6 @@ bool GazeAdaptationSampler::directionForPixel(
             return true;
         }
         case EGazeProjection::EquisolidFisheye: {
-            // r = 2 sin(theta / 2); the image half-width holds half the horizontal view angle.
             const double u = x * 4.0 * std::sin(horizontalRadians * 0.25);
             const double v = y * 4.0 * std::sin(verticalRadians * 0.25);
             const double radius = std::sqrt(u * u + v * v);
@@ -1274,9 +1270,6 @@ GazeAdaptationResult GazeAdaptationSampler::evaluate(const GazeAdaptationOptions
     }
 
     if (options.meteringMode == EGazeMeteringMode::GaussianGazeSpot) {
-        // A gaze spot represents spatial pooling around fixation. Filtering in
-        // linear luminance lets a bright attended region drive adaptation even
-        // when it is surrounded by a much darker field.
         result.adaptationSignal = weightedSignalSum / weightSum;
         result.adaptationLuminance = weightedLuminanceSum / weightSum;
     } else {
@@ -1311,4 +1304,4 @@ GazeAdaptationResult GazeAdaptationSampler::evaluate(const GazeAdaptationOptions
     return result;
 }
 
-} // namespace native
+}

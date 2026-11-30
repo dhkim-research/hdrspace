@@ -15,7 +15,6 @@
 
 namespace {
 
-// cvvdp_parameters.json, version 0.4.1 ("cvvdp_mult_mutual").
 constexpr double kMaskP = 2.264355182647705;
 constexpr double kMaskC = -0.7954971194267273;
 constexpr double kMaskQ[3] = {1.302622675895691, 2.8885908126831055, 3.6807713508605957};
@@ -33,8 +32,8 @@ constexpr double kXcmWeights[4][4] = {
     {3.8118371963500977, -1.0051705837249756, -0.5193376541137695, -0.5653647780418396},
     {-7.054771423339844, -5.527150630950928, -3.5106418132781982, -2.08804988861084},
 };
-constexpr int kPuDilate = 3;      // phase-uncertainty blur: sigma in pixels of the band
-constexpr double kBeta = 2.0;     // pooling over the pixels of a band
+constexpr int kPuDilate = 3;
+constexpr double kBeta = 2.0;
 constexpr double kBetaBands = 4.0;
 constexpr double kBetaChannels = 4.0;
 constexpr double kChannelGain[3] = {1.0, 1.45, 1.0};  // apply_masking_model(), mult-mutual
@@ -64,7 +63,6 @@ struct Plane {
     Plane(size_t width, size_t height) : w(width), h(height), v(width * height, 0.0f) {}
 };
 
-// safe_pow(): (x + 1e-5)^p - (1e-5)^p
 struct SafePow {
     double p;
     double offset;
@@ -72,13 +70,11 @@ struct SafePow {
     double operator()(double x) const { return std::pow(x + 1e-5, p) - offset; }
 };
 
-// clamp_diffs(), "soft"
 double softClamp(double d) {
     static const double maxValue = std::pow(10.0, kDMax);
     return maxValue * d / (maxValue + d);
 }
 
-// met2jod()
 double metricToJod(double q) {
     constexpr double qt = 0.1;
     if (q <= qt)
@@ -93,8 +89,6 @@ double logUndetected(double contrast) {
     return std::log(1.0 - p + kLogEpsilon);
 }
 
-// interp.py get_interpolants_v1() + interp1(): the first value below the first node, linear
-// extrapolation from the last two nodes above the last one.
 double interpolateLikeTorch(const double *x, const double *v, int n, double xq) {
     int upper = static_cast<int>(std::lower_bound(x, x + n, xq) - x);
     if (upper >= n)
@@ -145,8 +139,6 @@ struct BandCsf {
 
 const double kKernel[5] = {0.25 - kKernelA / 2.0, 0.25, kKernelA, 0.25, 0.25 - kKernelA / 2.0};
 
-// lpyr_dec.py gausspyr_reduce(): 5-tap kernel with stride 2 and zero padding, then the
-// symmetric-edge terms. As in pycvvdp, the last column takes the parity of the number of rows.
 Plane gaussReduce(const Plane &x) {
     const size_t H = x.h;
     const size_t W = x.w;
@@ -203,9 +195,6 @@ Plane gaussReduce(const Plane &x) {
     return y;
 }
 
-// Taps of lpyr_dec.py gausspyr_expand() along one axis: the source samples go to every second
-// place of a zero row padded by 2, the first sample is repeated in front and the last one behind,
-// and the 5-tap kernel times 2 is applied without padding.
 struct ExpandTap {
     size_t source;
     double weight;
@@ -263,8 +252,6 @@ Plane gaussExpand(const Plane &x, size_t outH, size_t outW) {
     return y;
 }
 
-// torchvision GaussianBlur(kernel 4 * pu_dilate + 1, sigma pu_dilate) as phase_uncertainty() uses
-// it: normalised Gaussian taps and reflect padding (the edge sample is not repeated).
 Plane phaseUncertaintyBlur(const Plane &src) {
     constexpr int radius = 2 * kPuDilate;
     double kernel[2 * radius + 1];
@@ -312,7 +299,6 @@ Plane phaseUncertaintyBlur(const Plane &src) {
     return out;
 }
 
-// Sum of the plane, expanded level by level to full resolution (lpyr reconstruct without bands).
 Plane collapseToFullResolution(std::vector<Plane> &levels, size_t first, size_t last) {
     Plane acc = levels[last];
     for (size_t b = last; b-- > first;) {
@@ -323,7 +309,7 @@ Plane collapseToFullResolution(std::vector<Plane> &levels, size_t first, size_t 
     return acc;
 }
 
-}  // namespace
+}
 
 double cvvdpContrastRetention(double testResponse, double referenceResponse) {
     if (!(referenceResponse > 0.0) || !std::isfinite(testResponse))
@@ -396,7 +382,6 @@ CvvdpViewResult computeCvvdpView(const std::vector<float> &referenceXyz, const s
         for (std::vector<Plane> &pyramid : gauss)
             pyramid[static_cast<size_t>(l)] = gaussReduce(pyramid[static_cast<size_t>(l - 1)]);
 
-    // The mask, reduced like the pictures, weights the responses of each detail band.
     std::vector<Plane> maskPyramid(static_cast<size_t>(baseBand));
     maskPyramid[0] = Plane(width, height);
     for (size_t i = 0; i < pixelCount; ++i)
@@ -426,7 +411,7 @@ CvvdpViewResult computeCvvdpView(const std::vector<float> &referenceXyz, const s
         const size_t h = gauss[0][bi].h;
         const size_t n = w * h;
         const BandCsf csf(frequency[bi]);
-        const double bandGain = (b == 0) ? 1.0 : 2.0;  // lpyr_dec.get_band()
+        const double bandGain = (b == 0) ? 1.0 : 2.0;
 
         // weber_contrast_pyr.decompose() (weber_g1): band / max(expanded coarser A level, 0.01) of
         // each picture; the CSF takes the reference's background. The expanded planes are replaced
@@ -438,7 +423,7 @@ CvvdpViewResult computeCvvdpView(const std::vector<float> &referenceXyz, const s
         referenceLog[bi] = Plane(w, h);
         testLog[bi] = Plane(w, h);
         const Plane &mask = maskPyramid[bi];
-        std::vector<std::array<double, 7>> rowSums(h, std::array<double, 7>{});  // mask, reference x3, test x3
+        std::vector<std::array<double, 7>> rowSums(h, std::array<double, 7>{});
         #if defined(_OPENMP)
         #pragma omp parallel for schedule(static)
         #endif
@@ -463,7 +448,6 @@ CvvdpViewResult computeCvvdpView(const std::vector<float> &referenceXyz, const s
                     const double s = csf.sensitivity(c, logReference);
                     tp[c] = static_cast<float>(t * s * kChannelGain[c]);
                     rp[c] = static_cast<float>(r * s * kChannelGain[c]);
-                    // The test's own perceived contrast: the CSF at the test's background.
                     tOwn[c] = t * csf.sensitivity(c, logTest) * kChannelGain[c];
                 }
                 const double m = mask.v[i];
@@ -581,7 +565,6 @@ CvvdpViewResult computeCvvdpView(const std::vector<float> &referenceXyz, const s
             band.qualityPerChannel[static_cast<size_t>(c)] = rootBeta(q[static_cast<size_t>(c)] / static_cast<double>(n));
     }
 
-    // do_pooling_and_jods(): bands (base band weighted), then channels, then the image correction.
     const SafePow powBands(kBetaBands);
     const SafePow rootBands(1.0 / kBetaBands);
     const SafePow powChannels(kBetaChannels);
@@ -604,7 +587,6 @@ CvvdpViewResult computeCvvdpView(const std::vector<float> &referenceXyz, const s
             result.testResponse[c] += result.bands[static_cast<size_t>(b)].testResponse[c];
         }
 
-    // Colour maps: the log non-detection probabilities of all bands summed at full resolution.
     gauss = {};
     const Plane referenceSum = collapseToFullResolution(referenceLog, 0, static_cast<size_t>(baseBand - 1));
     std::vector<Plane>().swap(referenceLog);

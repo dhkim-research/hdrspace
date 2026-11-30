@@ -1,6 +1,3 @@
-// Tests for the background-work helpers: the JobRunner that runs the tools' threads, and the
-// registry of child processes that the app stops when it closes (platform/ProcessRunner.h).
-
 #include "TestHarness.h"
 
 #include "native/core/JobRunner.h"
@@ -42,7 +39,6 @@ TEST_CASE("jobs: move-only work runs, and no new job starts after finish") {
 }
 
 TEST_CASE("jobs: a job still running after the timeout is counted and left running") {
-    // As in the app, the runner is never destroyed: the detached job still reports to it.
     auto* runner = new hdrspace::JobRunner;
     auto release = std::make_shared<std::atomic<bool>>(false);
     auto ended = std::make_shared<std::atomic<bool>>(false);
@@ -77,7 +73,7 @@ bool waitForChildren(std::size_t count) {
     return false;
 }
 
-} // namespace
+}
 
 TEST_CASE("children: a shell command gives its exit code and output") {
     const ProcessResult ok = runShellCommandWithCapturedOutput("{ echo hello; echo oops 1>&2; }");
@@ -89,7 +85,6 @@ TEST_CASE("children: a shell command gives its exit code and output") {
 }
 
 TEST_CASE("children: the commands get the default SIGPIPE although the app ignores it") {
-    // With SIGPIPE ignored, `yes` would report "Broken pipe" when `head` stops reading.
     const auto previous = std::signal(SIGPIPE, SIG_IGN);
     const ProcessResult result = runShellCommandWithCapturedOutput("{ yes | head -n 1; }");
     std::signal(SIGPIPE, previous);
@@ -115,7 +110,7 @@ TEST_CASE("children: a command that ignores SIGTERM is killed after the grace pe
     auto result = std::make_shared<ProcessResult>();
     CHECK(runner.start([result]() { *result = runShellCommandWithCapturedOutput("trap '' TERM; sleep 30"); }));
     CHECK(waitForChildren(1));
-    std::this_thread::sleep_for(200ms);  // the shell sets its trap first
+    std::this_thread::sleep_for(200ms);
     const auto before = std::chrono::steady_clock::now();
     CHECK(terminateChildProcesses(300ms) == 0);
     const auto elapsed = std::chrono::steady_clock::now() - before;

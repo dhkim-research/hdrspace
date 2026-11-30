@@ -538,9 +538,6 @@ StatisticsColorInfo resolveStatisticsColorInfo(
         return info;
     }
 
-    // Radiance pictures: the weights Glare, Blur and extract use, by the same header rule (left-
-    // justified lines, or the colour keys of the nearest copied header). The scale (179, EXPOSURE,
-    // the cd/m² mark) is applied separately below, as before.
     {
         const std::string extension = toLowerCopy(image.path().extension().string());
         if (extension == ".hdr" || extension == ".pic" || extension == ".rgbe") {
@@ -633,8 +630,6 @@ Vector3f normalizeVec(const Vector3f& value) {
     return value / len;
 }
 
-// Directions and solid angles are known for square projected pictures, and for equidistant crops
-// whose header gives the view of the whole picture (mergehdr hdrcrop), square or not.
 bool projectedGeometryAvailable(const ProjectionMetadata& metadata) {
     if (metadata.projection == EDetectedProjection::Unknown) {
         return false;
@@ -1865,7 +1860,7 @@ void drawGraphVerticalTextBitmap(
     }
 }
 
-} // namespace
+}
 
 bool imageStatisticsSupportsAngularAxis(const tev::Image& image) {
     const auto metadata = detectProjectionMetadata(image);
@@ -2418,4 +2413,4 @@ void saveImageStatisticsCsv(const std::filesystem::path& path, const ImageStatis
     }
 }
 
-} // namespace native
+}

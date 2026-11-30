@@ -378,8 +378,6 @@ def run_one_shot(args) -> int:
     image = load_image_rgb(input_path)
     preview_width, preview_height = image.size
     state_template = set_image_quiet(processor, image)
-    # One-shot inference may use a reduced preview, but masks must be exported
-    # in the caller's original HDR dimensions just like server mode does.
     if args.target_width > 0 and args.target_height > 0:
         state_template["original_width"] = args.target_width
         state_template["original_height"] = args.target_height

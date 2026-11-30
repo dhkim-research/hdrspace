@@ -37,8 +37,6 @@ std::map<pid_t, ChildJob>& jobs() {
     return table;
 }
 
-// Held from creating a child's inheritable handles until they are closed again, so a shell started
-// at the same time by another thread does not inherit them (the Windows side of close-on-exec).
 std::mutex& spawnMutex() {
     static std::mutex mutex;
     return mutex;
@@ -54,7 +52,6 @@ std::wstring widen(const std::string& text) {
     return result;
 }
 
-// One argument for CommandLineToArgvW / the C runtime's argv parser.
 std::wstring quoteArgument(const std::wstring& value) {
     std::wstring result = L"\"";
     size_t backslashes = 0;
@@ -99,7 +96,7 @@ bool wildcardMatch(const std::wstring& pattern, const std::wstring& name) {
     return p == pattern.size();
 }
 
-}  // namespace
+}
 
 fs::path hdrspaceExecutablePathWin() {
     std::wstring buffer(32768, L'\0');

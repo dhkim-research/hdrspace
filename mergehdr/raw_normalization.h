@@ -6,10 +6,6 @@
 #include <string>
 #include <vector>
 
-// LibRaw has already subtracted each frame's channel/pattern black correction.
-// The stored Bayer value has its frame's scalar black baseline added back.
-// Move BOTH black and full-scale white to one common encoding before merging;
-// moving only black makes a clipped high-black/low-bit-depth frame look valid.
 inline uint16_t normalizeRawSample(uint16_t value, int frameBlack, int frameWhite,
         int commonBlack, int commonWhite) {
     if (frameBlack < 0 || frameWhite <= frameBlack || frameWhite > 65535 ||
@@ -25,9 +21,6 @@ inline uint16_t normalizeRawSample(uint16_t value, int frameBlack, int frameWhit
     return static_cast<uint16_t>(commonBlack + scaled);
 }
 
-// Checks for fixed (profile) RAW levels. LibRaw's own per-frame levels are only compared,
-// never used, so the merge stays reproducible; a difference is reported, not corrected.
-// tolerance: counts by which LibRaw's black may jitter (masked-area estimate) before a warning.
 inline std::vector<std::string> rawLevelWarnings(const std::vector<std::string> &names,
         const std::vector<int> &decoderBlack, const std::vector<int> &decoderWhite,
         int fixedBlack, int tolerance = 4) {

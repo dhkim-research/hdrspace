@@ -1,6 +1,3 @@
-// Tests for the Create View calculations. Expected values come from geometry, not from the code:
-// a regression in the window solid angle, the ray convention or the scene files shows up here.
-
 #include "TestHarness.h"
 
 #include "native/createview/Environment.h"
@@ -64,7 +61,7 @@ double rectangleSolidAngle(double d, double x0, double x1, double z0, double z1)
     return corner(x1, z1) - corner(x0, z1) - corner(x1, z0) + corner(x0, z0);
 }
 
-} // namespace
+}
 
 TEST_CASE("point in polygon: a trapezoid has the right area in both vertex orders") {
     const std::vector<std::array<double, 2>> ccw{{0.2, 0.2}, {0.8, 0.2}, {0.7, 0.8}, {0.3, 0.8}};
@@ -118,7 +115,6 @@ TEST_CASE("window solid angle seen by a camera tilted 1.1 degrees up") {
             std::reverse(room.surfaces[0].vertices.begin(), room.surfaces[0].vertices.end());
         }
         const auto info = computeCreateViewWindowFov(room, perspectiveView({0.0, 0.0, 1.2}, {0.0, 1.0, 0.02}, 60.0, 45.0));
-        // The window is 4 m away and spans x -1..1, z -0.3..0.9 around the camera's foot point.
         const double expected = rectangleSolidAngle(4.0, -1.0, 1.0, -0.3, 0.9);
         CHECK(info.contributingSurfaceCount == 1);
         CHECK_NEAR(info.solidAngleSteradians, expected, 0.03 * expected);

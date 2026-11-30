@@ -69,16 +69,13 @@ PfsToneMappingToggleSpec toggle(
     };
 }
 
-// Tile names, man-page examples and the parameters kept under "Advanced". Example values
-// are copied from the EXAMPLES section of each pfstools 2.2.0 man page; operators whose
-// example equals the defaults, or applies to uncalibrated input only, have none.
 struct PresentationEntry {
     EPfsToneMappingProvider provider;
     const char* shortName;
     const char* detail;
     const char* exampleCommand;
-    std::vector<std::pair<std::string, std::string>> examples; // option -> value ("1"/"0" for toggles)
-    std::vector<std::string> advanced;                          // options
+    std::vector<std::pair<std::string, std::string>> examples;
+    std::vector<std::string> advanced;
 };
 
 std::vector<PfsToneMappingProviderSpec> withPresentation(std::vector<PfsToneMappingProviderSpec> specs) {
@@ -372,7 +369,7 @@ void appendOption(std::ostringstream& command, const std::string& option, const 
     }
 }
 
-} // namespace
+}
 
 const std::vector<PfsToneMappingProviderSpec>& pfsToneMappingProviderSpecs() {
     return kProviderSpecs;
@@ -395,8 +392,6 @@ fs::path detectPfsToolsDirectory() {
         }
     }
 
-    // An activated conda environment first, then every environment of the usual conda
-    // installations (in name order, so the choice is stable), then system locations.
     std::vector<fs::path> candidates;
     if (const char* prefix = std::getenv("CONDA_PREFIX"); prefix && *prefix) {
         candidates.emplace_back(fs::path{prefix} / "bin");
@@ -434,7 +429,6 @@ PfsToneMappingCommand buildPfsToneMappingCommand(const PfsToneMappingRequest& re
         return result;
     }
 #if defined(_WIN32)
-    // Windows has no pfstools; Ward '97 runs on the bundled Radiance tools alone.
     const bool needsPfsTools = request.provider != EPfsToneMappingProvider::Ward97;
 #else
     const bool needsPfsTools = true;
@@ -453,8 +447,6 @@ PfsToneMappingCommand buildPfsToneMappingCommand(const PfsToneMappingRequest& re
     }
 
     if (request.provider == EPfsToneMappingProvider::Ward97) {
-        // Radiance pcond reads a Radiance picture (optionally reduced with pfilt first), writes
-        // display-linear RGBE, and pfstools turns that into the PNG preview.
         std::string extension = request.inputPath.extension().string();
         std::transform(extension.begin(), extension.end(), extension.begin(),
             [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
@@ -509,14 +501,11 @@ PfsToneMappingCommand buildPfsToneMappingCommand(const PfsToneMappingRequest& re
         }
 #if defined(_WIN32)
         {
-            // busybox sh: pcond writes display-linear RGBE and ra_bmp applies the post gamma
-            // (-g 1 keeps it linear). The preview is a BMP; the temporary pictures sit next to it.
             const std::string output = request.outputPath.string();
             const std::string reduced = shellQuote(output + ".in.hdr");
             const std::string displayPicture = shellQuote(output + ".pcond.hdr");
             std::string source = shellQuote(request.inputPath.string());
             std::ostringstream script;
-            // pcond starts pfilt itself (through cmd.exe), so the Radiance bin folder goes on PATH.
             script << "export PATH=" << shellQuote(request.radianceDirectory.string() + ";") << "\"$PATH\"\n";
             script << "status=0\n{\n";
             if (reduce) {
@@ -548,8 +537,6 @@ PfsToneMappingCommand buildPfsToneMappingCommand(const PfsToneMappingRequest& re
         pipeline << "trap 'rm -rf \"$tmp\"' EXIT\n";
         std::string source = shellQuote(request.inputPath.string());
         if (reduce) {
-            // Keep the aspect ratio: pfilt takes both sizes, so derive the height from the
-            // picture's resolution string ("-Y H +X W"). Larger widths keep the source size.
             pipeline << "set -- $(" << shellQuote((request.radianceDirectory / "getinfo").string()) << " -d < "
                      << source << ")\n";
             pipeline << "if [ \"$4\" -gt " << wardWidth << " ]; then\n";
@@ -708,4 +695,4 @@ PfsToneMappingCommand buildPfsToneMappingCommand(const PfsToneMappingRequest& re
     return result;
 }
 
-} // namespace native
+}

@@ -42,8 +42,6 @@ bool isCreateViewGeometryType(const std::string& type) {
 
 std::string inferCreateViewSemanticLabel(const std::string& identifier, const std::string& modifier, const std::string& materialType) {
     const std::string combined = createViewLower(identifier + " " + modifier + " " + materialType);
-    // A frame or sill next to a window is not glazing, and "panel" is not a "pane" (window_frame,
-    // wall_panel and ceiling_panel were labelled Windows and counted in the window FoV).
     if (createViewNameLooksGlazing(combined) && !createViewNameLooksFrame(combined)) {
         return "Windows";
     }
@@ -182,8 +180,6 @@ std::vector<fs::path> expandCreateViewPaths(const fs::path& baseDir, const std::
     if (candidate.is_relative()) {
         candidate = baseDir / candidate;
     }
-    // A path that exists is used as it is, and only the include argument decides on a pattern:
-    // brackets in a folder above the scene ("Office [v2]") were read as a glob class.
     std::error_code existsError;
     if (fs::exists(candidate, existsError)) {
         out.push_back(candidate);
@@ -231,8 +227,6 @@ void parseCreateViewPrimitiveTokens(const std::vector<std::string>& tokens, cons
         int n1 = 0;
         int n2 = 0;
         int n3 = 0;
-        // Counts must be non-negative and the words they announce must exist: a negative count
-        // wrapped the size_t bound, and a primitive cut off after its strings read past the end.
         if (!tryParseInteger(tokens[i++], n1) || n1 < 0 || i + static_cast<size_t>(n1) > tokens.size()) {
             break;
         }
@@ -613,8 +607,6 @@ void parseCreateViewRoomRecursive(const fs::path& path, const CreateViewTransfor
     }
 
     parseCreateViewPrimitiveTokens(primitiveTokens, resolved, transform, info);
-    // An alias names the material it refers to (after this file's definitions, as Radiance reads them
-    // in order; a reference that is not known is left to the synthesis of missing materials).
     for (const auto& [name, reference] : aliases) {
         const auto referenceIt = info.materials.find(reference);
         if (referenceIt == info.materials.end()) {
@@ -713,8 +705,6 @@ std::vector<fs::path> collectCreateViewRenderDependencyPaths(const CreateViewRoo
         std::error_code ec;
         const fs::path canonical = fs::weakly_canonical(candidate, ec);
         const fs::path normalized = ec ? candidate : canonical;
-        // Files the room loads itself (through !include / !xform, with their transforms) must not be
-        // given to oconv again: only the supplemental material files the room does not load.
         if (normalized == normalizedRoomPath || roomInfo.roomLoadedPaths.contains(normalized) ||
                 !seen.insert(normalized).second) {
             return;
@@ -777,7 +767,6 @@ CreateViewRoomInfo parseCreateViewRoom(const std::string& spec, const fs::path& 
     }
 
     fs::path path{value};
-    // error_code overloads: an odd or very long entry must not throw out of the refresh.
     std::error_code pathError;
     if (path.is_relative()) {
         const fs::path resolved = fs::weakly_canonical(workingDir / path, pathError);
@@ -796,8 +785,6 @@ CreateViewRoomInfo parseCreateViewRoom(const std::string& spec, const fs::path& 
         std::set<fs::path> materialActivePaths;
         parseCreateViewRoomRecursive(materialFile, CreateViewTransform{}, materialActivePaths, info);
     }
-    // Collected before the synthesis, which defines every missing material (afterwards the set was
-    // always empty and the stand-ins were never reported).
     const auto unresolvedBeforeSynthesis = collectCreateViewUnresolvedModifiers(info);
     synthesizeCreateViewReferencedMaterials(info);
     refreshCreateViewSurfaceStyles(info);
@@ -1135,8 +1122,6 @@ bool rewriteCreateViewMaterialDefinition(const fs::path& filePath, const CreateV
         return false;
     }
 
-    // Write a sibling file first and rename it over the original, so a failed write never leaves the
-    // scene file cut short.
     auto writeLinesAtomically = [&](const std::vector<std::string>& outputLines) -> bool {
         fs::path temporaryPath = filePath;
         temporaryPath += ".hdrspace-tmp";
@@ -1190,8 +1175,6 @@ bool rewriteCreateViewMaterialDefinition(const fs::path& filePath, const CreateV
     };
 
     {
-        // The editor writes plastic/metal (5 values) and glass (3 values); other types have other
-        // argument layouts and would be damaged by that block.
         const std::string outputType = createViewLower(overrideValue.radianceType.empty() ? material.type : overrideValue.radianceType);
         if (outputType != "plastic" && outputType != "metal" && outputType != "glass") {
             error = std::format("Write to source supports plastic, metal and glass definitions; {} uses another argument layout.",
@@ -1209,9 +1192,6 @@ bool rewriteCreateViewMaterialDefinition(const fs::path& filePath, const CreateV
             continue;
         }
 
-        // Radiance allows each argument count and its values on any lines; usually the values follow
-        // the count on the same line ("5 .5 .5 .5 0 0"). Walk the tokens after the name across
-        // lines, so exactly this primitive's lines are replaced and the next primitive is kept.
         std::vector<std::string> lineTokens(head.begin() + 3, head.end());
         size_t lineIndex = start;
         size_t tokenIndex = 0;
@@ -1263,9 +1243,6 @@ bool rewriteCreateViewMaterialDefinition(const fs::path& filePath, const CreateV
         return writeLinesAtomically(lines);
     }
 
-    // No definition in this file (a material that had to be stood in for): it is inserted before the
-    // first primitive that uses it, because Radiance needs a modifier defined before its use. Appended
-    // at the end of the file it came after the surfaces, and the old material stayed in effect.
     for (size_t index = 0; index < lines.size(); ++index) {
         const auto head = splitWhitespace(trim(lines[index]));
         if (head.size() < 3 || head[0] != material.name) {
@@ -1286,4 +1263,4 @@ bool rewriteCreateViewMaterialDefinition(const fs::path& filePath, const CreateV
     return false;
 }
 
-} // namespace hdrspace::createview
+}

@@ -19,31 +19,12 @@ float LanczosSincFilter::eval(float x) const {
     return (std::sin(x1) * std::sin(x2)) / (x1 * x2);
 }
 
-/**
- * Utility class for efficiently resampling discrete
- * datasets to different resolutions
- *
- * (simplified ported version from Mitsuba)
- */
 struct Resampler {
-    /**
-     * \brief Create a new Resampler object that transforms between the specified resolutions
-     *
-     * This constructor precomputes all information needed to efficiently perform the
-     * desired resampling operation. For that reason, it is most efficient if it can
-     * be used over and over again (e.g. to resample the equal-sized rows of a bitmap)
-     *
-     * \param sourceRes
-     *      Source resolution
-     * \param targetRes
-     *      Desired target resolution
-     */
     Resampler(const ReconstructionFilter &rfilter,
             int sourceRes, int targetRes) : m_sourceRes(sourceRes), m_targetRes(targetRes) {
         assert(sourceRes > 0 && targetRes > 0);
         float filterRadius = rfilter.getRadius(), scale = 1.0f, invScale = 1.0f;
 
-        /* Low-pass filter: scale reconstruction filters when downsampling */
         if (targetRes < sourceRes) {
             scale = (float) sourceRes / (float) targetRes;
             invScale = 1 / scale;
@@ -57,13 +38,10 @@ struct Resampler {
         m_fastEnd = m_targetRes;
 
         for (int i=0; i<targetRes; i++) {
-            /* Compute the fractional coordinates of the new sample i in the original coordinates */
             float center = (i + (float) 0.5f) / targetRes * sourceRes;
 
-            /* Determine the index of the first original sample that might contribute */
             m_start[i] = (int) std::floor(center - filterRadius + (float) 0.5f);
 
-            /* Determine the size of center region, on which to run fast non condition-aware code */
             if (m_start[i] < 0)
                 m_fastStart = std::max(m_fastStart, i + 1);
             else if (m_start[i] + m_taps - 1 >= m_sourceRes)
@@ -71,16 +49,13 @@ struct Resampler {
 
             float sum = 0;
             for (int j=0; j<m_taps; j++) {
-                /* Compute the the position where the filter should be evaluated */
                 float pos = m_start[i] + j + (float) 0.5f - center;
 
-                /* Perform the evaluation and record the weight */
                 float weight = rfilter.eval(pos * invScale);
                 m_weights[i * m_taps + j] = weight;
                 sum += weight;
             }
 
-            /* Normalize the contribution of each sample */
             float normalization = 1.0f / sum;
             for (int j=0; j<m_taps; j++) {
                 float &value = m_weights[i * m_taps + j];
@@ -90,35 +65,17 @@ struct Resampler {
         m_fastStart = std::min(m_fastStart, m_fastEnd);
     }
 
-    /// Release all memory
     ~Resampler() {
         delete[] m_start;
         delete[] m_weights;
     }
 
-    /**
-     * \brief Resample a multi-channel array
-     *
-     * \param source
-     *     Source array of samples
-     * \param target
-     *     Target array of samples
-     * \param sourceStride
-     *     Stride of samples in the source array. A value
-     *     of '1' implies that they are densely packed.
-     * \param targetStride
-     *     Stride of samples in the source array. A value
-     *     of '1' implies that they are densely packed.
-     * \param channels
-     *     Number of channels to be resampled
-     */
     void resample(const float *source, size_t sourceStride,
             float *target, size_t targetStride, int channels) {
         const int taps = m_taps;
         targetStride = channels * (targetStride - 1);
         sourceStride *= channels;
 
-        /* Resample the left border region, while accounting for the boundary conditions */
         for (int i=0; i<m_fastStart; ++i) {
             int start = m_start[i];
 
@@ -132,7 +89,6 @@ struct Resampler {
             target += targetStride;
         }
 
-        /* Use a faster, vectorizable loop for resampling the main portion */
         for (int i=m_fastStart; i<m_fastEnd; ++i) {
             int start = m_start[i];
 
@@ -146,7 +102,6 @@ struct Resampler {
             target += targetStride;
         }
 
-        /* Resample the right border region, while accounting for the boundary conditions */
         for (int i=m_fastEnd; i<m_targetRes; ++i) {
             int start = m_start[i];
 
@@ -175,13 +130,11 @@ private:
     int m_taps;
 };
 
-
 void ExposureSeries::resample(const ReconstructionFilter &rfilter, size_t width_t, size_t height_t) {
     cout << "Resampling to " << width_t << "x" << height_t << " .." << endl;
     assert(width_t > 0 && height_t > 0);
 
     if (width != width_t) {
-        /* Re-sample along the X direction */
         Resampler r(rfilter, width, width_t);
 
         float3 *temp = new float3[width_t * height];
@@ -199,7 +152,6 @@ void ExposureSeries::resample(const ReconstructionFilter &rfilter, size_t width_
     }
 
     if (height != height_t) {
-        /* Re-sample along the Y direction */
         Resampler r(rfilter, height, height_t);
 
         float3 *temp = new float3[width_t * height_t];

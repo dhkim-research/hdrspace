@@ -284,7 +284,6 @@ double evaluateBandSelection(const std::vector<Segment> &bands, int axisLength, 
            2.0 * std::max(0.0, maxRatio - 1.45);
 }
 
-// C(n, k): how many selections the exhaustive search below evaluates.
 double bandSelectionCount(size_t n, int k) {
     if (k < 0 || static_cast<size_t>(k) > n)
         return 0.0;
@@ -295,8 +294,6 @@ double bandSelectionCount(size_t n, int k) {
 }
 
 std::vector<Segment> selectRegularBands(const std::vector<Segment> &allCandidates, int expectedBandCount, int axisLength) {
-    // Every increasing subset is tried: on a cluttered picture with many dark valleys that took
-    // minutes. Only the darkest candidates are kept then, in their order along the axis (#111).
     constexpr double kMaxSelections = 2.0e6;
     std::vector<Segment> candidates = allCandidates;
     if (bandSelectionCount(candidates.size(), expectedBandCount) > kMaxSelections) {
@@ -348,8 +345,6 @@ std::vector<Segment> selectRegularBands(const std::vector<Segment> &allCandidate
     if (best.empty()) {
         if (static_cast<int>(candidates.size()) < expectedBandCount)
             throw std::runtime_error("Could not detect the full chart grid.");
-        // Every selection was rejected (a cell too small): the first bands are still used, but no
-        // longer without a word, since they may give a wrong grid (#112).
         std::cerr << "Warning: no regular chart grid was found (every set of bands leaves a cell that is too small); "
                      "the first detected bands are used. Check the preview, or crop the image closer to the chart.\n";
         best.assign(candidates.begin(), candidates.begin() + expectedBandCount);
@@ -616,7 +611,7 @@ std::vector<float> tonemapPreview(const HdrImage &image) {
     return preview;
 }
 
-} // namespace
+}
 
 int runChartCells(const ChartCellsOptions &opts, std::ostream &out, std::ostream &err) {
     if (opts.imagePath.empty())

@@ -1,7 +1,5 @@
 #pragma once
 
-// A very small test runner for hdrspace's own calculations (no external framework).
-
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -36,7 +34,7 @@ inline void fail(const char* file, int line, const std::string& what) {
     std::cerr << file << ":" << line << ": " << what << "\n";
 }
 
-} // namespace hdrspace::test
+}
 
 #define HS_TEST_CAT2(a, b) a##b
 #define HS_TEST_CAT(a, b) HS_TEST_CAT2(a, b)

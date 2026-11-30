@@ -8,25 +8,24 @@
 #include <cstddef>
 #include <vector>
 
-// One band of the contrast pyramid. Channels: 0 achromatic (A), 1 red-green (RG), 2 yellow-violet (YV).
 struct CvvdpViewBand {
     double frequencyCpd = 0.0;                 // centre frequency; ColorVideoVDP gives the base band 0.1 cpd
     bool baseBand = false;
-    std::array<double, 3> qualityPerChannel{}; // pycvvdp Q_per_ch of the band (whole picture, no mask)
-    std::array<double, 3> referenceResponse{}; // mean response inside the mask (detail bands only)
+    std::array<double, 3> qualityPerChannel{};
+    std::array<double, 3> referenceResponse{};
     std::array<double, 3> testResponse{};
 };
 
 struct CvvdpViewResult {
-    double jod = 10.0;                          // ColorVideoVDP quality of the whole picture, as pycvvdp
-    std::array<double, 3> referenceResponse{};  // sums over the detail bands
+    double jod = 10.0;
+    std::array<double, 3> referenceResponse{};
     std::array<double, 3> testResponse{};
     double colourReferenceTotal = 0.0;
     double colourVisibilityTotal = 0.0;
     double colourVisibilityRatio = 0.0;
-    std::vector<CvvdpViewBand> bands;           // finest band first, base band last
-    std::vector<float> colourTestContrastMap;   // full resolution, multiplied by the mask weight
-    std::vector<float> colourVisibilityMap;     // undetected colour difference x reference colour contrast x mask^2
+    std::vector<CvvdpViewBand> bands;
+    std::vector<float> colourTestContrastMap;
+    std::vector<float> colourVisibilityMap;
     std::vector<float> colourReferenceContrastMap;
 };
 

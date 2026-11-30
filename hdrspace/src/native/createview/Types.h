@@ -1,8 +1,5 @@
 #pragma once
 
-// Data types of the Create View tool: the parsed room, view and environment, material edits and
-// the preview geometry. Plain data only; the functions that fill them are in the other files here.
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -68,7 +65,7 @@ struct CreateViewMaterialInfo {
     std::vector<double> numericArgs;
     fs::path sourcePath;
     bool synthesized = false;
-    std::string aliasOf;  // set for "mod alias name reference": the material it names
+    std::string aliasOf;
 };
 
 struct CreateViewMaterialOverride {
@@ -94,12 +91,12 @@ struct CreateViewRoomInfo {
     size_t xformCount = 0;
     std::map<std::string, CreateViewMaterialInfo> materials;
     std::map<std::string, fs::path> modifierSourcePaths;
-    std::set<fs::path> parsedPaths;      // every file read while parsing (canonical)
-    std::set<fs::path> roomLoadedPaths;  // the room file and what it loads itself (!include / !xform)
+    std::set<fs::path> parsedPaths;
+    std::set<fs::path> roomLoadedPaths;
     std::vector<CreateViewPreviewState::Surface> surfaces;
     std::vector<CreateViewPreviewState::PointSample> pointCloud;
     std::map<std::string, size_t> semanticCounts;
-    std::vector<std::string> parseWarnings;  // files the reader could not read to the end
+    std::vector<std::string> parseWarnings;
     std::string note;
 };
 
@@ -209,4 +206,4 @@ struct CreateViewTransform {
     };
 };
 
-} // namespace hdrspace::createview
+}

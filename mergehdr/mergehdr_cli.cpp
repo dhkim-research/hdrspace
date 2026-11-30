@@ -41,7 +41,6 @@
 #include <fcntl.h>
 #include <io.h>
 #include <process.h>
-// Declared here instead of including <windows.h>, whose macros clash with ordinary names.
 extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(void *, wchar_t *, unsigned long);
 #else
 #include <sys/wait.h>
@@ -57,8 +56,6 @@ extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(void
 
 namespace po = boost::program_options;
 
-// A value of at most `count` words, for options such as --crop L T W H. A plain multitoken value
-// also takes the positional words that follow it (the RAW files after the crop) (#21).
 template <typename T>
 class BoundedTokensValue : public po::typed_value<T> {
 public:
@@ -94,7 +91,7 @@ struct RunOptions {
     bool fisheye = false;
     bool bloomPrevent = false;
     bool rawgrid = false;
-    bool demosaicFirst = false;   // --demosaic-first: demosaic each frame, then merge (default off)
+    bool demosaicFirst = false;
     bool fisheyeOverride = false;
     bool colorspaceOverride = false;
     bool demosaicOverride = false;
@@ -117,13 +114,13 @@ struct RunOptions {
     bool dualFisheye = false;
     bool responseOverride = false;
     bool jpegLimitsOverride = false;
-    bool exposureAdjust = false;     // JPEG: re-estimate exposures (hdrgen without -e)
+    bool exposureAdjust = false;
     bool exposureAdjustOverride = false;
-    bool cleanBadPixels = false;     // JPEG: hdrgen's bad-pixel cleaning
+    bool cleanBadPixels = false;
     bool cleanBadPixelsOverride = false;
     bool exifTimeOverride = false;
     bool jpegDecodeOverride = false;
-    bool hdrgenPreset = false;       // JPEG: every hdrgen step, as hdrgen -a runs it (-hdrgen)
+    bool hdrgenPreset = false;
 
     std::string colorspace = "rad";
     std::string demosaic = "ahd";
@@ -135,11 +132,11 @@ struct RunOptions {
     std::string foText;
     std::string outputPath;
     std::string vfilePath;
-    std::string responsePath;      // JPEG frames: hdrgen .rsp file, "srgb" or "fit"
-    std::string writeResponsePath; // JPEG frames: save the response used as .rsp
-    std::string jpegLimits = "clip"; // JPEG frames: upper weight limit, clip or hdrgen
-    std::string exifTime = "shutterspeed"; // EXIF exposure time: shutterspeed or exposuretime
-    std::string jpegDecode = "standard";   // JPEG frames: standard or hdrgen decoding
+    std::string responsePath;
+    std::string writeResponsePath;
+    std::string jpegLimits = "clip";
+    std::string exifTime = "shutterspeed";
+    std::string jpegDecode = "standard";
     std::string singleFisheyeProjection;
     std::string projectionReferenceCal;
     std::string projectionView = "-vta -vp 0 0 0 -vd 0 0 1 -vu 0 1 0 -vh 180 -vv 180";
@@ -243,7 +240,7 @@ struct HdrProjectOptions {
 struct EvalGlareCliOptions {
     bool help = false;
     EvalGlareOptions analysis;
-    EvalGlareCliParseResult parsed;  // -v/-a texts, usage errors, --version
+    EvalGlareCliParseResult parsed;
 };
 
 struct ViewVisibilityCliOptions {
@@ -297,7 +294,6 @@ struct ExtractOptions {
     bool imageOutput = false;
     bool rgbOutput = false;
     Mode mode = None;
-    // -vr / -hr: the row or column means leave out the pixels outside the 180-degree circle.
     bool insideCircleOnly = false;
     int left = 0;
     int bottom = 0;
@@ -371,7 +367,6 @@ std::string lowerCopy(const std::string &value) {
 }
 
 std::string canonicalMergeWeight(const std::string &value) {
-    // Older names, still accepted: hdrmerge = pixel, linearhdr/pylinear = neighborhood.
     std::string token = lowerCopy(value);
     if (token == "hdrmerge")
         return "pixel";
@@ -429,8 +424,6 @@ std::string shellQuote(const std::string &value) {
     return result;
 }
 
-// Quoting for the command lines that are actually run (popen). On POSIX this is shellQuote();
-// cmd.exe on Windows needs double quotes with the CommandLineToArgvW escaping rules.
 std::string processQuote(const std::string &value) {
 #if defined(_WIN32)
     std::string result = "\"";
@@ -457,7 +450,6 @@ std::string processQuote(const std::string &value) {
 }
 
 #if defined(_WIN32)
-// cmd /c strips the outer quotes of a command line that starts with a quote, so wrap it once more.
 FILE *openProcessPipe(const std::string &command) {
     return _popen(("\"" + command + " 2>&1\"").c_str(), "rb");
 }
@@ -561,7 +553,6 @@ std::string resolveProfileFilePath(const std::string &value, const std::string &
             if (!resolved.empty())
                 return resolved;
         } catch (const std::exception &) {
-            // The explicitly supplied path can still be diagnosed without a profiles directory.
         }
     }
 
@@ -748,9 +739,6 @@ std::vector<std::string> normalizeOptionSpellings(const std::vector<std::string>
     normalized.reserve(args.size() + 4);
     for (size_t i = 0; i < args.size(); ++i) {
         std::string arg = args[i];
-        // Option values are not option names: the value after --view ("-vta -vd 0 1 0 ...") and any
-        // token with whitespace are passed on unchanged (they were rewritten to "--vta ...", which
-        // broke the VIEW header that convertprojection writes).
         if ((!normalized.empty() && normalized.back() == "--view") || arg.find_first_of(" \t") != std::string::npos) {
             normalized.push_back(arg);
             continue;
@@ -911,7 +899,6 @@ std::vector<std::string> expandPrintfPattern(const std::string &pattern) {
 }
 
 #if defined(_WIN32)
-// fnmatch-style match of * and ? (case-insensitive, as Windows file names are).
 bool wildcardMatch(const std::string &pattern, const std::string &name) {
     size_t p = 0, n = 0, star = std::string::npos, mark = 0;
     const auto same = [](char a, char b) {
@@ -938,8 +925,6 @@ bool wildcardMatch(const std::string &pattern, const std::string &name) {
 #endif
 
 std::vector<std::string> expandInputArg(const std::string &arg) {
-    // A name that exists is used as it is, like a shell does: folder names such as "Sun 100%" or
-    // "Shoot [A]" are not patterns. Only names with one %d-style conversion are frame-number patterns.
     if (fileExists(arg))
         return std::vector<std::string>(1, arg);
 
@@ -951,7 +936,6 @@ std::vector<std::string> expandInputArg(const std::string &arg) {
 
 #if defined(_WIN32)
     if (hasWildcard(arg)) {
-        // No glob() on Windows: match * and ? in the file-name part, sorted like glob().
         const fs::path pattern(arg);
         const fs::path directory = pattern.has_parent_path() ? pattern.parent_path() : fs::path(".");
         const std::string namePattern = pattern.filename().string();
@@ -1389,9 +1373,6 @@ HdrImage rotateHdrImageTopDown(const HdrImage &image, double angleDegrees) {
             const double outputX = static_cast<double>(x) - centerX;
             const double outputY = static_cast<double>(y) - centerY;
 
-            // Inverse-map the output pixel into the top-down input image. In
-            // image coordinates (Y points down), positive angles remain
-            // counter-clockwise and negative angles rotate clockwise.
             const double sourceX = cosine * outputX - sine * outputY + centerX;
             const double sourceY = sine * outputX + cosine * outputY + centerY;
             if (sourceX < 0.0 || sourceY < 0.0 ||
@@ -1962,9 +1943,6 @@ std::string buildHdrCropCommandLine(const GlobalOptions &global, const HdrCropOp
 std::vector<std::string> buildHdrCropHeaderLines(const HdrImage &source, const HdrCropOptions &opts,
         const std::string &commandLine) {
     std::vector<std::string> lines = headerLinesForWrite(source);
-    // The source VIEW describes the whole picture. The crop gets its own view (same viewpoint,
-    // smaller view size, position in -vs/-vl), or none when that cannot be given, as Radiance
-    // pcompos leaves no active view. The source view is kept under another name.
     const RadianceCropView cropView = radianceCropView(source, opts.crop[0], opts.crop[1], opts.crop[2], opts.crop[3]);
     lines.erase(std::remove_if(lines.begin(), lines.end(), [](const std::string &line) {
         return headerKeyLower(line) == "view";
@@ -1976,7 +1954,6 @@ std::vector<std::string> buildHdrCropHeaderLines(const HdrImage &source, const H
     lines.push_back("MERGEHDR_CROP_SOURCE= " + fs::path(opts.inputPath).filename().string());
     lines.push_back("MERGEHDR_CROP_SOURCE_SIZE= " + std::to_string(source.width) + " " + std::to_string(source.height));
     if (cropView.sourceHasView) {
-        // The view of the uncropped picture: a crop of a crop keeps the first one.
         const bool haveSourceView = std::any_of(lines.begin(), lines.end(), [](const std::string &line) {
             return headerKeyLower(line) == "mergehdr_crop_source_view_options";
         });
@@ -2230,7 +2207,6 @@ std::vector<std::string> buildHeaderLines(const GlobalOptions &global, const Run
     lines.push_back("HDR_SEQUENCE_COUNT= " + std::to_string(frames.size()));
 
     if (colorHeaders && !colorHeaders->raw) {
-        // cam2rgb already holds cscale (buildColorHeaders), so it is not applied again (#19).
         double calcfac = 0.0;
         for (int idx = 0; idx < 3; ++idx)
             calcfac += colorHeaders->luminanceRgb[idx] * colorHeaders->cam2rgb.row(idx).sum();
@@ -2334,7 +2310,6 @@ std::string buildCommandLine(const GlobalOptions &global, const RunOptions &opts
     return joinStrings(parts, " ");
 }
 
-// "shutterspeed" (default) or "exposuretime"; "shutter" and "exposure" are accepted as well
 std::string canonicalExifTime(const std::string &value) {
     const std::string v = lowerCopy(trimCopy(value));
     if (v.empty() || v == "shutter" || v == "shutterspeed" || v == "shutterspeedvalue")
@@ -2362,7 +2337,6 @@ std::string canonicalJpegLimits(const std::string &value) {
     throw std::runtime_error("jpeg_limits expects 'clip' or 'hdrgen', got '" + value + "'.");
 }
 
-/// mergehdrcore arguments for the JPEG options and the EXIF time (also used for RAW frames)
 std::vector<std::string> jpegCoreArguments(const RunOptions &opts, bool jpegInput) {
     std::vector<std::string> args;
     if (canonicalExifTime(opts.exifTime) == "exposuretime") {
@@ -2946,11 +2920,6 @@ bool extractLooksLikeTechnoteamOrLmk(const HdrImage &image) {
            extractHeaderContainsInsensitive(image, "camera=tt");
 }
 
-// A Radiance RGBE picture, as glareeval's headerDeclaresRadianceRgbe(): a FORMAT header whose value is
-// 32-bit_rle_rgbe (case-insensitive), or no FORMAT line at all in a file whose magic line is
-// "#?RADIANCE". (The previous test searched headerLines for "format=32-bit_rle_rgbe" / "#?radiance",
-// which never matched: readRadianceHDR() stores "FORMAT= 32-bit_rle_rgbe" and keeps the magic line
-// out of headerLines, so plain RGBE pictures were refused by shadowband.)
 bool extractHeaderDeclaresRadianceRgbe(const HdrImage &image) {
     bool sawFormat = false;
     for (const auto &entry : image.header) {
@@ -3261,7 +3230,6 @@ ExtractViewBasis extractResolveViewBasis(const HdrImage &image) {
 
 ExtractProjectionMetadata extractDetectProjection(const HdrImage &image) {
     ExtractProjectionMetadata meta;
-    // A crop made by hdrcrop gives the view of the whole picture; it need not be square.
     std::map<std::string, std::string>::const_iterator sourceViewIt = image.header.find("MERGEHDR_CROP_SOURCE_VIEW_OPTIONS");
     if (image.width != image.height && sourceViewIt == image.header.end())
         return meta;
@@ -3298,9 +3266,6 @@ ExtractProjectionMetadata extractDetectProjection(const HdrImage &image) {
 }
 
 ExtractLuminanceInfo extractResolveLuminanceInfo(const HdrImage &image) {
-    // The rule Glare, Blur and the app's Statistics use (glareeval, hdrimage.h): left-justified
-    // EXPOSURE lines only (#132), the colour keys of the nearest header, the plain Radiance RGB
-    // fallback (#131) and values marked as cd/m².
     const HdrLuminanceEvaluator evaluator = resolveHdrLuminanceEvaluator(image);
     ExtractLuminanceInfo info;
     info.exposureScale = evaluator.exposureScale;
@@ -3334,7 +3299,6 @@ ExtractGeometrySample extractGeometryAt(size_t width, size_t height, int x, int 
     // picture top-down, so rows here count down).
     const double nx = (static_cast<double>(x) + 0.5) / static_cast<double>(width) - 0.5 + projection.horizontalShift;
     const double ny = (static_cast<double>(y) + 0.5) / static_cast<double>(height) - 0.5 - projection.verticalShift;
-    // Radius in the frame of the whole picture, whose circle has radius 0.5.
     const double cx = nx * projection.horizontalViewDegrees / projection.circleHorizontalDegrees;
     const double cy = ny * projection.verticalViewDegrees / projection.circleVerticalDegrees;
     const double radius = std::sqrt(cx * cx + cy * cy);
@@ -3575,7 +3539,7 @@ void extractWriteSectionData(const std::vector<ExtractPixelSample> &samples, con
         minY = std::min(minY, samples[i].y);
     }
     for (size_t i = 0; i < samples.size(); ++i) {
-        // -vr/-hr: pixels outside the 180-degree circle have no solid angle and are left out (#24).
+        // -vr/-hr: pixels outside the 180-degree circle have no solid angle and are left out.
         if (opts.insideCircleOnly && !(samples[i].omega > 0.0))
             continue;
         const size_t index = opts.mode == ExtractOptions::AverageOfRows
@@ -3698,8 +3662,6 @@ std::vector<float> parseOptionalFloatValues(const std::string &text) {
 
 std::vector<float> resolveXYZCamValues(const RunOptions &opts, const std::vector<FrameInfo> &frames) {
     if (!opts.xyzcamText.empty()) {
-        // mergehdrcore refuses anything but 9 values; checked here as well, so that makelist does
-        // not print headers made with an identity matrix (#23).
         std::vector<float> values = parseFloatList(opts.xyzcamText);
         if (values.size() != 9)
             throw std::runtime_error("xyzcam expects 9 values (a 3 x 3 matrix), got " + std::to_string(values.size()) + ".");
@@ -3721,7 +3683,6 @@ std::vector<float> resolveXYZCamValues(const RunOptions &opts, const std::vector
     return values;
 }
 
-// JPEG frames are in sRGB primaries with a D65 white, unless a matrix fitted to them is given
 std::vector<float> jpegXYZCamValues(const RunOptions &opts) {
     if (!opts.xyzcamText.empty())
         return resolveXYZCamValues(opts, std::vector<FrameInfo>());
@@ -3771,8 +3732,6 @@ ResolvedRawLevels resolveRawLevels(bool blackOverride, int blacklevel,
         levels.headerWhitepoint = rawLevels.whitepoint;
     }
 
-    // An explicit (profile) black is subtracted from every frame as a fixed value;
-    // LibRaw's own per-frame black is then only checked, not used.
     levels.coreBlacklevel = blackOverride ? levels.headerBlacklevel : -1;
     if (levels.headerBlacklevel >= 0 && levels.headerWhitepoint >= 0)
         levels.coreWhitepoint = levels.headerBlacklevel + levels.headerWhitepoint;
@@ -3910,8 +3869,6 @@ void finalizeOptionFlags(RunOptions &opts) {
         opts.fisheye = false;
     }
     if (opts.hdrgenPreset) {
-        // -hdrgen: JPEG frames as hdrgen -a merges them (alignment off). An option given on the
-        // command line still wins, and a response file from the profile is kept, like hdrgen's -r file.
         if (!opts.responseOverride && opts.responsePath.empty())
             opts.responsePath = "fit";
         if (!opts.jpegLimitsOverride)
@@ -3925,7 +3882,7 @@ void finalizeOptionFlags(RunOptions &opts) {
         if (!opts.jpegDecodeOverride)
             opts.jpegDecode = "hdrgen";
         if (!opts.correctOverride)
-            opts.correct = false;   // hdrgen takes the EXIF exposure time and f-number as they are
+            opts.correct = false;
     }
     if (!opts.xyzcamText.empty())
         opts.xyzcamOverride = true;
@@ -4272,7 +4229,7 @@ RunOptions parseRunOptions(const std::vector<std::string> &args) {
 
 // The vignetting table and the dual-fisheye VIEW put 90 degrees at half the image width (as
 // pylinearhdr does), while the calibrated fisheye remap puts it at projection_target_radius. The
-// shipped profiles use half the crop, so this only warns when a profile differs (#16, #18).
+// shipped profiles use half the crop, so this only warns when a profile differs.
 void warnIfTargetRadiusIsNotHalfCrop(double targetRadius, int cropWidth) {
     const double halfCrop = 0.5 * static_cast<double>(cropWidth);
     if (std::fabs(targetRadius - halfCrop) <= 0.5)
@@ -4285,7 +4242,6 @@ void warnIfTargetRadiusIsNotHalfCrop(double targetRadius, int cropWidth) {
 void validateRunOptions(const RunOptions &opts) {
     if (opts.inputs.empty())
         throw std::runtime_error("No input files were given.");
-    // A crop from the profile is not marked as an override but is used the same way (#22, #30).
     if ((opts.cropOverride || !opts.crop.empty()) && opts.crop.size() != 4)
         throw std::runtime_error("Crop expects four integers: left top width height.");
     std::string demosaic = canonicalDemosaic(opts.demosaic);
@@ -5137,9 +5093,6 @@ HdrProjectOptions parseHdrProjectOptions(const std::vector<std::string> &args) {
 }
 
 EvalGlareCliOptions parseEvalGlareOptions(const std::vector<std::string> &args) {
-    // Thin wrapper: the argument loop (original evalglare semantics plus the port-only long
-    // options) lives in glareeval.cpp (parseEvalGlareArguments) so it can be built and tested
-    // without boost.
     EvalGlareCliOptions opts;
     opts.parsed = parseEvalGlareArguments(args);
     opts.help = opts.parsed.showHelp;
@@ -5623,8 +5576,6 @@ void validateHdrProjectOptions(const HdrProjectOptions &opts) {
 }
 
 void validateEvalGlareOptions(const EvalGlareOptions &opts) {
-    // Only checks the original evalglare does not need to make (port restrictions); everything
-    // else is handled by the engine with the original's messages.
     if (opts.inputPath.empty())
         throw std::runtime_error("evalglare expects one input HDR.");
     if (opts.inputPath != "-" && !fileExists(opts.inputPath))
@@ -5941,9 +5892,6 @@ int printShutterCalibration(const GlobalOptions &global, const ShutterOptions &o
     std::string configPath = configPathFromGlobal(global);
     ConfigValues cfg = loadConfigValues(configPath);
     ShutterOptions resolved = opts;
-    // As in pylinearhdr's `shutter`, the frames are sampled with the nominal (1/3-stop) shutter times:
-    // a profile's shutterc is not applied, otherwise the fit finds only what that correction leaves
-    // and prints it as the new shutterc. A -shutterc given on the command line is still used.
     const bool explicitShutterc = resolved.common.shuttercOverride;
     applyCalibrationDefaults(resolved.common, cfg);
     if (!explicitShutterc) {
@@ -6252,7 +6200,6 @@ fs::path viewVosPythonPath(const fs::path &runtimeRoot) {
             "HDRSPACE_DA3_PYTHON does not point to a file: " + candidate.string());
     }
 #if defined(_WIN32)
-    // A Windows virtual environment keeps its interpreter in Scripts\\python.exe (#29).
     const fs::path candidate = runtimeRoot / ".venv" / "Scripts" / "python.exe";
     if (isRegularFilePath(candidate))
         return fs::absolute(candidate).lexically_normal();
@@ -6437,7 +6384,6 @@ int printViewVisibility(const ViewVisibilityCliOptions &opts) {
         std::cout << "visibility\t" << result.visibilityRatio << "\n";
         std::cout << "quality\t" << result.qualityScore << "\n";
         std::cout << "output\t" << resolved.outputPath << "\n";
-        // Printed only with the options that produce them, so that the default output is unchanged.
         if (result.pixelsPerDegreeFromView) {
             std::cout << "ppd\t" << result.pixelsPerDegree << "\n";
             std::cout << "ppd_radial\t" << result.viewPpdRadial << "\n";
@@ -6453,8 +6399,6 @@ int printViewVisibility(const ViewVisibilityCliOptions &opts) {
                           << cvvdpContrastRetention(colour.testResponse[c], colour.referenceResponse[c]) << "\n";
             std::cout << "color_visibility\t" << colour.colourVisibilityRatio << "\n";
             std::cout << "color_output\t" << colourOutputPath << "\n";
-            // One line per detail band: frequency, detail size (half a period), and per channel the
-            // band's share of the reference response inside the mask and the retention in the band.
             std::cout << "detail_band_columns\tcpd\tdetail_deg\tshare_a\tretention_a\tshare_rg\tretention_rg\tshare_yv\tretention_yv\n";
             for (const CvvdpViewBand &band : colour.bands) {
                 if (band.baseBand)
@@ -6469,7 +6413,6 @@ int printViewVisibility(const ViewVisibilityCliOptions &opts) {
                 }
                 std::cout << "\n";
             }
-            // ColorVideoVDP's quality per band and channel (its distogram), whole picture; base band last.
             std::cout << std::setprecision(12) << "cvvdp_band_columns\tcpd\tq_a\tq_rg\tq_yv\n";
             for (const CvvdpViewBand &band : colour.bands)
                 std::cout << "cvvdp_band\t" << band.frequencyCpd << "\t" << band.qualityPerChannel[0] << "\t"
@@ -6540,9 +6483,6 @@ std::string ensureShadowbandHdrInput(const ShadowbandCliOptions &opts, const std
 
     const GlobalOptions global = shadowbandGlobalFromConfigSpec(cfgSpec);
 
-    // As in pylinearhdr shadowband, H/V/ND are merged as plain equisolid fisheye pictures and the
-    // single equisolid -> equidistant reprojection happens later, after the H/V alignment and the
-    // margin crop. A profile's fisheye = True is therefore not applied in this pre-merge.
     RunOptions profileOpts;
     applyConfigDefaults(profileOpts, loadConfigValues(configPathFromGlobal(global)));
     if (profileOpts.dualFisheye || !profileOpts.singleFisheyeProjection.empty())
@@ -6551,10 +6491,6 @@ std::string ensureShadowbandHdrInput(const ShadowbandCliOptions &opts, const std
     runOpts.fisheyeOverride = true;
     runOpts.fisheye = false;
 
-    // pylinearhdr expects every input to extend --margin pixels beyond the 180-degree circle (its
-    // shadowband configs carried that larger crop). The profile crop is the 180-degree square of a
-    // normal merge, so it is enlarged by the margin on every side; shadowband crops the margin again
-    // after the alignment, which leaves exactly the profile's 180-degree square.
     const int margin = std::max(0, opts.analysis.margin);
     if (margin > 0 && (opts.analysis.align || opts.analysis.fisheye) && profileOpts.crop.size() == 4) {
         std::vector<int> crop = profileOpts.crop;
@@ -6576,8 +6512,6 @@ std::string ensureShadowbandHdrInput(const ShadowbandCliOptions &opts, const std
     return runOpts.outputPath;
 }
 
-// True when the picture's own (column-0) header says it is already an equidistant (-vta) fisheye,
-// i.e. mergehdr reprojected it during the merge.
 bool shadowbandInputIsEquidistant(const HdrImage &image) {
     for (const std::string &line : image.rawHeaderLines) {
         if (line.rfind("MERGEHDR_PROJECTION=", 0) == 0) {
@@ -6620,8 +6554,6 @@ int printShadowband(const ShadowbandCliOptions &opts) {
     HdrImage vertical = readRadianceHDRTopDown(resolved.verticalPath);
     HdrImage noShadow = readRadianceHDRTopDown(resolved.noShadowPath);
 
-    // As pylinearhdr reads them (raytools hdr2carray: pvalue -o), the pixel values are divided by
-    // the inputs' EXPOSURE, and the inputs' EXPOSURE lines are not copied into the output header.
     std::vector<std::string> inputExposureNotes;
     {
         const double hExposure = hdrExposureProduct(horizontal);
@@ -6645,9 +6577,6 @@ int printShadowband(const ShadowbandCliOptions &opts) {
         }
     }
 
-    // pylinearhdr shadowband expects equisolid inputs with a margin beyond 180 degrees. HDRs that
-    // mergehdr already reprojected (VIEW= -vta) are exactly 180 degrees and equidistant, so a second
-    // reprojection or a margin crop would distort their angles: both steps are skipped for them.
     std::vector<std::string> inputProjectionNotes;
     {
         const bool hEq = shadowbandInputIsEquidistant(horizontal);
@@ -6825,7 +6754,6 @@ int runMerge(const GlobalOptions &global, const RunOptions &opts) {
     validateRunOptions(resolved);
 
     std::vector<std::string> expanded = expandInputs(resolved.inputs);
-    // JPEG brackets: already demosaiced frames in sRGB primaries, linearized with a camera response
     const bool jpegInput = !expanded.empty() &&
         std::all_of(expanded.begin(), expanded.end(), [](const std::string &path) { return isRgb8Path(path); });
     if (!jpegInput && std::any_of(expanded.begin(), expanded.end(), [](const std::string &path) { return isRgb8Path(path); }))
@@ -6839,7 +6767,6 @@ int runMerge(const GlobalOptions &global, const RunOptions &opts) {
             resolved.responsePath = resolveProfileFilePath(resolved.responsePath, configPath, "Camera response file");
         canonicalJpegLimits(resolved.jpegLimits);
         canonicalJpegDecode(resolved.jpegDecode);
-        // A profile's xyzcam is a RAW camera matrix; JPEG frames are in sRGB primaries
         if (!opts.xyzcamOverride && !resolved.xyzcamText.empty()) {
             std::cerr << "Note: the profile's xyzcam is a RAW camera matrix, so the JPEG frames use the sRGB primaries instead."
                       << std::endl;
@@ -7045,14 +6972,11 @@ int runMerge(const GlobalOptions &global, const RunOptions &opts) {
                 std::cerr << line << std::endl;
         }
     } else {
-        // RAW level warnings (fixed black/white vs LibRaw) are always shown.
         for (const std::string &line : captured)
             if (boost::starts_with(line, "WARNING: "))
                 std::cerr << line << std::endl;
-        // JPEG frames: what hdrgen's steps found (the fitted response and its warnings, the
-        // adjusted exposures, the cleaned pixels)
         if (jpegInput) {
-            std::vector<std::pair<std::string, int>> shown;   // a repeated line once, with its count
+            std::vector<std::pair<std::string, int>> shown;
             for (const std::string &line : captured)
                 if (boost::starts_with(line, "Warning: ") || boost::starts_with(line, "Camera response ") ||
                     boost::starts_with(line, "Exposure adjustments") || boost::starts_with(line, "Cleaned ") ||
@@ -7183,11 +7107,10 @@ int runMerge(const GlobalOptions &global, const RunOptions &opts) {
     return 0;
 }
 
-} // namespace
+}
 
 int main(int argc, char **argv) {
 #if defined(_WIN32)
-    // HDR output can go to stdout; keep it binary (no CR/LF translation).
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
     try {
@@ -7250,8 +7173,6 @@ int main(int argc, char **argv) {
         }
 
         if (command == "evalglare") {
-            // evalglare has its own Radiance-style single-letter options (-p, -c, -v ...); only the
-            // arguments before the command are global options.
             globalArgs.assign(args.begin(), args.begin() + static_cast<std::ptrdiff_t>(commandIndex));
         }
 

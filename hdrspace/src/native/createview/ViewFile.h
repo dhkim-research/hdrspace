@@ -1,7 +1,5 @@
 #pragma once
 
-// Reading Radiance views (.vf, rvu text) for Create View and writing view options for the renderer.
-
 #include "Types.h"
 
 namespace hdrspace::createview {
@@ -16,4 +14,4 @@ bool parseCreateViewRenderResolution(const std::string& text, int& value);
 
 std::string buildCreateViewRenderViewArgs(const CreateViewViewInfo& viewInfo);
 
-} // namespace hdrspace::createview
+}

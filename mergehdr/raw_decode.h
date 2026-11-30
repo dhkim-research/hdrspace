@@ -1,9 +1,5 @@
 #pragma once
 
-// Decode one RAW frame into a flat Bayer mosaic with LibRaw (no demosaicing, no
-// LibRaw post-processing). Kept free of Boost/Exiv2 so that the decode can be
-// tested on its own (tools/compare_rawconvert_levels.cpp).
-
 #include "camera_detect.h"
 
 #include <algorithm>
@@ -17,10 +13,10 @@
 struct DecodedRawFrame {
     size_t width = 0;
     size_t height = 0;
-    int blacklevel = 0;      // scalar black baseline stored in the mosaic
-    int whitepoint = 0;      // absolute full-scale white on the same encoding
-    int decoderBlack = 0;    // LibRaw's own black (scalar + mean channel correction), for checks only
-    int decoderWhite = 0;    // LibRaw's own absolute white (color.maximum before black subtraction)
+    int blacklevel = 0;
+    int whitepoint = 0;
+    int decoderBlack = 0;
+    int decoderWhite = 0;
     int filter = 0;
     std::unique_ptr<uint16_t[]> image;
 };
@@ -36,15 +32,6 @@ inline int bayerFilterPattern(LibRaw &raw, int top, int left) {
     return filter;
 }
 
-/**
- * fixedBlack < 0: LibRaw subtracts its own black for this frame (scalar, channel and
- *   repeated BlackLevel tables).
- * fixedBlack >= 0: the black is fixed through LibRaw params.user_black: the scalar black
- *   becomes fixedBlack, LibRaw keeps its per-channel residual and drops the repeated
- *   table (LibRaw adjust_bl, subtract_black).
- * The black-subtracted signal is stored with the scalar baseline added back, so the
- * merge can keep normalising (value - black) / (white - black).
- */
 inline DecodedRawFrame decodeWithLibRaw(const std::string &filename, int fixedBlack = -1) {
     auto fail = [&](const std::string &what) {
         return std::runtime_error("\"" + filename + "\": " + what);
@@ -95,14 +82,12 @@ inline DecodedRawFrame decodeWithLibRaw(const std::string &filename, int fixedBl
     if (normalizedWidth != width || normalizedHeight != height || !raw.imgdata.image)
         throw fail("LibRaw black-normalized image geometry changed unexpectedly");
 
-    // After subtract_black() color.maximum is the range above the subtracted black.
     const int usableWhitepoint = raw.imgdata.color.maximum
         ? static_cast<int>(raw.imgdata.color.maximum)
         : std::max(1, sourceWhitepoint - blacklevel);
     const int whitepoint = std::min(65535, blacklevel + usableWhitepoint);
     std::unique_ptr<uint16_t[]> image(new uint16_t[width * height]);
 
-    // raw2image() lays the flat Bayer signal into the channel selected by fcol().
     for (size_t y = 0; y < height; ++y) {
         for (size_t x = 0; x < width; ++x) {
             const int channel = raw.fcol(static_cast<int>(y), static_cast<int>(x));

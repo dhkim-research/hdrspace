@@ -357,7 +357,6 @@ CreateViewWindowFovInfo computeCreateViewWindowFov(const CreateViewRoomInfo& roo
             continue;
         }
         {
-            // Frames and shades are left out, as in the window-mask render.
             std::string materialType;
             if (const auto materialIt = roomInfo.materials.find(surface.modifier); materialIt != roomInfo.materials.end()) {
                 materialType = materialIt->second.type;
@@ -506,7 +505,6 @@ bool createViewContainsAnyToken(const std::string& lowerText, std::initializer_l
 
 namespace {
 
-// "pane" or "panes", but not "panel" (wall_panel and ceiling_panel were taken for glazing)
 bool createViewNameHasPane(const std::string& lowerText) {
     for (size_t pos = lowerText.find("pane"); pos != std::string::npos; pos = lowerText.find("pane", pos + 1)) {
         const size_t after = pos + 4;
@@ -517,7 +515,7 @@ bool createViewNameHasPane(const std::string& lowerText) {
     return false;
 }
 
-} // namespace
+}
 
 bool createViewNameLooksGlazing(const std::string& lowerText) {
     return createViewContainsAnyToken(lowerText, {"window", "glass", "glaz", "skylight"}) || createViewNameHasPane(lowerText);
@@ -706,4 +704,4 @@ std::array<double, 3> createViewDirectionFromAzimuthElevation(
     return createViewVec3Normalize(direction, forward);
 }
 
-} // namespace hdrspace::createview
+}

@@ -15,18 +15,8 @@ TEXT_RTOL = 1e-5
 TEXT_ATOL = 1e-9
 MAX_PIXEL_FRACTION = 1e-3    # at most 0.1 % of the pixels may differ by more than one step
 
-# Reported, but not counted as a failure. evalglare takes a glare source's direction from its
-# centroid truncated to a whole pixel; after pixels are split off, a one-pixel source can sit
-# exactly on a pixel boundary, and a rounding difference of ~1e-12 between compilers moves it
-# to the neighbouring pixel (0.35 degrees at 512 px). The original evalglare has the same
-# property, so the code is left as it is; evalglare_summary.txt (the totals) must still match.
 INFORMATIONAL = {'evalglare_d.txt'}
 
-# --demosaic: RAW merges. AHD and DHT choose an interpolation direction per pixel by comparing
-# floating-point gradients; last-bit differences between compilers and CPUs (for example fused
-# multiply-add on Apple arm64) flip some of these choices, mostly at edges, so single pixels
-# differ by a few percent while the light in any area is the same. These files are checked on luminance: the image mean, and
-# the means of 32x32-pixel blocks.
 DEMOSAIC_MEAN_RTOL = 1e-5
 DEMOSAIC_BLOCK_P99 = 2e-3
 DEMOSAIC_BLOCK_MAX = 2e-2

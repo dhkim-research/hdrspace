@@ -54,8 +54,6 @@
 
 #include <jpeglib.h>
 
-// The solver and the merge repeat hdrgen's float arithmetic step by step; fused multiply-add would
-// round differently from hdrgen's x86_64 build
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #elif defined(_MSC_VER)
@@ -64,13 +62,13 @@
 
 namespace {
 
-const int kNoiseCodes = 30;          // hdrgen P_MAXNOISE: weights fall off below this code
-const int kLinearToe = 19;           // hdrgen P_LINRESP: the response is linear below this code
-const int kSafeMax = 232;            // hdrgen P_SAFEMAX
-const float kMinSlope = 0.2f;        // hdrgen minderi
-const float kChannelFloor = 0.05f;   // hdrgen: no channel weighs less than 5 % of the largest
-const int kClipMargin = 2;           // codes below the clip level that already count as clipped
-const int kClipRadius = 2;           // a clipped pixel also removes its 5 x 5 neighbourhood
+const int kNoiseCodes = 30;
+const int kLinearToe = 19;
+const int kSafeMax = 232;
+const float kMinSlope = 0.2f;
+const float kChannelFloor = 0.05f;
+const int kClipMargin = 2;
+const int kClipRadius = 2;
 
 struct JpegErrorManager {
     jpeg_error_mgr pub;
@@ -89,8 +87,6 @@ struct Rgb8Image {
     std::vector<uint8_t> data;
 };
 
-/// Read an uncompressed 8-bit RGB TIFF (as dcraw -T writes it). hdrgen reads TIFF through libtiff
-/// and uses the 8-bit values as they are; no noise is added, unlike its JPEG decoding.
 Rgb8Image readTiffRgb(const std::string &path) {
     std::ifstream in(path, std::ios::binary);
     if (!in)
@@ -115,7 +111,6 @@ Rgb8Image readTiffRgb(const std::string &path) {
         fail("not a classic TIFF file (BigTIFF is not read).");
     const size_t ifd = u32(4);
     const uint32_t entries = u16(ifd);
-    // One IFD entry: tag, type (1 BYTE, 3 SHORT, 4 LONG), count, then the values or their offset
     auto values = [&](size_t e) {
         const uint32_t type = u16(e + 2), count = u32(e + 4);
         const size_t size = type == 1 ? 1 : type == 3 ? 2 : type == 4 ? 4 : 0;
@@ -177,8 +172,6 @@ Rgb8Image readTiffRgb(const std::string &path) {
     return image;
 }
 
-/// Decode a JPEG file into 8-bit RGB; with noise, through hdrgen's noise-adding inverse DCT.
-/// TIFF frames are read as they are.
 Rgb8Image readJpegRgb(const std::string &path, HdrgenRandom *noise = nullptr) {
     if (isTiffPath(path))
         return readTiffRgb(path);
@@ -186,7 +179,6 @@ Rgb8Image readJpegRgb(const std::string &path, HdrgenRandom *noise = nullptr) {
     if (!file)
         throw std::runtime_error("\"" + path + "\": could not open the JPEG file.");
 
-    // Created before setjmp; afterwards only the image it points to changes
     std::unique_ptr<Rgb8Image> holder(new Rgb8Image());
     Rgb8Image *const image = holder.get();
     HdrgenJpegIdct hdrgenIdct;
@@ -204,7 +196,7 @@ Rgb8Image readJpegRgb(const std::string &path, HdrgenRandom *noise = nullptr) {
     jpeg_stdio_src(&cinfo, file);
     jpeg_read_header(&cinfo, TRUE);
     cinfo.out_color_space = JCS_RGB;
-    cinfo.dct_method = JDCT_FLOAT;   // as hdrgen (panlib readjpeg.cpp), so both decode the same pixel values
+    cinfo.dct_method = JDCT_FLOAT;
     jpeg_start_decompress(&cinfo);
     if (noise) {
         hdrgenIdct.rng = noise;
@@ -243,7 +235,6 @@ void cropRgb(Rgb8Image &image, const std::vector<int> &crop, const std::string &
     image.height = h;
 }
 
-/// hdrgen PbyteVal: code value v in [0, 256) as a fraction
 inline double byteValue(int v) {
     return (v + 0.5) / 256.0;
 }
@@ -266,7 +257,6 @@ double evalSlope(const JpegResponse &r, int c, double x) {
     return value;
 }
 
-/// Response and slope for the 256 code values of one channel (as hdrgen GetResponse)
 void responseTables(const JpegResponse &r, int c, float resp[256], float slope[256]) {
     if (r.srgb) {
         for (int v = 0; v < 256; ++v) {
@@ -275,7 +265,6 @@ void responseTables(const JpegResponse &r, int c, float resp[256], float slope[2
             slope[v] = (float) (x <= 0.04045 ? 1.0 / 12.92 : 2.4 / 1.055 * std::pow((x + 0.055) / 1.055, 1.4));
         }
     } else {
-        // The polynomial down to code 19, or to where it stops being positive and rising; linear below
         int toe = 256;
         while (toe > kLinearToe) {
             --toe;
@@ -304,7 +293,6 @@ struct FrameRange {
     int minv[3], maxv[3];
 };
 
-/// hdrgen PHDExposure::ComputeUsability: the usable code range of each channel from its histogram
 FrameRange usableRange(const std::array<std::array<size_t, 256>, 3> &hist, size_t pixels) {
     FrameRange range;
     for (int j = 0; j < 3; ++j) {
@@ -336,7 +324,6 @@ FrameRange usableRange(const std::array<std::array<size_t, 256>, 3> &hist, size_
     return range;
 }
 
-/// Mark pixels where any channel reaches its limit, grown by kClipRadius in both directions
 std::vector<uint8_t> clippedNeighbourhood(const Rgb8Image &image, const int limit[3]) {
     const int w = image.width, h = image.height;
     std::vector<uint8_t> mask((size_t) w * h, 0), tmp((size_t) w * h, 0);
@@ -369,16 +356,12 @@ std::vector<uint8_t> clippedNeighbourhood(const Rgb8Image &image, const int limi
     return mask;
 }
 
-
-// ---- hdrgen's response and exposure solver (panlib phdrimg.cpp: Add2Patches, FindPoly,
-// FindExposures, FindSoln, CompErr, Compute) ----
-
-const int kPatchTarget = 50;                 // P_PTARGET
-const int kMaxPatches = 8 * kPatchTarget;    // P_MAXPATCH
-const int kPatchWidth = 12;                  // P_PWIDTH
-const double kPatchVariance = 0.5;           // P_PVARIANCE
-const double kMaxSolveError = 0.3;           // P_MAXERR
-const int kMaxPolyDegree = 5;                // P_MAXEXP
+const int kPatchTarget = 50;
+const int kMaxPatches = 8 * kPatchTarget;
+const int kPatchWidth = 12;
+const double kPatchVariance = 0.5;
+const double kMaxSolveError = 0.3;
+const int kMaxPolyDegree = 5;
 const double kLumCoef[3] = { .256, .678, .066 };
 
 inline int rgbBright(const uint8_t rgb[3]) {
@@ -393,11 +376,10 @@ inline bool patchOverlap(const PatchRect &a, const PatchRect &b) {
     return !(a.xright <= b.xleft || a.ybottom <= b.ytop || b.xright <= a.xleft || b.ybottom <= a.ytop);
 }
 
-/// Patch averages of every frame (hdrgen PPatchSet); exposure index = rank (longest first)
 struct PatchSet {
     std::vector<PatchRect> pos;
-    std::vector<std::vector<std::array<uint8_t, 3>>> avg;   // [patch][exposure]
-    std::vector<std::vector<uint8_t>> valid;                 // [patch][exposure]
+    std::vector<std::vector<std::array<uint8_t, 3>>> avg;
+    std::vector<std::vector<uint8_t>> valid;
     int nexp = 0;
     int count() const { return (int) pos.size(); }
 };
@@ -425,7 +407,6 @@ bool samePoly(const Polynomial &p1, const Polynomial &p2, double eps = .005) {
     return true;
 }
 
-/// Gauss-Jordan elimination with partial pivoting (panlib gaussjord.h)
 bool solveLinear(int dim, const double *a, const double *b, double *x) {
     const int n1 = dim + 1;
     if (dim <= 0)
@@ -471,7 +452,6 @@ public:
                    const std::vector<double> &aperture, HdrgenRandom &rng)
         : stonits_(stonits), exptime_(exptime), aperture_(aperture), n_((int) stonits.size()), rng_(&rng) {}
 
-    /// hdrgen PHDExposure::Add2Patches for the next (shorter) frame
     void addFrame(const Rgb8Image &image, const std::vector<uint8_t> &usable, const FrameRange &range) {
         int nappended = 0, lightlvl = 0;
         for (int i = 0; i < patches_.count(); i++) {
@@ -507,7 +487,6 @@ public:
 
     int patchCount() const { return patches_.count(); }
 
-    /// hdrgen Compute(): fit the polynomials of degree 1..5 and keep the best; exposures fixed or re-estimated
     bool fitResponse(bool adjustExposures, Polynomial ply[3], std::vector<float> &expadj, double &bestErr, int &bestDegree) {
         bestErr = 1.0;
         bestDegree = 0;
@@ -534,7 +513,6 @@ public:
         return found && bestErr <= kMaxSolveError;
     }
 
-    /// hdrgen FindExposures() with a known response
     void findExposures(const std::function<double(int, int)> &resp, std::vector<float> &expadj) const {
         std::vector<float> erat(n_, 1.0f);
         int q0 = 0;
@@ -556,7 +534,7 @@ public:
                 erat[q1] = expadj[q0] * stonits_[q0] / (expadj[q1] * stonits_[q1]);
         }
         for (int q1 = 1; q1 < n_; q1++) {
-            const double maxadj = maxExpAdj(q1, q0);   // as hdrgen: q0 is updated only afterwards
+            const double maxadj = maxExpAdj(q1, q0);
             q0 = q1 - 1;
             expadj[q1] = expadj[q0] * stonits_[q0] / (erat[q1] * stonits_[q1]);
             if (expadj[q1] > maxadj)
@@ -567,10 +545,10 @@ public:
     }
 
 private:
-    const std::vector<float> stonits_;   // hdrgen's sample-to-nits factors, in float as in hdrgen
+    const std::vector<float> stonits_;
     const std::vector<double> exptime_, aperture_;
     const int n_;
-    HdrgenRandom *rng_;   // hdrgen's rand() sequence: patch positions and the brightness bias
+    HdrgenRandom *rng_;
     PatchSet patches_;
 
     bool avgPatch(const Rgb8Image &image, const std::vector<uint8_t> &usable, const PatchRect &r, uint8_t rgb[3]) const {
@@ -636,7 +614,7 @@ private:
             for (int c = 0; c < 3; ++c)
                 rgb[c] = (uint8_t) ((sum[c] + area / 2) / area);
             if (rgbBright(rgb) - lvl < rng_->next() % (range.maxv[1] - lvl))
-                continue;   // bias towards brighter patches
+                continue;
             bool tooVaried = false;
             for (int c = 0; c < 3; ++c)
                 if ((double) sum2[c] / sum[c] - (double) sum[c] / area > kPatchVariance)
@@ -743,7 +721,6 @@ private:
     }
 };
 
-/// hdrgen pLinterp: replace the inner pixels of a row or column (note: steps of 1/wid)
 void linearFill(float *pp, int wid, int step, int nc) {
     const float *p0 = pp;
     const float *p1 = pp + (wid - 1) * step;
@@ -756,7 +733,6 @@ void linearFill(float *pp, int wid, int step, int nc) {
     }
 }
 
-/// hdrgen cleanBadPixels: a spike in the variance image replaces its 5 x 5 block by interpolation
 int cleanBadPixels(float *img, const std::vector<float> &variance, int w, int h) {
     const int rad = 2, wid = 2 * rad + 1;
     static const float kernel[5][5] = {
@@ -768,9 +744,7 @@ int cleanBadPixels(float *img, const std::vector<float> &variance, int w, int h)
     };
     const float threshold = 0.1f;
     std::vector<float> yv((size_t) w * h);
-    // Luminance as panlib converts hdrgen's RGB709 variance image to Y: Radiance's RGB->XYZ matrix with
-    // the von Kries adaptation from D65 to equal energy white (comprgb2xyzWBmat), in float
-    const float yr = 0x1.d2293cp-3f, yg = 0x1.6762aap-1f, yb = 0x1.205bc6p-4f;   // 0.2276177, 0.7019246, 0.0704000
+    const float yr = 0x1.d2293cp-3f, yg = 0x1.6762aap-1f, yb = 0x1.205bc6p-4f;
     for (size_t p = 0; p < yv.size(); ++p)
         yv[p] = yr * variance[3 * p] + yg * variance[3 * p + 1] + yb * variance[3 * p + 2];
     auto at = [&](int x, int y) {
@@ -803,7 +777,7 @@ int cleanBadPixels(float *img, const std::vector<float> &variance, int w, int h)
     return nBad;
 }
 
-} // namespace
+}
 
 JpegResponse loadJpegResponse(const std::string &spec) {
     JpegResponse response;
@@ -839,7 +813,7 @@ void writeJpegResponse(const JpegResponse &response, const std::string &path) {
     std::ofstream out(path.c_str(), std::ios::out | std::ios::trunc);
     if (!out)
         throw std::runtime_error("\"" + path + "\": could not write the camera response.");
-    for (int c = 0; c < 3; ++c) {   // as hdrgen: degree, then the coefficients from the highest power down
+    for (int c = 0; c < 3; ++c) {
         out << response.degree[c];
         for (int i = response.degree[c]; i >= 0; i--)
             out << ' ' << response.coef[c][i];
@@ -857,14 +831,11 @@ void ExposureSeries::mergeJpeg(const JpegResponse &responseIn, const std::vector
     if (solving && n < 2)
         throw std::runtime_error("Fitting the response or the exposures needs at least two frames.");
 
-    // Rank 0 is the longest exposure, rank n-1 the shortest (hdrgen's order)
     std::vector<size_t> rank(n);
     std::iota(rank.begin(), rank.end(), 0);
     std::stable_sort(rank.begin(), rank.end(), [&](size_t a, size_t b) {
         return exposures[a].exposure > exposures[b].exposure;
     });
-    // hdrgen's sample-to-nits factor of each frame (exif.cpp), in float as hdrgen computes it:
-    // 87 N^2 / (t ISO), from the exposure time and f-number this frame is merged with
     std::vector<float> stonits(n);
     std::vector<double> exptime(n), aperture(n);
     for (size_t r = 0; r < n; ++r) {
@@ -874,17 +845,12 @@ void ExposureSeries::mergeJpeg(const JpegResponse &responseIn, const std::vector
         const float t = exp.mergeTime > 0.0f ? exp.mergeTime : exp.exposure;
         const float fnumber = exp.mergeAperture > 0.0f ? exp.mergeAperture : (exp.aperture > 0.0f ? exp.aperture : 1.0f);
         const float iso = exp.iso > 0.0f ? exp.iso : 100.0f;
-        const float kFactor = 87.f;   // hdrgen's empirical constant
+        const float kFactor = 87.f;
         stonits[r] = kFactor * fnumber * fnumber / (t * iso);
         exptime[r] = exp.shown_exposure;
         aperture[r] = exp.aperture;
     }
 
-    // Pass 1: size, histograms, the clip level of each channel and (when solving) hdrgen's patches.
-    // hdrgen draws its patch positions, and with its own JPEG decoding the decoding noise, from one
-    // rand() sequence that starts at 1. It decodes each frame once: longest first in the solver, or
-    // shortest first while merging when there is nothing to solve. The merge below decodes each frame
-    // again from the random state it had here, so it sees the same pixels, as hdrgen's image cache does.
     std::vector<std::array<std::array<size_t, 256>, 3>> hist(n);
     std::vector<FrameRange> ranges(n);
     int clipLevel[3] = { 0, 0, 0 };
@@ -936,7 +902,6 @@ void ExposureSeries::mergeJpeg(const JpegResponse &responseIn, const std::vector
     }
     const size_t pixels = (size_t) w * h;
 
-    // Response and exposure adjustments (hdrgen Compute)
     std::vector<float> expadj(n, 1.0f);
     if (response.fit) {
         Polynomial ply[3];
@@ -964,7 +929,6 @@ void ExposureSeries::mergeJpeg(const JpegResponse &responseIn, const std::vector
         responseTables(response, c, resp[c], slope[c]);
 
     if (solve.adjustExposures && !responseIn.fit) {
-        // exposures only, with the given response (hdrgen with a response file and without -e)
         if (response.srgb)
             solver.findExposures([&](int c, int code) { return (double) resp[c][code]; }, expadj);
         else
@@ -981,7 +945,6 @@ void ExposureSeries::mergeJpeg(const JpegResponse &responseIn, const std::vector
         std::cout << "Wrote the camera response to " << solve.writeResponse << std::endl;
     }
 
-    // hdrgen's calibration factors (GetStoNits): each frame's adjusted sample-to-nits over the middle frame's
     const size_t midRank = n / 2;
     const float midStonits = stonits[midRank] * expadj[midRank];
     std::vector<float> mult(n);
@@ -992,19 +955,15 @@ void ExposureSeries::mergeJpeg(const JpegResponse &responseIn, const std::vector
     for (int c = 0; c < 3; ++c)
         clipLimit[c] = std::max(2, clipLevel[c] - kClipMargin);
 
-    // Top of the usable code range of frame r, channel j: hdrgen's histogram limit, or the clip limit
     auto usableTop = [&](size_t r, int j) {
         return limits == EJpegLimitsHdrgen ? ranges[r].maxv[j] : clipLimit[j];
     };
 
-    // Weight tables (hdrgen PHDImageMaker::GetHDImage); rank r is hdrgen's exposure n
-    const float kWeightFloor = 1.05f * 1e-4f;   // hdrgen 1.05f * P_WTMIN
+    const float kWeightFloor = 1.05f * 1e-4f;
     std::vector<std::array<std::array<float, 256>, 3>> weight(n);
     for (size_t r = 0; r < n; ++r) {
         const bool longest = (r == 0), shortest = (r == n - 1);
         for (int j = 0; j < 3; ++j) {
-            // Lower limit as in hdrgen: above the noise floor, but low enough to overlap the next
-            // longer frame below its top. The top is the only thing the two modes change.
             float lastceil = 0.0f;
             if (r > 0) {
                 int prev = usableTop(r - 1, j) - kNoiseCodes / 2;
@@ -1020,11 +979,10 @@ void ExposureSeries::mergeJpeg(const JpegResponse &responseIn, const std::vector
             const int lo = minv;
             int hi = usableTop(r, j);
             if (hi <= lo)
-                hi = lo + 1;   // hdrgen would divide by zero here
+                hi = lo + 1;
             const int mid = (hi + lo) / 2;
             std::array<float, 256> &swt = weight[r][j];
             for (int i = 255; i >= 0; --i) {
-                // longer exposures contribute less noise
                 float wv = resp[j][i] * mult[n - 1] / (slope[j][i] * mult[r]);
                 if (i <= kNoiseCodes && wv > 0.95f * swt[i + 1])
                     wv = 0.95f * swt[i + 1];
@@ -1051,14 +1009,13 @@ void ExposureSeries::mergeJpeg(const JpegResponse &responseIn, const std::vector
         std::cout << " (clip level R " << clipLevel[0] << ", G " << clipLevel[1] << ", B " << clipLevel[2] << ")";
     std::cout << std::endl;
 
-    // Pass 2: weighted average of response / exposure (and, for the bad-pixel cleaning, of its square)
     std::vector<float> wsum(3 * pixels, 0.0f);
     std::vector<float> sum2;
     if (solve.cleanBadPixels)
         sum2.assign(3 * pixels, 0.0f);
     float3 *sum = new float3[pixels];
     std::fill(&sum[0][0], &sum[0][0] + 3 * pixels, 0.0f);
-    for (size_t r = n; r-- > 0; ) {   // shortest first, as hdrgen adds them
+    for (size_t r = n; r-- > 0; ) {
         const Exposure &exp = exposures[rank[r]];
         HdrgenRandom noise(decodeState[r]);
         Rgb8Image image = readJpegRgb(exp.filename, solve.hdrgenDecode ? &noise : nullptr);
@@ -1082,30 +1039,27 @@ void ExposureSeries::mergeJpeg(const JpegResponse &responseIn, const std::vector
                 if ((wt[c] = swt[c][px[c]]) > wtlim)
                     wtlim = wt[c];
             }
-            wtlim *= kChannelFloor;   // ameliorates primary bias
+            wtlim *= kChannelFloor;
             for (int c = 3; c--; ) {
                 if (wt[c] < wtlim)
                     wt[c] = wtlim;
                 wsum[3 * p + c] += wt[c];
                 sum[p][c] += wt[c] * pc[c];
             }
-            if (!sum2.empty())   // sum of squares, for the variance
+            if (!sum2.empty())
                 for (int c = 0; c < 3; ++c)
                     sum2[3 * p + c] += wt[c] * pc[c] * pc[c];
         }
     }
 
-    // Divide by the weights (hdrgen): a channel without weight takes the mean of its left and lower
-    // neighbours, every value is raised to the floor (half the darkest usable green of the longest
-    // frame), and the relative variance is kept for the bad-pixel cleaning
     const float floorValue = 0.5f * mult[0] * resp[1][ranges[0].minv[1]];
-    const float minWeight = 1e-4f;   // hdrgen P_WTMIN
+    const float minWeight = 1e-4f;
     std::vector<float> variance;
     if (solve.cleanBadPixels)
         variance.assign(3 * pixels, 0.0f);
     float *img = &sum[0][0];
     const size_t rowFloats = 3 * (size_t) w;
-    for (int y = h; y--; ) {   // bottom to top, as hdrgen
+    for (int y = h; y--; ) {
         float *dp = img + (size_t) y * rowFloats;
         const float *wp = wsum.data() + (size_t) y * rowFloats;
         for (size_t x = 0; x < rowFloats; ++x) {
@@ -1128,7 +1082,6 @@ void ExposureSeries::mergeJpeg(const JpegResponse &responseIn, const std::vector
         std::cout << "Cleaned " << nBad << " bad pixels (hdrgen)" << std::endl;
     }
 
-    // From hdrgen's units (relative to the middle frame) to this program's: response over exposure
     const float toProgramUnits = (float) ((double) expadj[midRank] / (double) exposures[rank[midRank]].exposure);
     for (size_t k = 0; k < 3 * pixels; ++k)
         img[k] *= toProgramUnits;

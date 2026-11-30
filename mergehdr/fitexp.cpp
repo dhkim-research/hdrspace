@@ -2,7 +2,6 @@
 #include <Eigen/QR>
 #include <fstream>
 
-/// Evaluate all Bernstein polynomials up to a certain order at 'x'
 template <typename Derived> void bernstein(const Eigen::MatrixBase<Derived> &_vec, double x) {
     Eigen::MatrixBase<Derived> &vec = const_cast<Eigen::MatrixBase<Derived>&>(_vec);
     int size = vec.size();
@@ -18,19 +17,12 @@ template <typename Derived> void bernstein(const Eigen::MatrixBase<Derived> &_ve
     }
 }
 
-/**
- * Simple data structure to keep track of fixed-size approximately
- * constant image patches that will be used to recover the camera
- * response function
- */
 struct Patch {
     static const size_t patch_size = 20;
     size_t x, y;
 
-    /// Default dummy constructor
     inline Patch() { }
 
-    /// Randomly sample a patch position
     inline Patch(const ExposureSeries &es) {
         x = 2 * (size_t) (randf() * (es.width  - 4*patch_size)/2) + patch_size;
         y = 2 * (size_t) (randf() * (es.height - 4*patch_size)/2) + patch_size;
@@ -89,7 +81,6 @@ struct Patch {
             mean[i] /= count[i];
     }
 
-    /// Heuristic for deciding whether or not a patch is "good"
     bool isGood(const ExposureSeries &es, int img, int ch) const {
         float min[3], max[3], rel_stddev[3];
         computeStatistics(es, img, min, max, rel_stddev);
@@ -100,7 +91,6 @@ struct Patch {
             rel_stddev[ch] < 0.1f;
     }
 
-    /// Does a patch overlap another patch?
     bool overlaps(const Patch &p) const {
         return std::abs(int(x-p.x)) < patch_size &&
                std::abs(int(y-p.y)) < patch_size;
@@ -110,7 +100,7 @@ struct Patch {
 void ExposureSeries::fitExposureTimes() {
     const int patches_per_exposure = 200,
               max_tries            = patches_per_exposure * 100,
-              channel              = 1; // Use green channel for the estimation
+              channel              = 1;
 
     std::vector<Patch> patches, patchList;
     std::vector<bool> good(exposures.size());
@@ -128,11 +118,9 @@ void ExposureSeries::fitExposureTimes() {
 
             Patch patch(*this);
 
-            /* Phase 1: is the sample good? */
             if (!patch.isGood(*this, img, channel))
                 continue;
 
-            /* Phase 2: overlap test (could be accelerated, oh well..) */
             bool valid = true;
             for (size_t i=0; i<patches.size(); ++i) {
                 if (patch.overlaps(patches[i])) {
@@ -156,7 +144,6 @@ void ExposureSeries::fitExposureTimes() {
         else
             ++good_exposures;
     }
-
 
     if (good_exposures < 3)
         throw std::runtime_error("Less than 3 good exposures ..  this is not going to work!");

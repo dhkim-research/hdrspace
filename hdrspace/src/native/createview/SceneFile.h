@@ -1,8 +1,5 @@
 #pragma once
 
-// Reading a Radiance room (.rad) for Create View: primitives, !xform / !include, materials,
-// semantic labels, the files the renderer needs, and writing material edits back.
-
 #include "Types.h"
 
 namespace hdrspace::createview {
@@ -59,4 +56,4 @@ bool parseCreateViewMaterialOverrideText(const CreateViewMaterialInfo& material,
 
 bool rewriteCreateViewMaterialDefinition(const fs::path& filePath, const CreateViewMaterialInfo& material, const CreateViewMaterialOverride& overrideValue, std::string& error);
 
-} // namespace hdrspace::createview
+}

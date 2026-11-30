@@ -25,7 +25,6 @@ void JobRunner::markDone(std::list<Job>::iterator job) {
 void JobRunner::joinFinishedLocked() {
     for (auto it = jobs_.begin(); it != jobs_.end();) {
         if (it->done) {
-            // The thread only returns after markDone(), so this join does not wait for long.
             if (it->thread.joinable()) {
                 it->thread.join();
             }
@@ -54,7 +53,6 @@ std::size_t JobRunner::finish(std::chrono::milliseconds timeout) {
             job.thread.detach();
         }
     }
-    // A detached job still calls markDone() on its list entry, so the entries stay.
     return stillRunning;
 }
 
@@ -67,4 +65,4 @@ std::size_t JobRunner::runningCount() const {
     return count;
 }
 
-} // namespace hdrspace
+}

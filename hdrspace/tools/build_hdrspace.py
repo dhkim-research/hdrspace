@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Configure/build hdrspace in a separate workspace and stage its verified app."""
-# Annotations such as "Path | None" are not evaluated, so Python 3.9 (the CLT python3) can run it (#129).
 from __future__ import annotations
 
 import argparse
@@ -16,21 +15,10 @@ import tempfile
 
 HOMEBREW = Path("/opt/homebrew")
 
-# One macOS version for the app and its helpers; package_hdrspace.py writes it as
-# LSMinimumSystemVersion and checks that no bundled binary needs a newer one.
 MACOS_DEPLOYMENT_TARGET = "26.0"
 
-# The validated baseline payload, file by file (SHA-256), with the Radiance build and the
-# Homebrew release whose machine code matches each shipped library. The build stops when the
-# payload differs; --update-payload-manifest records a deliberately refreshed payload.
 PAYLOAD_MANIFEST = Path(__file__).with_name("baseline_payload_manifest.json")
 
-# The rebuilt helpers load the libraries already shipped in the baseline payload
-# (Contents/Frameworks). They are compiled against the headers of exactly those
-# releases: the installed Homebrew keg whose machine code matches the shipped dylib
-# is used, so inline header code (Imath half conversion, OpenEXR, LibRaw structures)
-# is the same as in the validated baseline helpers.
-#   (formula, shipped dylib in Frameworks, library inside the keg)
 PINNED_LIBRARIES = (
     ("openexr", "libOpenEXR-3_*.dylib", "libOpenEXR.dylib"),
     ("imath", "libImath-*.dylib", "libImath.dylib"),
@@ -42,8 +30,6 @@ PINNED_LIBRARIES = (
     ("fftw", "libfftw3.3.dylib", "libfftw3.dylib"),
     ("libraw", "libraw.*.dylib", "libraw.dylib"),
 )
-# Shipped LibRaw 0.22.0 (libraw.24); Homebrew has moved to an incompatible ABI, so the
-# matching public headers are kept in the source tree.
 VENDORED_LIBRAW = Path("vendor/libraw-0.22.0")
 
 
@@ -251,7 +237,6 @@ def build_mergehdr(source: Path, work: Path, baseline_app: Path, cmake: str, nin
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work-dir", type=Path, required=True)
-    # The validated baseline app bundle (runtime payload), kept next to the source tree.
     parser.add_argument("--baseline-app", type=Path,
                         default=Path(__file__).resolve().parents[2] / "hdrspace-baseline" / "payload")
     parser.add_argument("--jobs", type=int, default=8)

@@ -28,8 +28,6 @@ std::string normalizedTextBoxValue(std::string text) {
         return {};
     }
 
-    // Text boxes no longer hold placeholder words as values (smallTextBox uses set_placeholder), so a
-    // typed value is kept as it is; 'default' or 'untitled' used to be dropped without a note (#138).
     return text;
 }
 
@@ -136,4 +134,4 @@ std::string createViewLower(std::string text) {
     return text;
 }
 
-} // namespace hdrspace::text
+}

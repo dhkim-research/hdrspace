@@ -158,7 +158,7 @@ std::vector<std::pair<int, int>> parseBadPixelText(const std::string &value) {
     return result;
 }
 
-} // namespace
+}
 
 template <typename T> std::vector<T> parse_list(const po::variables_map &vm,
         const std::string &name, const std::vector<size_t> &nargs,
@@ -371,11 +371,9 @@ int main(int argc, char **argv) {
     positional.add("input-files", -1);
 
     try {
-        /* Temporary command line parsing pass */
         po::store(po::command_line_parser(argc, argv)
             .options(all_options).positional(positional).run(), vm_temp);
 
-        /* Options from a configuration file, only when one is given */
         std::string config;
         if (vm_temp.count("config"))
             config = vm_temp["config"].as<std::string>();
@@ -486,7 +484,6 @@ int main(int argc, char **argv) {
 
         std::vector<std::string> exposures = vm["input-files"].as<std::vector<std::string>>();
 
-        // JPEG brackets: frames that are already demosaiced, in sRGB primaries
         const size_t jpegCount = (size_t) std::count_if(exposures.begin(), exposures.end(),
             [](const std::string &path) { return isRgb8Path(path); });
         const bool jpegInput = jpegCount > 0;
@@ -522,7 +519,6 @@ int main(int argc, char **argv) {
                     for (int j = 0; j < 3; ++j)
                         xyzcam_m(i, j) = xyzcam_v[3 * i + j];
             } else if (jpegInput) {
-                // JPEG frames are in sRGB primaries with a D65 white
                 xyzcam_m = primariesToXYZ(parseColorSpaceSpec("srgb")).inverse();
                 have_xyzcam = true;
             } else {
@@ -591,7 +587,6 @@ int main(int argc, char **argv) {
         if (vm.count("scale"))
             scale = vm["scale"].as<float>();
 
-        /// Step 1: Load RAW
         ExposureSeries es;
         for (size_t i=0; i<exposures.size(); ++i)
             es.add(exposures[i]);
@@ -601,7 +596,6 @@ int main(int argc, char **argv) {
         {
             const std::string exifTime = boost::to_lower_copy(vm["exiftime"].as<std::string>());
             if (exifTime == "exposuretime") {
-                // ExposureTime first, as hdrgen (check() read ShutterSpeedValue first)
                 for (Exposure &exp : es.exposures)
                     if (exp.shown_exposure > 0.0f)
                         exp.exposure = exp.shown_exposure;
@@ -620,10 +614,8 @@ int main(int argc, char **argv) {
             std::string value = vm["exptimes"].as<std::string>();
 
             if (value.find("->") == std::string::npos) {
-                /* Normal list of exposure times, load directly */
                 exptimes = parse_list<float>(vm, "exptimes", { es.size() });
             } else {
-                /* Map of exposure time replacement values */
                 std::vector<std::string> map_str = parse_list<std::string>(vm, "exptimes", { }, ",");
                 for (size_t i=0; i<map_str.size(); ++i) {
                     std::vector<std::string> v;
@@ -639,7 +631,6 @@ int main(int argc, char **argv) {
             }
         }
         if (!jpegInput) {
-            // --blacklevel (+ --whitepoint): the same fixed levels for every frame
             es.load(vm.count("blacklevel") ? vm["blacklevel"].as<int>() : -1,
                     vm.count("blacklevel") && vm.count("whitepoint") ? vm["whitepoint"].as<int>() : -1);
             if (!badpixels.empty())
@@ -680,8 +671,6 @@ int main(int argc, char **argv) {
             if (es.whitepoint <= es.blacklevel)
                 throw std::runtime_error("The sensor white point must be greater than the black level!");
 
-            /* The premultipliers scale the RAW data itself; the XYZCAM rows above carry the
-               same multipliers. */
             if (!rawmult_v.empty()) {
                 const float multipliers[3] = { rawmult_v[0], rawmult_v[1], rawmult_v[2] };
                 es.applyRawMultipliers(multipliers);
@@ -690,7 +679,6 @@ int main(int argc, char **argv) {
             if (!mergecrop.empty())
                 es.crop_raw(mergecrop[0], mergecrop[1], mergecrop[2], mergecrop[3]);
 
-            /// Precompute relative exposure + weight tables
             float saturation = 0;
             if (vm.count("saturation"))
                 saturation = vm["saturation"].as<float>();
@@ -731,7 +719,6 @@ int main(int argc, char **argv) {
             cout << "]" << endl;
         }
 
-
         if (vm.count("fitexptimes")) {
             es.fitExposureTimes();
             if (vm.count("exptimes"))
@@ -765,7 +752,6 @@ int main(int argc, char **argv) {
         bool rgb_output = demosaic || rawgrid;
         const bool demosaic_first = vm.count("demosaicfirst") != 0;
         if (jpegInput) {
-            /// Steps 1-3 for JPEG frames: linearize with the camera response and merge (already RGB)
             const std::string limitsName = boost::to_lower_copy(vm["jpeglimits"].as<std::string>());
             if (limitsName != "clip" && limitsName != "hdrgen")
                 throw std::runtime_error("--jpeglimits expects 'clip' or 'hdrgen'.");
@@ -781,7 +767,6 @@ int main(int argc, char **argv) {
             es.mergeJpeg(loadJpegResponse(vm.count("response") ? vm["response"].as<std::string>() : std::string()),
                          mergecrop, limitsName == "hdrgen" ? EJpegLimitsHdrgen : EJpegLimitsClip, solve);
         } else if (demosaic_first) {
-            /// Steps 2 and 3 swapped: demosaic each frame, then merge the RGB frames
             if (!demosaic)
                 throw std::runtime_error("--demosaicfirst cannot be combined with --rawgrid or --nodemosaic.");
             if (merge_method != EMergeNeighborhood)
@@ -791,17 +776,14 @@ int main(int argc, char **argv) {
             const float identity[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
             es.mergeDemosaicFirst(apply_cam2rgb ? cam2rgb : identity, false);
         } else {
-            /// Step 1: HDR merge
             es.merge();
 
-            /// Step 3: Demosaicing / raw-grid expansion
             if (demosaic)
                 es.demosaic(sensor2xyz, demosaic_method);
             else if (rawgrid)
                 es.rawgrid();
         }
 
-        /// Step 4: Transform colors
         if (colormode != ENative) {
             if (!demosaic) {
                 cerr << "Warning: you requested XYZ/sRGB output, but demosaicing was explicitly disabled! " << endl
@@ -817,7 +799,6 @@ int main(int argc, char **argv) {
             es.transform_color_matrix(cam2rgb, "target RGB");
         }
 
-        /// Step 5: White balancing
         if (!wbal.empty()) {
             float scale[3] = { wbal[0], wbal[1], wbal[2] };
             es.whitebalance(scale);
@@ -825,11 +806,9 @@ int main(int argc, char **argv) {
             es.whitebalance(wbalpatch[0], wbalpatch[1], wbalpatch[2], wbalpatch[3]);
         }
 
-        /// Step 6: Scale
         if (scale != 1.0f)
             es.scale(scale);
 
-        /// Step 7: Remove vignetting
         if (vm.count("vcal")) {
             if (vm.count("vcorr")) {
                 cerr << "Warning: only one of --vcal and --vcorr can be specified at a time. Ignoring --vcorr" << endl;
@@ -846,11 +825,9 @@ int main(int argc, char **argv) {
                 cerr << "Warning: Vignetting correction requires demosaicing. Ignoring.." << endl;
         }
 
-        /// Step 8: Crop
         if (!crop.empty())
             es.crop(crop[0], crop[1], crop[2], crop[3]);
 
-        /// Step 9: Resample
         if (!resample.empty()) {
             int w, h;
 
@@ -878,7 +855,6 @@ int main(int argc, char **argv) {
             }
         }
 
-        /// Step 10: Flip / rotate
         ERotateFlipType flipType = flipTypeFromString(
             vm["rotate"].as<int>(), vm["flip"].as<std::string>());
 
@@ -896,7 +872,6 @@ int main(int argc, char **argv) {
             }
         }
 
-        /// Step 10.5: Optional equisolid -> equiangular reprojection
         if (vm.count("solid2ang")) {
             if (demosaic)
                 es.solid2ang();
@@ -904,7 +879,6 @@ int main(int argc, char **argv) {
                 cerr << "Warning: solid2ang requires demosaicing. Ignoring.." << endl;
         }
 
-        /// Step 11: Write output
         std::string output = vm["output"].as<std::string>();
         std::string format = boost::to_lower_copy(vm["format"].as<std::string>());
 
@@ -939,7 +913,6 @@ int main(int argc, char **argv) {
                 writeOpenEXR(output, es.width, es.height, 3,
                     (float *) es.image_demosaiced, es.metadata, format == "half");
             else if (format == "hdr" || format == "rgbe") {
-                // RAW level record (fixed profile levels vs LibRaw's own) for reproducibility.
                 for (const char *key : { "RAW_NORMALIZATION", "RAW_COMMON_BLACK", "RAW_COMMON_FULL_SCALE_WHITE",
                                          "RAW_DECODER_LEVELS", "RAW_LEVEL_WARNINGS" }) {
                     StringMap::const_iterator it = es.metadata.find(key);
