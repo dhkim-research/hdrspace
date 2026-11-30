@@ -6646,6 +6646,28 @@ private:
         out << std::format("tonemapping.preview_fnv1a = {:016x}\n", hash);
     }
 
+    void recordGazeToneMapping(std::ostream& out) const {
+        requireGuiTest(toneMappingResult_ && toneMappingResult_->ok, "Gaze tone mapping gave no result");
+        requireGuiTest(toneMappingDistributionResult_ && toneMappingDistributionResult_->ok, "Luminance distribution gave no result");
+        const auto& gaze = *toneMappingResult_;
+        writeGuiTestValue(out, "gaze.adaptation_luminance", gaze.adaptationLuminance);
+        writeGuiTestValue(out, "gaze.target_exposure_ev", gaze.targetExposureEv);
+        writeGuiTestValue(out, "gaze.samples", static_cast<double>(gaze.sampleCount));
+        writeGuiTestValue(out, "gaze.absolute_luminance", gaze.luminance.absoluteLuminance ? 1.0 : 0.0);
+        const auto& d = *toneMappingDistributionResult_;
+        writeGuiTestValue(out, "distribution.pixels", static_cast<double>(d.pixelCount));
+        writeGuiTestValue(out, "distribution.min", d.minimumLuminance);
+        writeGuiTestValue(out, "distribution.mean", d.meanLuminance);
+        writeGuiTestValue(out, "distribution.max", d.maximumLuminance);
+        for (const auto& t : d.thresholds) {
+            writeGuiTestValue(out, std::format("distribution.fraction_at_or_above_{:g}", t.luminance), t.fractionAtOrAbove);
+        }
+        for (const auto& t : d.tails) {
+            writeGuiTestValue(out, std::format("distribution.top_{:g}.threshold", t.topFraction), t.thresholdLuminance);
+            writeGuiTestValue(out, std::format("distribution.top_{:g}.light_share", t.topFraction), t.luminanceSumFraction);
+        }
+    }
+
     void recordBlur(std::ostream& out, const fs::path& dir) const {
         requireGuiTest(blurResultPath_ == dir / "blur.hdr" && fs::exists(blurResultPath_), "Blur wrote no picture");
         for (const auto& [prefix, m] : {std::pair<std::string, const BlurThresholdMetrics*>{"blur.before", &blurPreMetrics_},
@@ -6708,6 +6730,11 @@ private:
             std::lock_guard<std::mutex> lock{blurOperationState_.mutex};
             return !blurOperationState_.active;
         }, [this, &out, dir]() { recordBlur(out, dir); }});
+        steps.push_back({"tonemapping-gaze", [this, i = rail("Tonemapping")]() {
+            activateRailItem(i);
+            selectToneMappingOperator(native::EPfsToneMappingProvider::NativeInteractive);
+            computeToneMappingLuminanceDistribution();
+        }, {}, [this, &out]() { recordGazeToneMapping(out); }});
         steps.push_back({"tonemapping-run", [this, i = rail("Tonemapping")]() {
             activateRailItem(i);
             selectToneMappingOperator(native::EPfsToneMappingProvider::Ward97);
@@ -11464,9 +11491,6 @@ private:
         tileGrid->set_fixed_width(kInspectorContentWidth);
         toneMappingTiles_.clear();
         for (const auto& spec : native::pfsToneMappingProviderSpecs()) {
-            if (spec.provider == native::EPfsToneMappingProvider::NativeInteractive) {
-                continue;
-            }
 #if defined(_WIN32)
             if (spec.provider != native::EPfsToneMappingProvider::Ward97) {
                 continue;
