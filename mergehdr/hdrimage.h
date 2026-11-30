@@ -1,6 +1,9 @@
 #ifndef MERGEHDR_HDRIMAGE_H
 #define MERGEHDR_HDRIMAGE_H
 
+#include "colour.h"
+
+#include <array>
 #include <cstddef>
 #include <map>
 #include <string>
@@ -47,6 +50,18 @@ const std::vector<std::string> &radianceCurrentHeaderLines(const HdrImage &image
 std::vector<std::string> radianceCopiedHeaderLines(const HdrImage &image);
 std::vector<std::string> withoutDescribingKeys(std::vector<std::string> lines, const std::vector<std::string> &keys);
 void copyRadianceHeader(HdrImage &to, const HdrImage &from);
+
+using RadianceValues = std::map<std::string, std::string>;
+std::vector<double> radianceHeaderNumbers(const RadianceValues &values, const std::string &key);
+bool radianceHeaderTriplet(const RadianceValues &values, const std::string &key, std::array<double, 3> &triplet);
+bool radianceHeaderMatrix(const RadianceValues &values, const std::string &key, colour::Matrix3 &matrix);
+bool radianceTargetPrimaries(const RadianceValues &values, colour::Chromaticities &primaries);
+bool radiancePrimaries(const RadianceValues &values, colour::Chromaticities &primaries);
+bool radianceSensorToXyz(const RadianceValues &values, colour::Matrix3 &sensorToXyz);
+bool radiancePictureIsMonochrome(const HdrImage &image);
+bool radianceLooksLikeTechnoteamOrLmk(const HdrImage &image);
+bool radianceDeclaresRgbe(const HdrImage &image);
+bool radianceLooksLikePlainRgb(const HdrImage &image);
 // Reads a Radiance picture. All eight resolution-line orientations are accepted and mapped exactly
 // like Radiance fgetsresolu() + pictool pict_read(): scanline number s (0 = first in the file) becomes
 // Radiance row y = (YDECR ? height-1-s : s) (row 0 = bottom for standard files), pixels keep their

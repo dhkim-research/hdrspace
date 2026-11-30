@@ -152,3 +152,53 @@ TEST_CASE("header: a later top line wins, and the cd/m2 mark is found") {
     CHECK(radianceValuesInCdm2(values));
     CHECK(!radianceValuesInCdm2(radianceDescribingValues({"#?RADIANCE", "HDRSPACE_COLOR= xyz"})));
 }
+
+TEST_CASE("header: colour keys are read as numbers of the right count") {
+    const RadianceValues values = {
+        {"TargetPrimaries", "0.64 0.33 0.30 0.60 0.15 0.06"},
+        {"TargetWhitePoint", "0.3127 0.3290"},
+        {"PRIMARIES", "0.640 0.330 0.290 0.600 0.150 0.060 0.333 0.333"},
+        {"LuminanceRGB", "0.2126 0.7152 0.0722"},
+        {"XYZCAM", "1 2 3"},
+    };
+    colour::Chromaticities c{};
+    CHECK(radianceTargetPrimaries(values, c) && c == (colour::Chromaticities{0.64, 0.33, 0.30, 0.60, 0.15, 0.06, 0.3127, 0.3290}));
+    CHECK(radiancePrimaries(values, c) && c[2] == 0.290 && c[7] == 0.333);
+    std::array<double, 3> weights{};
+    CHECK(radianceHeaderTriplet(values, "LuminanceRGB", weights) && weights[1] == 0.7152);
+    colour::Matrix3 m{};
+    CHECK(!radianceHeaderMatrix(values, "XYZCAM", m));
+    CHECK(!radianceTargetPrimaries({{"TargetPrimaries", "0.64 0.33 0.30 0.60 0.15 0.06"}}, c));
+    CHECK(!radianceHeaderTriplet({{"LuminanceRGB", "0.2 0.7"}}, "LuminanceRGB", weights));
+}
+
+TEST_CASE("header: sensor to XYZ is SENSOR2XYZ, or XYZCAM scaled by its premultipliers and inverted") {
+    colour::Matrix3 m{};
+    CHECK(radianceSensorToXyz({{"XYZCAM", "2 0 0 0 4 0 0 0 5"}, {"CAM_PREMULTIPLIERS", "0.5 0.25 0.2"}}, m));
+    for (size_t row = 0; row < 3; ++row)
+        for (size_t col = 0; col < 3; ++col)
+            CHECK_NEAR(m[row][col], row == col ? 1.0 : 0.0, 1e-15);
+    CHECK(!radianceSensorToXyz({{"XYZCAM", "2 0 0 0 4 0 0 0 5"}, {"CAM_PREMULTIPLIERS", "0.5 0.25 0.2 0.25"}}, m));
+    CHECK(!radianceSensorToXyz({{"XYZCAM", "2 0 0 0 4 0 0 0 5"}, {"CAM_PREMULTIPLIERS", "0.5 0.25"}}, m));
+    CHECK(radianceSensorToXyz({{"XYZCAM", "2 0 0 0 4 0 0 0 5"}}, m) && m[1][1] == 0.25);
+    CHECK(radianceSensorToXyz({{"SENSOR2XYZ", "1 2 3 4 5 6 7 8 9"}, {"XYZCAM", "2 0 0 0 4 0 0 0 5"}}, m) && m[2][0] == 7.0);
+    CHECK(!radianceSensorToXyz({{"XYZCAM", "1 2 3 2 4 6 0 0 1"}}, m));
+}
+
+TEST_CASE("header: plain Radiance, luminance camera and monochrome pictures are told apart") {
+    const auto picture = [](std::vector<std::string> raw, std::vector<float> rgb) {
+        HdrImage image = pictureWithHeader(raw);
+        image.rgb = std::move(rgb);
+        return image;
+    };
+    const std::vector<float> colour = {1.0f, 0.5f, 0.25f};
+    CHECK(radianceLooksLikePlainRgb(picture({"#?RADIANCE", "FORMAT=32-bit_rle_rgbe"}, colour)));
+    CHECK(radianceLooksLikePlainRgb(picture({"#?RADIANCE", "EXPOSURE=2"}, colour)));
+    CHECK(!radianceLooksLikePlainRgb(picture({"#?RADIANCE", "FORMAT=32-bit_rle_xyze"}, colour)));
+    CHECK(!radianceLooksLikePlainRgb(picture({"#?RADIANCE", "LuminanceRGB= 0 1 0", "FORMAT=32-bit_rle_rgbe"}, colour)));
+    const HdrImage lmk = picture({"#?RADIANCE", "CAMERA= TechnoTeam LMK 5", "FORMAT=32-bit_rle_rgbe"}, colour);
+    CHECK(radianceLooksLikeTechnoteamOrLmk(lmk) && !radianceLooksLikePlainRgb(lmk));
+    CHECK(radiancePictureIsMonochrome(picture({"#?RADIANCE"}, {2.0f, 2.0f, 2.0f, 0.5f, 0.5f, 0.5f})));
+    CHECK(!radiancePictureIsMonochrome(picture({"#?RADIANCE"}, colour)));
+    CHECK(!radiancePictureIsMonochrome(picture({"#?RADIANCE"}, {})));
+}

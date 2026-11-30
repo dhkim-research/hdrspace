@@ -405,11 +405,12 @@ std::optional<Matrix3f> parseSensorToXyz(std::span<const tev::AttributeNode> nod
 
     if (const auto premultValue = findAttributeValue(nodes, "CAM_PREMULTIPLIERS")) {
         const auto premults = parseAttributeFloatList(*premultValue);
-        if (premults.size() >= 3) {
-            for (int row = 0; row < 3; ++row) {
-                for (int col = 0; col < 3; ++col) {
-                    xyzCam.m[col][row] *= premults[static_cast<size_t>(row)];
-                }
+        if (premults.size() != 3) {
+            return std::nullopt;
+        }
+        for (int row = 0; row < 3; ++row) {
+            for (int col = 0; col < 3; ++col) {
+                xyzCam.m[col][row] *= premults[static_cast<size_t>(row)];
             }
         }
     }

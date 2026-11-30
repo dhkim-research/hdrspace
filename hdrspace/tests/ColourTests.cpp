@@ -58,3 +58,15 @@ TEST_CASE("colour: coincident primaries and a white with y <= 0 are refused") {
     CHECK(!colour::rgbToXyz({0.64, 0.33, 0.30, 0.60, 0.15, 0.06, 0.3127, 0.0}, m));
     CHECK(colour::rgbToXyz(colour::kSrgb, m));
 }
+
+TEST_CASE("colour: the inverse of RGB to XYZ gives the identity, and a singular matrix is refused") {
+    const colour::Matrix3 m = colour::rgbToXyz(colour::kSrgb);
+    colour::Matrix3 inverse{};
+    CHECK(colour::invert(m, inverse));
+    for (size_t row = 0; row < 3; ++row)
+        for (size_t col = 0; col < 3; ++col)
+            CHECK_NEAR(m[row][0] * inverse[0][col] + m[row][1] * inverse[1][col] + m[row][2] * inverse[2][col],
+                       row == col ? 1.0 : 0.0, 1e-14);
+    CHECK(!colour::invert(colour::Matrix3{{{1, 2, 3}, {2, 4, 6}, {0, 0, 1}}}, inverse));
+    CHECK(!colour::invert(colour::Matrix3{{{1e300, 0, 0}, {0, 1e300, 0}, {0, 0, 1e300}}}, inverse));
+}

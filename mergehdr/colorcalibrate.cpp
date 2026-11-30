@@ -276,8 +276,8 @@ Eigen::Matrix3d parseMatrix3x3(const std::string &value, const std::string &labe
 
 Eigen::Vector3d parsePremultipliers(const std::string &value) {
     std::vector<double> values = parseDoubleList(value);
-    if (values.size() < 3)
-        throw std::runtime_error("CAM_PREMULTIPLIERS must contain at least 3 numbers.");
+    if (values.size() != 3)
+        throw std::runtime_error("CAM_PREMULTIPLIERS must contain 3 numbers (R G B).");
     return Eigen::Vector3d(values[0], values[1], values[2]);
 }
 

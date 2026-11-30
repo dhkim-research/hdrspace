@@ -208,30 +208,6 @@ std::string trimCopy(const std::string &value) {
     return value.substr(begin, end - begin);
 }
 
-std::vector<double> parseDoubleList(const std::string &value) {
-    std::vector<double> result;
-    std::istringstream iss(value);
-    double parsed = 0.0;
-    while (iss >> parsed)
-        result.push_back(parsed);
-    return result;
-}
-
-bool parseHeaderTriplet(const HdrImage &image, const std::string &key, std::array<double, 3> &values) {
-    std::map<std::string, std::string>::const_iterator it = image.header.find(key);
-    if (it == image.header.end())
-        return false;
-    const std::vector<double> parsed = parseDoubleList(it->second);
-    if (parsed.size() != 3)
-        return false;
-    values[0] = parsed[0];
-    values[1] = parsed[1];
-    values[2] = parsed[2];
-    return true;
-}
-
-bool stringContainsInsensitive(const std::string &haystack, const std::string &needle);
-
 // Product of the picture's EXPOSURE, as Radiance reads it (isexpos/exposval): every line that
 // starts with "EXPOSURE=" multiplies; indented lines are headers of input pictures copied by the
 // writing program (pcomb and others) and do not describe these pixels.
@@ -257,50 +233,6 @@ double viewVisibilityInputScale(const HdrImage &image, ViewVisibilitySummaryOpti
     return kWhiteEfficacy * exposureScale;
 }
 
-bool parseTargetPrimariesAndWhite(const HdrImage &image, std::array<double, 8> &values) {
-    std::map<std::string, std::string>::const_iterator primariesIt = image.header.find("TargetPrimaries");
-    std::map<std::string, std::string>::const_iterator whiteIt = image.header.find("TargetWhitePoint");
-    if (primariesIt == image.header.end() || whiteIt == image.header.end())
-        return false;
-
-    const std::vector<double> primaries = parseDoubleList(primariesIt->second);
-    const std::vector<double> white = parseDoubleList(whiteIt->second);
-    if (primaries.size() != 6 || white.size() != 2)
-        return false;
-
-    for (size_t i = 0; i < 6; ++i)
-        values[i] = primaries[i];
-    values[6] = white[0];
-    values[7] = white[1];
-    return true;
-}
-
-bool parseRadiancePrimaries(const HdrImage &image, std::array<double, 8> &values) {
-    std::map<std::string, std::string>::const_iterator it = image.header.find("PRIMARIES");
-    if (it == image.header.end())
-        return false;
-    const std::vector<double> parsed = parseDoubleList(it->second);
-    if (parsed.size() != 8)
-        return false;
-    for (size_t i = 0; i < 8; ++i)
-        values[i] = parsed[i];
-    return true;
-}
-
-bool parseHeaderMatrix3x3(const HdrImage &image, const std::string &key, Mat3d &matrix) {
-    std::map<std::string, std::string>::const_iterator it = image.header.find(key);
-    if (it == image.header.end())
-        return false;
-    const std::vector<double> parsed = parseDoubleList(it->second);
-    if (parsed.size() != 9)
-        return false;
-    for (int row = 0; row < 3; ++row) {
-        for (int col = 0; col < 3; ++col)
-            matrix.m[row][col] = parsed[static_cast<size_t>(row * 3 + col)];
-    }
-    return true;
-}
-
 double determinant(const Mat3d &matrix) {
     return
         matrix.m[0][0] * (matrix.m[1][1] * matrix.m[2][2] - matrix.m[1][2] * matrix.m[2][1]) -
@@ -324,24 +256,6 @@ bool invertMatrix(const Mat3d &input, Mat3d &output) {
     output.m[2][1] = -(input.m[0][0] * input.m[2][1] - input.m[0][1] * input.m[2][0]) * invDet;
     output.m[2][2] =  (input.m[0][0] * input.m[1][1] - input.m[0][1] * input.m[1][0]) * invDet;
     return true;
-}
-
-bool parseSensorToXyz(const HdrImage &image, Mat3d &sensorToXyz) {
-    if (parseHeaderMatrix3x3(image, "SENSOR2XYZ", sensorToXyz))
-        return true;
-
-    Mat3d xyzCam;
-    if (!parseHeaderMatrix3x3(image, "XYZCAM", xyzCam))
-        return false;
-
-    std::array<double, 3> premults{{1.0, 1.0, 1.0}};
-    parseHeaderTriplet(image, "CAM_PREMULTIPLIERS", premults);
-    for (int row = 0; row < 3; ++row) {
-        for (int col = 0; col < 3; ++col)
-            xyzCam.m[row][col] *= premults[static_cast<size_t>(row)];
-    }
-
-    return invertMatrix(xyzCam, sensorToXyz);
 }
 
 bool samePrimariesAndWhite(const std::array<double, 8> &a, const std::array<double, 8> &b, double eps = 5e-3) {
@@ -379,7 +293,7 @@ bool weightsFromPrimaries(const std::array<double, 8> &primaries, std::array<dou
 
 std::array<double, 8> radianceChromaticities(const HdrImage &image) {
     std::array<double, 8> declared{};
-    if ((parseTargetPrimariesAndWhite(image, declared) || parseRadiancePrimaries(image, declared)) &&
+    if ((radianceTargetPrimaries(image.header, declared) || radiancePrimaries(image.header, declared)) &&
         colour::sameRgbPrimaries(declared, colour::kRadiance))
         return declared;
     return colour::kRadiance;
@@ -397,98 +311,23 @@ Mat3d viewVisibilityRgbToXyz(const HdrImage &image, ViewVisibilitySummaryOptions
     }
 }
 
-bool weightsFromSensorToXyz(const Mat3d &sensorToXyz, std::array<double, 3> &weights) {
-    weights[0] = sensorToXyz.m[1][0];
-    weights[1] = sensorToXyz.m[1][1];
-    weights[2] = sensorToXyz.m[1][2];
+bool weightsFromSensorToXyz(const colour::Matrix3 &sensorToXyz, std::array<double, 3> &weights) {
+    weights = sensorToXyz[1];
     return std::isfinite(weights[0]) && std::isfinite(weights[1]) && std::isfinite(weights[2]) &&
            (weights[0] > 0.0 || weights[1] > 0.0 || weights[2] > 0.0);
-}
-
-bool imageIsMonochromeRgb(const HdrImage &image) {
-    const double epsilon = 1e-6;
-    for (size_t i = 0; i + 2 < image.rgb.size(); i += 3) {
-        const double r = image.rgb[i + 0];
-        const double g = image.rgb[i + 1];
-        const double b = image.rgb[i + 2];
-        const double scale = std::max({1.0, std::abs(r), std::abs(g), std::abs(b)});
-        if (std::abs(r - g) > epsilon * scale || std::abs(r - b) > epsilon * scale)
-            return false;
-    }
-    return !image.rgb.empty();
-}
-
-bool stringContainsInsensitive(const std::string &haystack, const std::string &needle);
-
-bool headerContainsInsensitive(const HdrImage &image, const std::string &needle) {
-    for (const std::string &line : image.headerLines) {
-        if (stringContainsInsensitive(line, needle))
-            return true;
-    }
-    return false;
-}
-
-bool looksLikeTechnoteamOrLmk(const HdrImage &image) {
-    return headerContainsInsensitive(image, "technoteam") ||
-           headerContainsInsensitive(image, "lmk") ||
-           headerContainsInsensitive(image, "pftopic") ||
-           headerContainsInsensitive(image, "pcftoxyz") ||
-           headerContainsInsensitive(image, "programversion=standard color") ||
-           headerContainsInsensitive(image, "camera=svs") ||
-           headerContainsInsensitive(image, "camera=tt");
-}
-
-std::string lowerCopy(const std::string &value);
-
-bool headerDeclaresRadianceRgbe(const HdrImage &image) {
-    bool sawFormat = false;
-    for (const auto &entry : image.header) {
-        if (lowerCopy(trimCopy(entry.first)) != "format")
-            continue;
-        sawFormat = true;
-        if (lowerCopy(trimCopy(entry.second)) == "32-bit_rle_rgbe")
-            return true;
-    }
-    for (const std::string &line : image.headerLines) {
-        const size_t eq = line.find('=');
-        if (eq == std::string::npos || lowerCopy(trimCopy(line.substr(0, eq))) != "format")
-            continue;
-        sawFormat = true;
-        if (lowerCopy(trimCopy(line.substr(eq + 1))) == "32-bit_rle_rgbe")
-            return true;
-    }
-    if (sawFormat)
-        return false;
-    return lowerCopy(trimCopy(image.magicLine)) == "#?radiance";
-}
-
-bool looksLikePlainRadianceRgb(const HdrImage &image) {
-    if (!headerDeclaresRadianceRgbe(image))
-        return false;
-
-    if (image.header.find("LuminanceRGB") != image.header.end() ||
-        image.header.find("SENSOR2XYZ") != image.header.end() ||
-        image.header.find("XYZCAM") != image.header.end() ||
-        image.header.find("TargetPrimaries") != image.header.end() ||
-        image.header.find("TargetWhitePoint") != image.header.end() ||
-        image.header.find("PRIMARIES") != image.header.end()) {
-        return false;
-    }
-
-    return !looksLikeTechnoteamOrLmk(image);
 }
 
 EquivalentLuminanceInputInfo resolveEquivalentLuminanceInputInfo(const HdrImage &image) {
     EquivalentLuminanceInputInfo info;
     info.exposureScale = headerExposureScale(image);
 
-    if (imageIsMonochromeRgb(image)) {
+    if (radiancePictureIsMonochrome(image)) {
         info.description = "Eqv_Luminance requires color HDR input; monochrome/luminance-only input is not supported.";
         return info;
     }
 
     std::array<double, 8> primaries{};
-    if (parseTargetPrimariesAndWhite(image, primaries) || parseRadiancePrimaries(image, primaries)) {
+    if (radianceTargetPrimaries(image.header, primaries) || radiancePrimaries(image.header, primaries)) {
         if (samePrimariesAndWhite(primaries, colour::kXyz)) {
             info.mode = EquivalentLuminanceInputInfo::Xyz;
             info.description = "XYZ input";
@@ -513,13 +352,13 @@ EquivalentLuminanceInputInfo resolveEquivalentLuminanceInputInfo(const HdrImage 
         return info;
     }
 
-    Mat3d sensorToXyz;
-    if (parseSensorToXyz(image, sensorToXyz)) {
+    colour::Matrix3 sensorToXyz{};
+    if (radianceSensorToXyz(image.header, sensorToXyz)) {
         info.description = "Eqv_Luminance only supports Rad, sRGB, or XYZ HDR inputs; raw/sensor-space input is not supported.";
         return info;
     }
 
-    if (looksLikePlainRadianceRgb(image)) {
+    if (radianceLooksLikePlainRgb(image)) {
         info.mode = EquivalentLuminanceInputInfo::RadianceRgb;
         info.rgbToXyz = toMat3d(colour::rgbToXyz(colour::kRadiance));
         info.description = "Plain Radiance RGB fallback";
@@ -552,18 +391,6 @@ void logProfileStage(const std::string &name,
     if (!extra.empty())
         std::cerr << "  " << extra;
     std::cerr << std::endl;
-}
-
-std::string lowerCopy(const std::string &value) {
-    std::string result = value;
-    std::transform(result.begin(), result.end(), result.begin(), [](unsigned char ch) {
-        return static_cast<char>(std::tolower(ch));
-    });
-    return result;
-}
-
-bool stringContainsInsensitive(const std::string &haystack, const std::string &needle) {
-    return lowerCopy(haystack).find(lowerCopy(needle)) != std::string::npos;
 }
 
 Vec3d operator*(const Vec3d &v, double scalar) {
@@ -613,20 +440,20 @@ HeaderLuminanceInfo resolveLuminanceInfo(const HdrImage &image) {
 
     info.exposureScale = headerExposureScale(image);
 
-    if (imageIsMonochromeRgb(image)) {
+    if (radiancePictureIsMonochrome(image)) {
         info.mode = HeaderLuminanceInfo::Monochrome;
         info.description = "Monochrome RGB input";
         return info;
     }
 
-    if (parseHeaderTriplet(image, "LuminanceRGB", info.weights)) {
+    if (radianceHeaderTriplet(image.header, "LuminanceRGB", info.weights)) {
         info.mode = HeaderLuminanceInfo::Weighted;
         info.description = "LuminanceRGB header";
         return info;
     }
 
-    Mat3d sensorToXyz;
-    if (parseSensorToXyz(image, sensorToXyz) && weightsFromSensorToXyz(sensorToXyz, info.weights)) {
+    colour::Matrix3 sensorToXyz{};
+    if (radianceSensorToXyz(image.header, sensorToXyz) && weightsFromSensorToXyz(sensorToXyz, info.weights)) {
         info.mode = HeaderLuminanceInfo::Weighted;
         info.description = image.header.find("SENSOR2XYZ") != image.header.end()
             ? "SENSOR2XYZ header"
@@ -635,25 +462,25 @@ HeaderLuminanceInfo resolveLuminanceInfo(const HdrImage &image) {
     }
 
     std::array<double, 8> primaries{};
-    if (parseTargetPrimariesAndWhite(image, primaries) && weightsFromPrimaries(primaries, info.weights)) {
+    if (radianceTargetPrimaries(image.header, primaries) && weightsFromPrimaries(primaries, info.weights)) {
         info.mode = HeaderLuminanceInfo::Weighted;
         info.description = "TargetPrimaries/TargetWhitePoint header";
         return info;
     }
-    if (parseRadiancePrimaries(image, primaries) && weightsFromPrimaries(primaries, info.weights)) {
+    if (radiancePrimaries(image.header, primaries) && weightsFromPrimaries(primaries, info.weights)) {
         info.mode = HeaderLuminanceInfo::Weighted;
         info.description = "Radiance PRIMARIES header";
         return info;
     }
 
-    if (looksLikeTechnoteamOrLmk(image)) {
+    if (radianceLooksLikeTechnoteamOrLmk(image)) {
         info.mode = HeaderLuminanceInfo::Weighted;
         info.weights = colour::luminanceWeights(colour::kRadiance);
         info.description = "Technoteam/LMK Radiance fallback";
         return info;
     }
 
-    if (looksLikePlainRadianceRgb(image)) {
+    if (radianceLooksLikePlainRgb(image)) {
         info.mode = HeaderLuminanceInfo::Weighted;
         info.weights = colour::luminanceWeights(colour::kRadiance);
         info.description = "Plain Radiance RGB fallback";

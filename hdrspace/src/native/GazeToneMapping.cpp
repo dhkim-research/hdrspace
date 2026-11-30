@@ -187,21 +187,18 @@ std::optional<std::array<double, 3>> parseHeaderLuminanceWeights(
 
     if (const auto xyzcamValue = findAttributeValue(nodes, "XYZCAM")) {
         const auto parsed = parseFloatList(*xyzcamValue);
-        if (parsed.size() == 9) {
+        const auto premultValue = findAttributeValue(nodes, "CAM_PREMULTIPLIERS");
+        const auto premults = premultValue ? parseFloatList(*premultValue) : std::vector<double>{1.0, 1.0, 1.0};
+        if (parsed.size() == 9 && premults.size() == 3) {
             nanogui::Matrix3f xyzCam{1.0f};
             for (int row = 0; row < 3; ++row) {
                 for (int col = 0; col < 3; ++col) {
                     xyzCam.m[col][row] = static_cast<float>(parsed[static_cast<size_t>(row * 3 + col)]);
                 }
             }
-            if (const auto premultValue = findAttributeValue(nodes, "CAM_PREMULTIPLIERS")) {
-                const auto premults = parseFloatList(*premultValue);
-                if (premults.size() >= 3) {
-                    for (int row = 0; row < 3; ++row) {
-                        for (int col = 0; col < 3; ++col) {
-                            xyzCam.m[col][row] *= static_cast<float>(premults[static_cast<size_t>(row)]);
-                        }
-                    }
+            for (int row = 0; row < 3; ++row) {
+                for (int col = 0; col < 3; ++col) {
+                    xyzCam.m[col][row] *= static_cast<float>(premults[static_cast<size_t>(row)]);
                 }
             }
             const auto sensorToXyz = inverse(xyzCam);

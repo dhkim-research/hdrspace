@@ -14388,89 +14388,6 @@ private:
         std::string note;
     };
 
-    static std::vector<double> blurParseDoubleList(const std::string& text) {
-        std::vector<double> values;
-        std::istringstream stream(text);
-        double value = 0.0;
-        while (stream >> value) {
-            values.push_back(value);
-        }
-        return values;
-    }
-
-    static bool blurImageIsMonochromeRgb(const HdrImage& image) {
-        constexpr double kEpsilon = 1e-6;
-        for (size_t i = 0; i + 2 < image.rgb.size(); i += 3) {
-            const double r = static_cast<double>(image.rgb[i + 0]);
-            const double g = static_cast<double>(image.rgb[i + 1]);
-            const double b = static_cast<double>(image.rgb[i + 2]);
-            const double scale = std::max({1.0, std::abs(r), std::abs(g), std::abs(b)});
-            if (std::abs(r - g) > kEpsilon * scale || std::abs(r - b) > kEpsilon * scale) {
-                return false;
-            }
-        }
-        return !image.rgb.empty();
-    }
-
-    static bool blurHeaderContainsInsensitive(const HdrImage& image, const std::string& needle) {
-        const std::string loweredNeedle = createViewLower(needle);
-        for (const auto& line : image.headerLines) {
-            if (createViewLower(line).find(loweredNeedle) != std::string::npos) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    static bool blurLooksLikeTechnoteamOrLmk(const HdrImage& image) {
-        return blurHeaderContainsInsensitive(image, "technoteam") ||
-               blurHeaderContainsInsensitive(image, "lmk") ||
-               blurHeaderContainsInsensitive(image, "pftopic") ||
-               blurHeaderContainsInsensitive(image, "pcftoxyz") ||
-               blurHeaderContainsInsensitive(image, "programversion=standard color") ||
-               blurHeaderContainsInsensitive(image, "camera=svs") ||
-               blurHeaderContainsInsensitive(image, "camera=tt");
-    }
-
-    static bool blurHeaderDeclaresRadianceRgbe(const HdrImage& image) {
-        bool sawFormat = false;
-        for (const auto& [key, value] : image.header) {
-            if (createViewLower(trim(key)) != "format") {
-                continue;
-            }
-            sawFormat = true;
-            if (createViewLower(trim(value)) == "32-bit_rle_rgbe") {
-                return true;
-            }
-        }
-        for (const auto& line : image.headerLines) {
-            const size_t eq = line.find('=');
-            if (eq == std::string::npos || createViewLower(trim(line.substr(0, eq))) != "format") {
-                continue;
-            }
-            sawFormat = true;
-            if (createViewLower(trim(line.substr(eq + 1))) == "32-bit_rle_rgbe") {
-                return true;
-            }
-        }
-        return !sawFormat && createViewLower(trim(image.magicLine)) == "#?radiance";
-    }
-
-    static bool blurLooksLikePlainRadianceRgb(const HdrImage& image) {
-        if (!blurHeaderDeclaresRadianceRgbe(image)) {
-            return false;
-        }
-        if (image.header.find("LuminanceRGB") != image.header.end() ||
-            image.header.find("SENSOR2XYZ") != image.header.end() ||
-            image.header.find("XYZCAM") != image.header.end() ||
-            image.header.find("TargetPrimaries") != image.header.end() ||
-            image.header.find("TargetWhitePoint") != image.header.end() ||
-            image.header.find("PRIMARIES") != image.header.end()) {
-            return false;
-        }
-        return !blurLooksLikeTechnoteamOrLmk(image);
-    }
-
     static std::array<double, 3> blurMat3MulVec(const BlurMat3& matrix, const std::array<double, 3>& v) {
         return {
             matrix.m[0][0] * v[0] + matrix.m[0][1] * v[1] + matrix.m[0][2] * v[2],
@@ -14504,54 +14421,12 @@ private:
         return true;
     }
 
-    static bool blurParseHeaderMatrix3x3(const HdrImage& image, const std::string& key, BlurMat3& matrix) {
-        const auto it = image.header.find(key);
-        if (it == image.header.end()) {
+    static bool blurHeaderMatrix(const HdrImage& image, const std::string& key, BlurMat3& matrix) {
+        colour::Matrix3 m{};
+        if (!radianceHeaderMatrix(image.header, key, m)) {
             return false;
         }
-        const auto parsed = blurParseDoubleList(it->second);
-        if (parsed.size() != 9) {
-            return false;
-        }
-        for (int row = 0; row < 3; ++row) {
-            for (int col = 0; col < 3; ++col) {
-                matrix.m[row][col] = parsed[static_cast<size_t>(row * 3 + col)];
-            }
-        }
-        return true;
-    }
-
-    static bool blurParseTargetPrimariesAndWhite(const HdrImage& image, std::array<double, 8>& values) {
-        const auto primariesIt = image.header.find("TargetPrimaries");
-        const auto whiteIt = image.header.find("TargetWhitePoint");
-        if (primariesIt == image.header.end() || whiteIt == image.header.end()) {
-            return false;
-        }
-        const auto primaries = blurParseDoubleList(primariesIt->second);
-        const auto white = blurParseDoubleList(whiteIt->second);
-        if (primaries.size() != 6 || white.size() != 2) {
-            return false;
-        }
-        for (size_t i = 0; i < 6; ++i) {
-            values[i] = primaries[i];
-        }
-        values[6] = white[0];
-        values[7] = white[1];
-        return true;
-    }
-
-    static bool blurParseRadiancePrimaries(const HdrImage& image, std::array<double, 8>& values) {
-        const auto it = image.header.find("PRIMARIES");
-        if (it == image.header.end()) {
-            return false;
-        }
-        const auto parsed = blurParseDoubleList(it->second);
-        if (parsed.size() != 8) {
-            return false;
-        }
-        for (size_t i = 0; i < 8; ++i) {
-            values[i] = parsed[i];
-        }
+        matrix = toBlurMat3(m);
         return true;
     }
 
@@ -14578,26 +14453,13 @@ private:
         return toBlurMat3(colour::rgbToXyz(colour::kRadiance));
     }
 
-    static bool blurParseSensorToXyz(const HdrImage& image, BlurMat3& sensorToXyz) {
-        if (blurParseHeaderMatrix3x3(image, "SENSOR2XYZ", sensorToXyz)) {
-            return true;
-        }
-        BlurMat3 xyzCam{};
-        if (!blurParseHeaderMatrix3x3(image, "XYZCAM", xyzCam)) {
+    static bool blurSensorToXyz(const HdrImage& image, BlurMat3& sensorToXyz) {
+        colour::Matrix3 m{};
+        if (!radianceSensorToXyz(image.header, m)) {
             return false;
         }
-        const auto premultIt = image.header.find("CAM_PREMULTIPLIERS");
-        if (premultIt != image.header.end()) {
-            const auto premults = blurParseDoubleList(premultIt->second);
-            if (premults.size() >= 3) {
-                for (int row = 0; row < 3; ++row) {
-                    for (int col = 0; col < 3; ++col) {
-                        xyzCam.m[row][col] *= premults[static_cast<size_t>(row)];
-                    }
-                }
-            }
-        }
-        return blurInvertMat3(xyzCam, sensorToXyz);
+        sensorToXyz = toBlurMat3(m);
+        return true;
     }
 
     static std::array<double, 3> blurXyToXyz(const std::array<double, 2>& white) {
@@ -14636,21 +14498,21 @@ private:
             return info;
         }
 
-        if (blurImageIsMonochromeRgb(image)) {
+        if (radiancePictureIsMonochrome(image)) {
             info.valid = true;
             info.monochrome = true;
             info.xyzIdentity = false;
             info.sourceToXyz = blurRadianceRgbToXyzMatrix();
             blurInvertMat3(info.sourceToXyz, info.xyzToSource);
             info.whitePoint = {colour::kRadiance[6], colour::kRadiance[7]};
-            info.description = blurLooksLikeTechnoteamOrLmk(image)
+            info.description = radianceLooksLikeTechnoteamOrLmk(image)
                 ? "Technoteam/LMK monochrome fallback"
                 : "Monochrome RGB fallback";
             return info;
         }
 
         std::array<double, 8> primaries{};
-        if (blurParseTargetPrimariesAndWhite(image, primaries) || blurParseRadiancePrimaries(image, primaries)) {
+        if (radianceTargetPrimaries(image.header, primaries) || radiancePrimaries(image.header, primaries)) {
             if (blurPrimariesToXyzMatrix(primaries, info.sourceToXyz) && blurInvertMat3(info.sourceToXyz, info.xyzToSource)) {
                 info.valid = true;
                 info.whitePoint = {primaries[6], primaries[7]};
@@ -14665,7 +14527,7 @@ private:
             }
         }
 
-        if (blurParseSensorToXyz(image, info.sourceToXyz) && blurInvertMat3(info.sourceToXyz, info.xyzToSource)) {
+        if (blurSensorToXyz(image, info.sourceToXyz) && blurInvertMat3(info.sourceToXyz, info.xyzToSource)) {
             info.valid = true;
             info.whitePoint = {colour::kSrgb[6], colour::kSrgb[7]};
             info.description = image.header.find("SENSOR2XYZ") != image.header.end()
@@ -14674,7 +14536,7 @@ private:
             return info;
         }
 
-        if (blurLooksLikePlainRadianceRgb(image)) {
+        if (radianceLooksLikePlainRgb(image)) {
             info.valid = true;
             info.whitePoint = {colour::kRadiance[6], colour::kRadiance[7]};
             info.sourceToXyz = blurRadianceRgbToXyzMatrix();
@@ -25404,9 +25266,9 @@ private:
 
             if (!colorInfo.valid) {
                 std::array<double, 8> primaries{};
-                const bool targetPrimaries = blurParseTargetPrimariesAndWhite(image, primaries);
-                const bool radiancePrimaries = !targetPrimaries && blurParseRadiancePrimaries(image, primaries);
-                if (targetPrimaries || radiancePrimaries) {
+                const bool targetPrimaries = radianceTargetPrimaries(image.header, primaries);
+                const bool primariesKey = !targetPrimaries && radiancePrimaries(image.header, primaries);
+                if (targetPrimaries || primariesKey) {
                     if (primariesAreXyzIdentity(primaries)) {
                         setIdentity(targetPrimaries
                             ? "TargetPrimaries/TargetWhitePoint (XYZ identity)"
@@ -25422,11 +25284,11 @@ private:
 
             if (!colorInfo.valid) {
                 BlurMat3 sensorToXyz{};
-                if (blurParseHeaderMatrix3x3(image, "SENSOR2XYZ", sensorToXyz)) {
+                if (blurHeaderMatrix(image, "SENSOR2XYZ", sensorToXyz)) {
                     colorInfo.valid = true;
                     colorInfo.sourceToXyz = sensorToXyz;
                     colorInfo.description = "SENSOR2XYZ header";
-                } else if (blurParseSensorToXyz(image, sensorToXyz)) {
+                } else if (blurSensorToXyz(image, sensorToXyz)) {
                     colorInfo.valid = true;
                     colorInfo.sourceToXyz = sensorToXyz;
                     colorInfo.description = "XYZCAM header";

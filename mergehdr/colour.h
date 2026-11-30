@@ -36,6 +36,22 @@ constexpr bool rgbToXyz(const Chromaticities &c, Matrix3 &m) {
     return true;
 }
 
+constexpr bool invert(const Matrix3 &a, Matrix3 &out) {
+    const double det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) -
+                       a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+                       a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+    if (!(det - det == 0.0) || !(det > 1e-12 || det < -1e-12))
+        return false;
+    const double i = 1.0 / det;
+    out = Matrix3{{{(a[1][1] * a[2][2] - a[1][2] * a[2][1]) * i, -(a[0][1] * a[2][2] - a[0][2] * a[2][1]) * i,
+                    (a[0][1] * a[1][2] - a[0][2] * a[1][1]) * i},
+                   {-(a[1][0] * a[2][2] - a[1][2] * a[2][0]) * i, (a[0][0] * a[2][2] - a[0][2] * a[2][0]) * i,
+                    -(a[0][0] * a[1][2] - a[0][2] * a[1][0]) * i},
+                   {(a[1][0] * a[2][1] - a[1][1] * a[2][0]) * i, -(a[0][0] * a[2][1] - a[0][1] * a[2][0]) * i,
+                    (a[0][0] * a[1][1] - a[0][1] * a[1][0]) * i}}};
+    return true;
+}
+
 constexpr Matrix3 rgbToXyz(const Chromaticities &c) {
     Matrix3 m{};
     rgbToXyz(c, m);
