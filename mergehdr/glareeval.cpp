@@ -70,19 +70,19 @@ std::uint64_t &hdrvdpCacheUseCounter() {
     return counter;
 }
 
-std::vector<std::function<void(bool)>> &hdrvdpCacheTrimmers() {
-    static std::vector<std::function<void(bool)>> trimmers;
+std::vector<std::function<void()>> &hdrvdpCacheTrimmers() {
+    static std::vector<std::function<void()>> trimmers;
     return trimmers;
 }
 
-bool registerHdrvdpCacheTrimmer(std::function<void(bool)> trimmer) {
+bool registerHdrvdpCacheTrimmer(std::function<void()> trimmer) {
     hdrvdpCacheTrimmers().push_back(std::move(trimmer));
     return true;
 }
 
-void trimHdrvdpCaches(bool clearAll) {
+void trimHdrvdpCaches() {
     for (const auto &trimmer : hdrvdpCacheTrimmers())
-        trimmer(clearAll);
+        trimmer();
 }
 
 std::recursive_mutex &hdrvdpEngineMutex() {
@@ -1342,8 +1342,8 @@ std::vector<double> fastGauss(
         const size_t paddedWidth = width * 2;
         const size_t paddedHeight = height * 2;
         static BoundedCache<std::vector<double>> sKernelFreqStore;
-        static const bool sKernelTrimRegistered = registerHdrvdpCacheTrimmer([](bool clearAll) {
-            sKernelFreqStore.trim(clearAll ? 0 : 4);
+        static const bool sKernelTrimRegistered = registerHdrvdpCacheTrimmer([] {
+            sKernelFreqStore.trim(4);
         });
         (void)sKernelTrimRegistered;
         auto &sKernelFreqCache = sKernelFreqStore.entries;
@@ -2127,7 +2127,7 @@ std::string formatCacheDouble(double value) {
 const HdrImage &readRadianceHDRCached(const std::string &path, bool addHalfStep = true, bool flipY = true) {
     namespace fs = std::filesystem;
     static BoundedCache<CachedHdrImageEntry> sStore;
-    static const bool sTrimRegistered = registerHdrvdpCacheTrimmer([](bool clearAll) { sStore.trim(clearAll ? 0 : 4); });
+    static const bool sTrimRegistered = registerHdrvdpCacheTrimmer([] { sStore.trim(4); });
     (void)sTrimRegistered;
     auto &sCache = sStore.entries;
 
@@ -2685,7 +2685,7 @@ const std::vector<double> &getHdrvdpMtfFilterCached(
     const HdrvdpParams &params
 ) {
     static BoundedCache<std::vector<double>> sStore;
-    static const bool sTrimRegistered = registerHdrvdpCacheTrimmer([](bool clearAll) { sStore.trim(clearAll ? 0 : 2); });
+    static const bool sTrimRegistered = registerHdrvdpCacheTrimmer([] { sStore.trim(2); });
     (void)sTrimRegistered;
     auto &sCache = sStore.entries;
     const size_t paddedWidth = width * 2;
@@ -2936,7 +2936,7 @@ const HdrvdpPreparedImage &getPreparedHdrvdpImageCached(
 ) {
     namespace fs = std::filesystem;
     static BoundedCache<CachedPreparedHdrvdpImageEntry> sStore;
-    static const bool sTrimRegistered = registerHdrvdpCacheTrimmer([](bool clearAll) { sStore.trim(clearAll ? 0 : 4); });
+    static const bool sTrimRegistered = registerHdrvdpCacheTrimmer([] { sStore.trim(4); });
     (void)sTrimRegistered;
     auto &sCache = sStore.entries;
 
@@ -4584,32 +4584,6 @@ std::shared_ptr<GeometryCache> buildGeometry(const RadView &view, int xr, int yr
     return g;
 }
 
-std::mutex sGeometryMutex;
-std::shared_ptr<const GeometryCache> sLastGeometry;
-
-void clearGeometryCache() {
-    std::lock_guard<std::mutex> lock(sGeometryMutex);
-    sLastGeometry.reset();
-}
-
-std::shared_ptr<const GeometryCache> cachedGeometry(const RadView &view, int xr, int yr, int rt,
-                                                    const RadView *fallbackView) {
-    if (fallbackView != nullptr)
-        return buildGeometry(view, xr, yr, rt, fallbackView);
-    std::mutex &sMutex = sGeometryMutex;
-    std::shared_ptr<const GeometryCache> &sLast = sLastGeometry;
-    {
-        std::lock_guard<std::mutex> lock(sMutex);
-        if (sLast && sLast->xr == xr && sLast->yr == yr && sLast->rt == rt && sameViewGeometry(sLast->view, view))
-            return sLast;
-        sLast.reset();
-    }
-    std::shared_ptr<const GeometryCache> built = buildGeometry(view, xr, yr, rt, nullptr);
-    std::lock_guard<std::mutex> lock(sMutex);
-    sLast = built;
-    return built;
-}
-
 struct DirGrid {
     double inv = 0.0;
     std::unordered_map<unsigned long long, std::vector<int>> cells;
@@ -5875,10 +5849,7 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
     }
     {
         const auto geoBegin = std::chrono::steady_clock::now();
-        if (o.cacheGeometry)
-            pict.geo = cachedGeometry(pict.view, pict.xr, pict.yr, pict.rt, fallbackView);
-        else
-            pict.geo = buildGeometry(pict.view, pict.xr, pict.yr, pict.rt, fallbackView);
+        pict.geo = buildGeometry(pict.view, pict.xr, pict.yr, pict.rt, fallbackView);
         logProfileStage("geometry", geoBegin, std::chrono::steady_clock::now());
     }
     for (size_t k = 0; k < pict.geo->normalErrors.size(); ++k)
@@ -8012,12 +7983,6 @@ void runEvalGlareInto(const EvalGlareOptions &opts, EvalGlareAnalysisResult &res
 
 }
 
-void clearEvalGlareCaches() {
-    eg::clearGeometryCache();
-    std::lock_guard<std::recursive_mutex> lock(hdrvdpEngineMutex());
-    trimHdrvdpCaches(true);
-}
-
 EvalGlareAnalysisResult analyzeEvalGlare(const EvalGlareOptions &opts) {
     EvalGlareAnalysisResult res;
     eg::Io io;
@@ -8039,9 +8004,9 @@ PerceptualMapResult analyzePerceptualMap(const PerceptualMapOptions &opts, Perce
     std::lock_guard<std::recursive_mutex> engineLock(hdrvdpEngineMutex());
 
     namespace fs = std::filesystem;
-    trimHdrvdpCaches(false);
+    trimHdrvdpCaches();
     static BoundedCache<CachedPerceptualMapResultEntry> sResultStore;
-    static const bool sTrimRegistered = registerHdrvdpCacheTrimmer([](bool clearAll) { sResultStore.trim(clearAll ? 0 : 6); });
+    static const bool sTrimRegistered = registerHdrvdpCacheTrimmer([] { sResultStore.trim(6); });
     (void)sTrimRegistered;
     auto &sResultCache = sResultStore.entries;
     const fs::file_time_type inputMtime = fs::last_write_time(fs::path(opts.inputPath));
@@ -8197,9 +8162,9 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
         throw std::runtime_error("Choose a white mask HDR first.");
 
     namespace fs = std::filesystem;
-    trimHdrvdpCaches(false);
+    trimHdrvdpCaches();
     static BoundedCache<CachedViewVisibilityResultEntry> sResultStore;
-    static const bool sTrimRegistered = registerHdrvdpCacheTrimmer([](bool clearAll) { sResultStore.trim(clearAll ? 0 : 2); });
+    static const bool sTrimRegistered = registerHdrvdpCacheTrimmer([] { sResultStore.trim(2); });
     (void)sTrimRegistered;
     auto &sResultCache = sResultStore.entries;
     const fs::file_time_type referenceMtime = fs::last_write_time(fs::path(opts.referencePath));
@@ -8782,7 +8747,7 @@ void writeViewVisibilityDebugDump(const ViewVisibilitySummaryOptions &opts, cons
     if (opts.detailMode != ViewVisibilitySummaryOptions::DetailMode::HdrvdpSubset) {
         throw std::runtime_error("Debug dump currently supports only HDR-VDP3 detail mode.");
     }
-    trimHdrvdpCaches(false);
+    trimHdrvdpCaches();
     namespace fs = std::filesystem;
     fs::create_directories(outDir);
 

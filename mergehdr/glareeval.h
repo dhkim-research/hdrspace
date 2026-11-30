@@ -89,7 +89,6 @@ struct EvalGlareOptions {
     int multiImageExtraScans = 0;
     std::vector<EvalGlareMultiImage> multiImages;
     std::string commandLine;
-    bool cacheGeometry = false;
 };
 
 struct EvalGlareCliParseResult {
@@ -329,7 +328,6 @@ struct HdrLuminanceEvaluator {
 std::string evalGlareHelp(const std::string &command);
 EvalGlareCliParseResult parseEvalGlareArguments(const std::vector<std::string> &args);
 EvalGlareAnalysisResult analyzeEvalGlare(const EvalGlareOptions &opts);
-void clearEvalGlareCaches();
 ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySummaryOptions &opts);
 PerceptualMapResult analyzePerceptualMap(const PerceptualMapOptions &opts, PerceptualMapKind kind);
 HdrLuminanceEvaluator resolveHdrLuminanceEvaluator(const HdrImage &image);
