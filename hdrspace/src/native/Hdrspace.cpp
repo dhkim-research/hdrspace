@@ -6404,6 +6404,7 @@ private:
         try {
             fs::create_directories(options.outputDir);
             list.open(options.outputDir / "gui-test.txt");
+            std::ofstream results(options.outputDir / "gui-test-results.txt");
 #ifdef HDRSPACE_VERSION
             list << "hdrspace " << HDRSPACE_VERSION << " gui-test, window " << options.windowSize.x() << " x " << options.windowSize.y() << "\n";
 #endif
@@ -6421,13 +6422,6 @@ private:
             }
             std::this_thread::sleep_for(1500ms);
 
-            struct Step {
-                Step(std::string stepName, std::function<void()> stepAction, std::function<bool()> stepReady = {})
-                    : name(std::move(stepName)), action(std::move(stepAction)), ready(std::move(stepReady)) {}
-                std::string name;
-                std::function<void()> action;
-                std::function<bool()> ready;
-            };
             auto slug = [](const std::string& text) {
                 std::string out;
                 for (const char c : text) {
@@ -6442,7 +6436,7 @@ private:
                 }
                 return out;
             };
-            std::vector<Step> steps;
+            std::vector<GuiTestStep> steps;
             const auto names = callOnUiThreadSync([this]() {
                 std::vector<std::string> out;
                 for (const auto& item : hdrspaceRail_) {
@@ -6464,7 +6458,7 @@ private:
                     steps.push_back({"perceptual-map", [this]() { computePerceptualMap(); }, [this]() {
                         std::lock_guard<std::mutex> lock{perceptualTask_.mutex};
                         return !perceptualTask_.active && perceptualStats_.has_value();
-                    }});
+                    }, [this, &results]() { recordPerceptualMap(results); }});
                 } else if (names[i] == "Create View") {
                     steps.push_back({"create-view-top", [this]() {
                         createViewCanvasTab_ = 1;
@@ -6497,9 +6491,10 @@ private:
                     }, [this]() {
                         std::lock_guard<std::mutex> lock{viewVisibilityTask_.mutex};
                         return !viewVisibilityTask_.active && viewVisibilityResult_.has_value();
-                    }});
+                    }, [this, &results, &options]() { recordViewVisibility(results, options.outputDir); }});
                 }
             }
+            addGuiTestRunSteps(steps, names, options, results);
             steps.push_back({"settings", [this]() {
                 if (workspaceSettings_ && workspaceSettings_->callback()) {
                     workspaceSettings_->callback()();
@@ -6516,6 +6511,10 @@ private:
                 });
                 if (steps[s].ready && !waitForUiCondition(steps[s].ready, 120s)) {
                     throw std::runtime_error(steps[s].name + " did not finish within 2 minutes");
+                }
+                if (steps[s].record) {
+                    runOnUiThreadSync([&steps, s]() { steps[s].record(); });
+                    results.flush();
                 }
                 std::this_thread::sleep_for(900ms);
                 const auto savePicture = [&](const std::string& name) {
@@ -6562,6 +6561,168 @@ private:
                 glfwPostEmptyEvent();
             }
         });
+    }
+
+    struct GuiTestStep {
+        std::string name;
+        std::function<void()> action;
+        std::function<bool()> ready;
+        std::function<void()> record;
+    };
+
+    static void writeGuiTestValue(std::ostream& out, const std::string& key, double value) {
+        out << std::format("{} = {:.9g}\n", key, value);
+    }
+
+    static void requireGuiTest(bool ok, const std::string& what) {
+        if (!ok) {
+            throw std::runtime_error(what);
+        }
+    }
+
+    void recordPerceptualMap(std::ostream& out) const {
+        const PerceptualStats& stats = *perceptualStats_;
+        uint64_t hash = 1469598103934665603ull;
+        for (const float v : perceptualResultValues_) {
+            uint32_t bits = 0;
+            std::memcpy(&bits, &v, sizeof(bits));
+            hash = (hash ^ bits) * 1099511628211ull;
+        }
+        writeGuiTestValue(out, "perceptual.min", stats.min);
+        writeGuiTestValue(out, "perceptual.p01", stats.p01);
+        writeGuiTestValue(out, "perceptual.median", stats.median);
+        writeGuiTestValue(out, "perceptual.mean", stats.mean);
+        writeGuiTestValue(out, "perceptual.p99", stats.p99);
+        writeGuiTestValue(out, "perceptual.max", stats.max);
+        writeGuiTestValue(out, "perceptual.pixels", static_cast<double>(perceptualResultValues_.size()));
+        out << std::format("perceptual.values_fnv1a = {:016x}\n", hash);
+    }
+
+    void recordViewVisibility(std::ostream& out, const fs::path& dir) const {
+        const ViewVisibilityNativeResult& r = *viewVisibilityResult_;
+        writeGuiTestValue(out, "view_visibility.view_size", r.viewSize);
+        writeGuiTestValue(out, "view_visibility.reference_total", r.referenceTotal);
+        writeGuiTestValue(out, "view_visibility.visibility_total", r.visibilityTotal);
+        writeGuiTestValue(out, "view_visibility.reference_baseline", r.referenceBaseline);
+        writeGuiTestValue(out, "view_visibility.ratio", r.visibilityRatio);
+        writeGuiTestValue(out, "view_visibility.quality", r.qualityScore);
+        writeGuiTestValue(out, "view_visibility.ppd", r.pixelsPerDegree);
+        writeGuiTestValue(out, "view_visibility.cvvdp_jod", r.cvvdpJod);
+        writeGuiTestValue(out, "view_visibility.retention_a", r.retention[0]);
+        writeGuiTestValue(out, "view_visibility.retention_rg", r.retention[1]);
+        writeGuiTestValue(out, "view_visibility.retention_yv", r.retention[2]);
+        writeGuiTestValue(out, "view_visibility.colour_ratio", r.colourVisibilityRatio);
+        out << "view_visibility.detail_table =\n" << r.detailTable << "\n";
+        std::error_code ec;
+        fs::copy_file(r.resultPath, dir / "view-visibility.hdr", fs::copy_options::overwrite_existing, ec);
+        if (!r.colourResultPath.empty()) {
+            fs::copy_file(r.colourResultPath, dir / "view-visibility_color.hdr", fs::copy_options::overwrite_existing, ec);
+        }
+    }
+
+    void recordGlare(std::ostream& out, const fs::path& dir) const {
+        requireGuiTest(glareResult_.has_value(), "Glare gave no result");
+        std::ofstream(dir / "glare.txt", std::ios::binary) << glareResultText_;
+        writeGuiTestValue(out, "glare.sources", static_cast<double>(glareResult_->sourceCount));
+    }
+
+    void recordImageStatistics(std::ostream& out, const fs::path& dir) const {
+        requireGuiTest(imageStatsResult_.has_value() && imageStatsResult_->ok, "Statistics gave no result");
+        native::saveImageStatisticsCsv(dir / "statistics.csv", *imageStatsResult_);
+        writeGuiTestValue(out, "statistics.pixels", static_cast<double>(imageStatsResult_->pixelCount));
+        writeGuiTestValue(out, "statistics.solid_angle", imageStatsResult_->solidAngle);
+    }
+
+    void recordToneMapping(std::ostream& out, const fs::path& dir) const {
+        requireGuiTest(!toneMappingPfsOutputPath_.empty() && fs::exists(toneMappingPfsOutputPath_), "Tonemapping wrote no preview");
+        std::error_code ec;
+        fs::copy_file(toneMappingPfsOutputPath_, dir / "tonemapping-ward97.png", fs::copy_options::overwrite_existing, ec);
+        std::ifstream preview{toneMappingPfsOutputPath_, std::ios::binary};
+        uint64_t hash = 1469598103934665603ull;
+        for (char c; preview.get(c);) {
+            hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+        }
+        writeGuiTestValue(out, "tonemapping.preview_bytes", static_cast<double>(fs::file_size(toneMappingPfsOutputPath_, ec)));
+        out << std::format("tonemapping.preview_fnv1a = {:016x}\n", hash);
+    }
+
+    void recordBlur(std::ostream& out, const fs::path& dir) const {
+        requireGuiTest(blurResultPath_ == dir / "blur.hdr" && fs::exists(blurResultPath_), "Blur wrote no picture");
+        for (const auto& [prefix, m] : {std::pair<std::string, const BlurThresholdMetrics*>{"blur.before", &blurPreMetrics_},
+                                        std::pair<std::string, const BlurThresholdMetrics*>{"blur.after", &blurPostMetrics_}}) {
+            writeGuiTestValue(out, prefix + ".threshold", m->threshold);
+            writeGuiTestValue(out, prefix + ".pixels", static_cast<double>(m->activePixelCount));
+            writeGuiTestValue(out, prefix + ".solid_angle", m->solidAngleSteradians);
+            writeGuiTestValue(out, prefix + ".average_luminance", m->averageLuminance);
+            writeGuiTestValue(out, prefix + ".min_luminance", m->minLuminance);
+            writeGuiTestValue(out, prefix + ".max_luminance", m->maxLuminance);
+        }
+    }
+
+    void startGuiTestMerge(const std::vector<std::string>& rawFiles, const fs::path& dir) {
+        inputFiles_ = rawFiles;
+        workingDir_ = fs::path(rawFiles.front()).parent_path();
+        outputFolderBox_->set_value(dir.string());
+        outputNameBox_->set_value("merge.hdr");
+        outputFormatCombo_->set_selected_index(0);
+        syncMergeColorspaceChoicesToFormat();
+        syncMergeInputKind();
+        const auto it = std::find(profileNames_.begin(), profileNames_.end(), "R5m2");
+        if (it != profileNames_.end()) {
+            const int profileIndex = static_cast<int>(std::distance(profileNames_.begin(), it)) + 1;
+            profileCombo_->set_selected_index(profileIndex);
+            applyProfileFromSelection(profileIndex);
+        }
+        cropBox_->set_value("2400 1600 1024 1024");
+        fisheyeBox_->set_checked(false);
+        startMerge();
+    }
+
+    void addGuiTestRunSteps(std::vector<GuiTestStep>& steps, const std::vector<std::string>& names, const GuiTestOptions& options,
+                            std::ostream& out) {
+        const auto rail = [&names](const std::string& name) {
+            const auto it = std::find(names.begin(), names.end(), name);
+            requireGuiTest(it != names.end(), "No rail item " + name);
+            return static_cast<size_t>(it - names.begin());
+        };
+        const fs::path dir = options.outputDir;
+        steps.push_back({"glare-analyze", [this, i = rail("Glare")]() {
+            activateRailItem(i);
+            startGlareEvaluation();
+        }, [this]() {
+            std::lock_guard<std::mutex> lock{glareTask_.mutex};
+            return !glareTask_.active;
+        }, [this, &out, dir]() { recordGlare(out, dir); }});
+        steps.push_back({"statistics-run", [this, i = rail("Statistics")]() {
+            activateRailItem(i);
+            runImageStatistics();
+        }, {}, [this, &out, dir]() { recordImageStatistics(out, dir); }});
+        steps.push_back({"blur-run", [this, i = rail("Blur"), dir]() {
+            activateRailItem(i);
+            blurMmPerPixelBox_->set_value("0.598");
+            blurFwhmBox_->set_value("12");
+            blurThresholdBox_->set_value("500");
+            blurOutputBox_->set_value((dir / "blur.hdr").string());
+            startBlurRun();
+        }, [this]() {
+            std::lock_guard<std::mutex> lock{blurOperationState_.mutex};
+            return !blurOperationState_.active;
+        }, [this, &out, dir]() { recordBlur(out, dir); }});
+        steps.push_back({"tonemapping-run", [this, i = rail("Tonemapping")]() {
+            activateRailItem(i);
+            selectToneMappingOperator(native::EPfsToneMappingProvider::Ward97);
+        }, [this]() { return !toneMappingPfsRunActive(); }, [this, &out, dir]() { recordToneMapping(out, dir); }});
+        if (const char* mergeText = std::getenv("HDRSPACE_GUI_TEST_MERGE")) {
+            std::vector<std::string> rawFiles;
+            std::stringstream mergeStream{std::string(mergeText)};
+            for (std::string file; std::getline(mergeStream, file, '|');) rawFiles.push_back(file);
+            steps.push_back({"merge-run", [this, rawFiles, i = rail("Merge HDR"), dir]() {
+                activateRailItem(i);
+                startGuiTestMerge(rawFiles, dir);
+            }, [this]() { return !mergeJob_.active; }, [dir]() {
+                requireGuiTest(fs::exists(dir / "merge.hdr"), "Merge wrote no picture");
+            }});
+        }
     }
 
     void runHiddenFukuokaDemoWorker(HiddenFukuokaDemoOptions options) {
