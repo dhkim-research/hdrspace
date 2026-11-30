@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 HOMEBREW = Path("/opt/homebrew")
@@ -300,6 +301,9 @@ def main() -> int:
         configure.append("-DHDRSPACE_MERGEHDR_BUILD_DIR=")
     subprocess.run(configure, check=True)
     if not args.configure_only:
+        checks = source.parent.parent / "foundation-checks"
+        if (checks / "fcheck.py").is_file():
+            subprocess.run([sys.executable, "fcheck.py", "rules", "projects/hdrspace.json"], cwd=checks, check=True)
         build = work / "build"
         subprocess.run([cmake, "--build", str(build), "--target", "hdrspace_tests", "--parallel", str(args.jobs)], check=True)
         subprocess.run([str(build / "hdrspace_tests")], check=True)
