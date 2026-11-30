@@ -296,3 +296,13 @@ TEST_CASE("environment: header source text with '!' is not copied into the scene
     CHECK(buildCreateViewEnvironmentRadText(info, "fisheye.cal").find('!') == std::string::npos);
     fs::remove_all(folder);
 }
+
+TEST_CASE("header values: only the picture's own lines count, not the copied headers of its inputs") {
+    const std::vector<std::string> raw{"#?RADIANCE", "pcomb -s 2 sky.hdr", "\tVIEW= -vtv -vh 40 -vv 40",
+                                       "\tSKYSOURCE= sky.rad", "VIEW= -vta -vh 180 -vv 180", "FORMAT=32-bit_rle_rgbe"};
+    HdrImage image;
+    image.rawHeaderLines = raw;
+    image.headerLines = radianceParsedHeaderLines(raw);
+    CHECK(createViewHeaderValue(image, "VIEW") == "-vta -vh 180 -vv 180");
+    CHECK(createViewHeaderValue(image, "SKYSOURCE").empty());
+}

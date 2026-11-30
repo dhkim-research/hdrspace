@@ -31,7 +31,7 @@ using namespace hdrspace::text;
 std::vector<std::string> createViewHeaderValues(const HdrImage& image, const std::string& key) {
     std::vector<std::string> values;
     const std::string prefix = key + "=";
-    for (const auto& line : image.headerLines) {
+    for (const auto& line : radianceCurrentHeaderLines(image)) {
         if (line.rfind(prefix, 0) == 0) {
             values.push_back(trim(line.substr(prefix.size())));
         }

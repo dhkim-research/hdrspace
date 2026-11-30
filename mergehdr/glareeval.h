@@ -334,10 +334,10 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
 PerceptualMapResult analyzePerceptualMap(const PerceptualMapOptions &opts, PerceptualMapKind kind);
 HdrLuminanceEvaluator resolveHdrLuminanceEvaluator(const HdrImage &image);
 HdrLuminanceEvaluator resolveHeaderLuminanceEvaluator(const std::vector<std::string> &rawHeaderLines);
-double evaluateHdrLuminance(const HdrImage &image, size_t x, size_t y, const HdrLuminanceEvaluator &evaluator);
 void writeViewVisibilityResultHdr(const std::string &path, const ViewVisibilitySummaryResult &result);
 void writeViewVisibilityColourHdr(const std::string &path, const ViewVisibilitySummaryResult &result);
 void writePerceptualMapHdr(const std::string &path, const PerceptualMapResult &result);
+
 void writeViewVisibilityDebugDump(const ViewVisibilitySummaryOptions &opts, const std::string &outDir);
 std::string formatEvalGlare(const EvalGlareAnalysisResult &result, bool detailed, bool simple);
 
@@ -350,5 +350,21 @@ struct RadianceDerivedView {
 RadianceDerivedView radianceCropView(const HdrImage &source, int left, int top, int width, int height);
 RadianceDerivedView radianceRotatedView(const HdrImage &source, double angleDegrees);
 int printEvalGlare(const EvalGlareOptions &opts);
+
+inline double evaluateHdrLuminance(const HdrImage &image, size_t x, size_t y, const HdrLuminanceEvaluator &evaluator) {
+    const size_t index = (y * image.width + x) * 3;
+    double luminance = 0.0;
+    if (evaluator.monochrome) {
+        luminance = image.rgb[index + 1];
+    } else {
+        luminance =
+            image.rgb[index + 0] * evaluator.weights[0] +
+            image.rgb[index + 1] * evaluator.weights[1] +
+            image.rgb[index + 2] * evaluator.weights[2];
+    }
+    luminance *= colour::kWhiteEfficacy;
+    luminance *= evaluator.exposureScale;
+    return luminance;
+}
 
 #endif

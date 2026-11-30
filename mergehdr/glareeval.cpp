@@ -7527,22 +7527,6 @@ HdrLuminanceEvaluator resolveHeaderLuminanceEvaluator(const std::vector<std::str
     return resolveHdrLuminanceEvaluator(header);
 }
 
-double evaluateHdrLuminance(const HdrImage &image, size_t x, size_t y, const HdrLuminanceEvaluator &evaluator) {
-    const size_t index = (y * image.width + x) * 3;
-    double luminance = 0.0;
-    if (evaluator.monochrome) {
-        luminance = image.rgb[index + 1];
-    } else {
-        luminance =
-            image.rgb[index + 0] * evaluator.weights[0] +
-            image.rgb[index + 1] * evaluator.weights[1] +
-            image.rgb[index + 2] * evaluator.weights[2];
-    }
-    luminance *= kWhiteEfficacy;
-    luminance *= evaluator.exposureScale;
-    return luminance;
-}
-
 std::string evalGlareHelp(const std::string &command) {
     std::ostringstream oss;
     oss << command << ":\n";

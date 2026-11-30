@@ -160,6 +160,7 @@ list(REMOVE_ITEM TEV_CORE_SOURCES
 add_executable(hdrspace
   MACOSX_BUNDLE
   src/main.cpp
+  src/native/Blur.cpp
   src/native/Hdrspace.cpp
   src/native/core/JobRunner.cpp
   src/native/core/TextUtil.cpp
@@ -202,10 +203,12 @@ endif()
 # "cmake --build <dir> --target hdrspace_tests" and run the executable).
 add_executable(hdrspace_tests EXCLUDE_FROM_ALL
   tests/TestMain.cpp
+  tests/BlurTests.cpp
   tests/ColourTests.cpp
   tests/CreateViewTests.cpp
   tests/RadianceHeaderTests.cpp
   tests/JobRunnerTests.cpp
+  src/native/Blur.cpp
   src/native/core/JobRunner.cpp
   src/native/core/TextUtil.cpp
   src/native/createview/Environment.cpp
