@@ -473,10 +473,6 @@ std::string utf8FromCodepoint(int codepoint) {
     return out;
 }
 
-std::string hdrspaceWindowCaption() {
-    return "";
-}
-
 Color hdrspaceAccent(int alpha = 255) {
     return Color(244, 191, 79, alpha);
 }
@@ -923,7 +919,7 @@ bool parseGuiTestCli(int argc, char** argv, GuiTestOptions& options, std::string
         error = usage;
         return true;
     }
-    options.outputDir = fs::u8path(argv[index + 1]);
+    options.outputDir = tev::toPath(argv[index + 1]);
     for (int i = 1; i + 1 < argc; ++i) {
         if (std::string_view{argv[i]} == "--size") {
             int w = 0, h = 0;
@@ -1389,7 +1385,6 @@ public:
         const float y = static_cast<float>(m_pos.y());
         const float w = static_cast<float>(m_size.x());
         const float h = static_cast<float>(m_size.y());
-        constexpr float radius = 4.0f;
         nvgSave(ctx);
         if (cardStyle_) {
             NVGpaint shadow = nvgBoxGradient(ctx, x, y + 6.0f, w, h, 10.0f, 24.0f, Color(0, 0, 0, 140), Color(0, 0, 0, 0));
@@ -8669,10 +8664,7 @@ private:
         content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
 
         constexpr int kGlareRowSpacing = 6;
-        constexpr int kGlareSelectorWidth = 92;
         constexpr int kGlareFullRowWidth = kInspectorContentWidth;
-        constexpr int kGlareValueWidth = kGlareFullRowWidth - kGlareSelectorWidth - kGlareRowSpacing;
-        constexpr int kGlareThresholdUnitWidth = 84;
         constexpr int kGlareHalfRowWidth = (kGlareFullRowWidth - kGlareRowSpacing) / 2;
         constexpr int kGlareAngleUnitWidth = 16;
         constexpr int kGlareHalfBoxWidth = 60;
@@ -19282,7 +19274,6 @@ private:
         constexpr int kMergeContentWidth = kInspectorContentWidth;
         constexpr int kMergeHalfWidth = kInspectorHalfWidth;
         constexpr int kMergeFieldWidth = kInspectorContentWidth - kInspectorRowLabelWidth - 8;
-        constexpr int kMergeHeaderFont = 14;
         constexpr int kMergeFieldFont = 14;
         constexpr int kMergeNoteFont = 12;
         constexpr int kMergeActionFont = 14;
@@ -26065,10 +26056,7 @@ private:
     DesktopFooterRailWindow* recentHdrBarWindow_ = nullptr;
     Widget* recentHdrFilmstripHost_ = nullptr;
     RecentHdrFilmstripWidget* recentHdrFilmstrip_ = nullptr;
-    DesktopOverlayWidget* rightPlaneTabsHost_ = nullptr;
-    RailBrandBadge* rightPlaneBrandBadge_ = nullptr;
     InspectorPeekToggle* rightInspectorToggle_ = nullptr;
-    BookmarkTabButton* rightPlaneOpenButton_ = nullptr;
     BookmarkTabButton* rightPlaneImageViewerButton_ = nullptr;
     BookmarkTabButton* rightPlaneToneMappingButton_ = nullptr;
     BookmarkTabButton* rightPlaneViewVisibilityButton_ = nullptr;
@@ -26933,7 +26921,7 @@ int runHdrspaceNativeApp(int argc, char** argv) {
             if (arg.empty() || arg.rfind("--", 0) == 0) {
                 continue;
             }
-            fs::path candidate = fs::u8path(arg);
+            fs::path candidate = tev::toPath(arg);
             std::error_code ec;
             if (fs::exists(candidate, ec) && !ec && fs::is_regular_file(candidate, ec)) {
                 startupImages.push_back(fs::absolute(candidate, ec));
@@ -26963,13 +26951,13 @@ int runHdrspaceNativeApp(int argc, char** argv) {
     if (startupImages.empty() && !demoRequested) {
         if (const char* const* openedFiles = glfwGetOpenedFilenames()) {
             for (auto p = openedFiles; *p; ++p) {
-                imagesLoader->enqueue(fs::u8path(*p), "", false, nullptr);
+                imagesLoader->enqueue(tev::toPath(*p), "", false, nullptr);
             }
         }
     }
     glfwSetOpenedFilenamesCallback([](const char* imageFile) {
         if (sImageViewer && imageFile) {
-            sImageViewer->imagesLoader().enqueue(fs::u8path(imageFile), "", false, nullptr);
+            sImageViewer->imagesLoader().enqueue(tev::toPath(imageFile), "", false, nullptr);
         }
     });
 #endif

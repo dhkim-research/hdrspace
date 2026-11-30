@@ -387,7 +387,7 @@ void writeRGBE(const std::string &filename, size_t w, size_t h, float *data,
 
 /// Generate a uniformly distributed random number in [0, 1)
 inline float randf() {
-    #define RS_SCALE (1.0f / (1.0f + RAND_MAX))
+    #define RS_SCALE (1.0f / (1.0f + static_cast<float>(RAND_MAX)))
     float f;
     do {
        f = (((rand () * RS_SCALE) + rand ()) * RS_SCALE + rand()) * RS_SCALE;

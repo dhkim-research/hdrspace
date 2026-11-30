@@ -98,13 +98,6 @@ ImageStatisticsResult computeImageStatistics(
     const ImageStatisticsOptions& options
 );
 
-std::vector<uint8_t> renderImageStatisticsGraphsToRgba(
-    const ImageStatisticsResult& result,
-    EImageStatisticsGraphMode graphMode,
-    int width,
-    int panelHeight
-);
-
 std::vector<uint8_t> renderGraphPanelsToRgba(
     std::span<const ImageStatisticsGraph> graphs,
     EImageStatisticsGraphMode graphMode,

@@ -80,6 +80,5 @@ void writeRadianceHDRRounded(const std::string &path,
         bool topDownInput = false);
 void quantizeRadianceRgbRoundTrip(std::vector<float> &rgb);
 float quantizeRadianceGrayRoundTrip(float value);
-float quantizeRadianceGrayRoundTripRounded(float value);
 
 #endif

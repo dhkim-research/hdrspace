@@ -224,17 +224,6 @@ bool createViewPointInPolygon2D(const std::array<double, 2>& point, const std::v
     return inside;
 }
 
-std::array<double, 3> createViewVec3RotateZ(const std::array<double, 3>& v, double degrees) {
-    const double radians = degrees * M_PI / 180.0;
-    const double c = std::cos(radians);
-    const double s = std::sin(radians);
-    return {
-        c * v[0] - s * v[1],
-        s * v[0] + c * v[1],
-        v[2]
-    };
-}
-
 void growCreateViewBounds(CreateViewRoomInfo& info, double x, double y, double z) {
     if (!info.hasBounds) {
         info.min = {x, y, z};

@@ -601,7 +601,3 @@ float quantizeRadianceGrayRoundTripImpl(float value, bool roundMantissa) {
 float quantizeRadianceGrayRoundTrip(float value) {
     return quantizeRadianceGrayRoundTripImpl(value, false);
 }
-
-float quantizeRadianceGrayRoundTripRounded(float value) {
-    return quantizeRadianceGrayRoundTripImpl(value, true);
-}

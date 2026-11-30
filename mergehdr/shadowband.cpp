@@ -6,7 +6,6 @@
 #include <complex>
 #include <cstdint>
 #include <cstdlib>
-#include <deque>
 #include <iomanip>
 #include <limits>
 #include <numeric>
@@ -79,13 +78,6 @@ Vec3d normalize(const Vec3d &v) {
     if (!(n > 0.0))
         return makeVec(0.0, 0.0, 0.0);
     return v * (1.0 / n);
-}
-
-Vec3d rotateAroundZ(const Vec3d &v, double degrees) {
-    const double radians = degrees * kPi / 180.0;
-    const double c = std::cos(radians);
-    const double s = std::sin(radians);
-    return makeVec(c * v.x - s * v.y, s * v.x + c * v.y, v.z);
 }
 
 Vec3d rotateAroundY(const Vec3d &v, double degrees) {
@@ -394,13 +386,6 @@ double radianceLuminance(const float *rgb) {
            rgb[2] * kRadianceLumWeights[2];
 }
 
-std::vector<double> computeLuminance(const HdrImage &image) {
-    std::vector<double> luminance(image.width * image.height, 0.0);
-    for (size_t i = 0; i < luminance.size(); ++i)
-        luminance[i] = radianceLuminance(&image.rgb[i * 3]);
-    return luminance;
-}
-
 HdrImage makeGrayHdr(size_t width, size_t height, const std::vector<double> &values) {
     HdrImage image;
     image.width = width;
@@ -591,54 +576,6 @@ std::vector<double> maximumFilterBinary(const std::vector<uint8_t> &image, size_
     return out;
 }
 
-std::vector<double> maximumFilterFloat(const std::vector<double> &image, size_t width, size_t height, double windowRadius) {
-    const int size = std::max(1, static_cast<int>(windowRadius));
-    const int left = size / 2;
-    const int right = size - left - 1;
-    std::vector<double> temp(width * height, 0.0);
-    std::vector<double> out(width * height, 0.0);
-
-    for (size_t y = 0; y < height; ++y) {
-        std::deque<int> dq;
-        for (int x = 0; x < static_cast<int>(width); ++x) {
-            while (!dq.empty() && dq.front() < x - left)
-                dq.pop_front();
-            while (!dq.empty() && image[y * width + static_cast<size_t>(dq.back())] <= image[y * width + static_cast<size_t>(x)])
-                dq.pop_back();
-            dq.push_back(x);
-            const int outX = x - right;
-            if (outX >= 0)
-                temp[y * width + static_cast<size_t>(outX)] = image[y * width + static_cast<size_t>(dq.front())];
-        }
-        for (int x = std::max<int>(0, static_cast<int>(width) - right - 1); x < static_cast<int>(width); ++x) {
-            while (!dq.empty() && dq.front() < x - left)
-                dq.pop_front();
-            temp[y * width + static_cast<size_t>(x)] = image[y * width + static_cast<size_t>(dq.front())];
-        }
-    }
-
-    for (size_t x = 0; x < width; ++x) {
-        std::deque<int> dq;
-        for (int y = 0; y < static_cast<int>(height); ++y) {
-            while (!dq.empty() && dq.front() < y - left)
-                dq.pop_front();
-            while (!dq.empty() && temp[static_cast<size_t>(dq.back()) * width + x] <= temp[static_cast<size_t>(y) * width + x])
-                dq.pop_back();
-            dq.push_back(y);
-            const int outY = y - right;
-            if (outY >= 0)
-                out[static_cast<size_t>(outY) * width + x] = temp[static_cast<size_t>(dq.front()) * width + x];
-        }
-        for (int y = std::max<int>(0, static_cast<int>(height) - right - 1); y < static_cast<int>(height); ++y) {
-            while (!dq.empty() && dq.front() < y - left)
-                dq.pop_front();
-            out[static_cast<size_t>(y) * width + x] = temp[static_cast<size_t>(dq.front()) * width + x];
-        }
-    }
-
-    return out;
-}
-
 PixelGeometry geometryAt(size_t width, size_t height, int x, int y) {
     PixelGeometry sample;
     const double pixelOmega = (2.0 * kPi) / (static_cast<double>(width) * static_cast<double>(height));
@@ -778,42 +715,6 @@ std::vector<double> blendChannels(const std::vector<double> &h, const std::vecto
         out[i] = base * (1.0 - primaryMask[i]) + nearValue * primaryMask[i];
     }
     return out;
-}
-
-void inpaintMaskedRegion(std::vector<double> &channel, size_t width, size_t height, const std::vector<double> &sourceMask) {
-    std::vector<double> prev = channel;
-    std::vector<double> next = channel;
-    for (int iter = 0; iter < 160; ++iter) {
-        for (int y = 0; y < static_cast<int>(height); ++y) {
-            for (int x = 0; x < static_cast<int>(width); ++x) {
-                const size_t idx = static_cast<size_t>(y) * width + static_cast<size_t>(x);
-                if (sourceMask[idx] <= 0.01)
-                    continue;
-                double sum = 0.0;
-                double weight = 0.0;
-                for (int dy = -1; dy <= 1; ++dy) {
-                    const int ny = y + dy;
-                    if (ny < 0 || ny >= static_cast<int>(height))
-                        continue;
-                    for (int dx = -1; dx <= 1; ++dx) {
-                        const int nx = x + dx;
-                        if (dx == 0 && dy == 0)
-                            continue;
-                        if (nx < 0 || nx >= static_cast<int>(width))
-                            continue;
-                        const size_t nidx = static_cast<size_t>(ny) * width + static_cast<size_t>(nx);
-                        const double w = (dx == 0 || dy == 0) ? 1.0 : 0.70710678118;
-                        sum += prev[nidx] * w;
-                        weight += w;
-                    }
-                }
-                if (weight > 0.0)
-                    next[idx] = sum / weight;
-            }
-        }
-        prev.swap(next);
-    }
-    channel.swap(prev);
 }
 
 void interpolatePrimarySourceRegion(std::vector<double> &r, std::vector<double> &g, std::vector<double> &b,
@@ -1328,52 +1229,6 @@ Vec3d findSunDirection(const std::vector<PixelGeometry> &geometry, const HdrImag
     return normalize(weighted);
 }
 
-std::pair<int, int> directionToPixel(const Vec3d &dir, size_t width, size_t height, bool outputOrientation) {
-    Vec3d useDir = dir;
-    if (outputOrientation)
-        useDir = makeVec(-dir.x, -dir.y, dir.z);
-
-    const Vec3d forward = outputOrientation ? makeVec(0.0, -1.0, 0.0) : makeVec(0.0, 1.0, 0.0);
-    const Vec3d right = makeVec(1.0, 0.0, 0.0);
-    const Vec3d up = makeVec(0.0, 0.0, 1.0);
-
-    const double theta = std::acos(clampDot(dot(useDir, forward)));
-    if (theta > 0.5 * kPi)
-        return std::make_pair(-1, -1);
-
-    const Vec3d tangent = normalize(useDir - forward * dot(useDir, forward));
-    const double uComp = dot(tangent, right);
-    const double vComp = dot(tangent, up);
-    const double radius = theta / kPi;
-    const double nx = radius * uComp;
-    const double ny = radius * vComp;
-    const double fx = (nx + 0.5) * static_cast<double>(width) - 0.5;
-    const double fy = (0.5 - ny) * static_cast<double>(height) - 0.5;
-    return std::make_pair(static_cast<int>(std::floor(fx + 0.5)), static_cast<int>(std::floor(fy + 0.5)));
-}
-
-std::array<double, 3> integrateSourceRgb(const HdrImage &image, const std::vector<PixelGeometry> &geometry,
-        const Vec3d &sunDir, double sfov, double solidAngle) {
-    std::array<double, 3> sum{{0.0, 0.0, 0.0}};
-    const double maxAngle = sfov * kPi / 360.0;
-    for (size_t i = 0; i < geometry.size(); ++i) {
-        if (!geometry[i].valid)
-            continue;
-        if (std::acos(clampDot(dot(geometry[i].dir, sunDir))) > maxAngle)
-            continue;
-        sum[0] += image.rgb[i * 3 + 0] * geometry[i].omega;
-        sum[1] += image.rgb[i * 3 + 1] * geometry[i].omega;
-        sum[2] += image.rgb[i * 3 + 2] * geometry[i].omega;
-    }
-    std::array<double, 3> out{{0.0, 0.0, 0.0}};
-    if (solidAngle > 0.0) {
-        out[0] = sum[0] / solidAngle;
-        out[1] = sum[1] / solidAngle;
-        out[2] = sum[2] / solidAngle;
-    }
-    return out;
-}
-
 std::array<double, 3> integrateSourceRgbExact(const HdrImage &image, const Vec3d &sunDir,
         double sfov, double solidAngle) {
     const int res = static_cast<int>(image.width);
@@ -1445,52 +1300,6 @@ std::vector<double> gaussianBlurReflect(const std::vector<double> &image, size_t
         }
     }
     return out;
-}
-
-std::vector<double> rasterizeSourceLuminance(const std::vector<PixelGeometry> &geometry, size_t width, size_t height,
-        const Vec3d &sunDir, double sourceLuminance, double solidAngle) {
-    std::vector<double> source(width * height, 0.0);
-    if (!(solidAngle > 0.0) || !(sourceLuminance > 0.0))
-        return source;
-
-    const int rasterRes = 64;
-    const double omegasp = solidAngle / static_cast<double>(rasterRes * rasterRes);
-    const double sourceRadius = std::sqrt(solidAngle / kPi);
-    const double viewAngleRadians = sourceRadius * 2.0;
-
-    Vec3d worldUp = std::abs(sunDir.z) < 0.999 ? makeVec(0.0, 0.0, 1.0) : makeVec(1.0, 0.0, 0.0);
-    Vec3d right = normalize(cross(worldUp, sunDir));
-    Vec3d up = normalize(cross(sunDir, right));
-
-    std::vector<int> hitCount(width * height, 0);
-    for (int py = 0; py < rasterRes; ++py) {
-        for (int px = 0; px < rasterRes; ++px) {
-            const double nx = (static_cast<double>(px) + 0.5) / static_cast<double>(rasterRes) - 0.5;
-            const double ny = 0.5 - (static_cast<double>(py) + 0.5) / static_cast<double>(rasterRes);
-            const double u = nx * viewAngleRadians;
-            const double v = ny * viewAngleRadians;
-            const double theta = std::sqrt(u * u + v * v);
-            Vec3d dir = sunDir;
-            if (theta > 1e-12) {
-                const double sinTheta = std::sin(theta);
-                const double scale = sinTheta / theta;
-                dir = normalize(sunDir * std::cos(theta) + right * (u * scale) + up * (v * scale));
-            }
-            const std::pair<int, int> pix = directionToPixel(dir, width, height, false);
-            if (pix.first < 0 || pix.second < 0 || pix.first >= static_cast<int>(width) || pix.second >= static_cast<int>(height))
-                continue;
-            hitCount[static_cast<size_t>(pix.second) * width + static_cast<size_t>(pix.first)] += 1;
-        }
-    }
-
-    for (size_t i = 0; i < hitCount.size(); ++i) {
-        if (hitCount[i] <= 0 || !geometry[i].valid || !(geometry[i].omega > 0.0))
-            continue;
-        source[i] = sourceLuminance * static_cast<double>(hitCount[i]) * omegasp / geometry[i].omega;
-    }
-
-    const double sigma = static_cast<double>(width) / 180.0 * 0.0625;
-    return gaussianBlurReflect(source, width, height, sigma);
 }
 
 void addSourceToBlend(HdrImage &blend, const std::vector<PixelGeometry> &geometry, const Vec3d &sunDir,
@@ -1603,7 +1412,7 @@ void addSourceToBlend(HdrImage &blend, const std::vector<PixelGeometry> &geometr
     }
 }
 
-std::vector<std::string> checkHeaderLines(const std::string &prefix, const std::string &name) {
+std::vector<std::string> checkHeaderLines(const std::string &name) {
     std::vector<std::string> lines;
     lines.push_back("MERGEHDR_STEP_1= shadowband debug " + name);
     return lines;
@@ -1735,11 +1544,11 @@ ShadowbandMergeResult mergeShadowbandNative(
     result.blended = blended;
 
     if (!opts.checkPrefix.empty()) {
-        writeRadianceHDR(opts.checkPrefix + "_mask.hdr", makeGrayHdr(h.width, h.height, masks.blendMask), checkHeaderLines(opts.checkPrefix, "mask"), false, true);
-        writeRadianceHDR(opts.checkPrefix + "_srcmask.hdr", makeGrayHdr(h.width, h.height, masks.primarySourceMask), checkHeaderLines(opts.checkPrefix, "srcmask"), false, true);
-        writeRadianceHDR(opts.checkPrefix + "_H.hdr", h, checkHeaderLines(opts.checkPrefix, "H"), false, true);
-        writeRadianceHDR(opts.checkPrefix + "_V.hdr", v, checkHeaderLines(opts.checkPrefix, "V"), false, true);
-        writeRadianceHDR(opts.checkPrefix + "_ND.hdr", s, checkHeaderLines(opts.checkPrefix, "ND"), false, true);
+        writeRadianceHDR(opts.checkPrefix + "_mask.hdr", makeGrayHdr(h.width, h.height, masks.blendMask), checkHeaderLines("mask"), false, true);
+        writeRadianceHDR(opts.checkPrefix + "_srcmask.hdr", makeGrayHdr(h.width, h.height, masks.primarySourceMask), checkHeaderLines("srcmask"), false, true);
+        writeRadianceHDR(opts.checkPrefix + "_H.hdr", h, checkHeaderLines("H"), false, true);
+        writeRadianceHDR(opts.checkPrefix + "_V.hdr", v, checkHeaderLines("V"), false, true);
+        writeRadianceHDR(opts.checkPrefix + "_ND.hdr", s, checkHeaderLines("ND"), false, true);
         if (result.hasSource) {
             HdrImage src = blended;
             src.rgb.assign(src.width * src.height * 3, 0.0f);
@@ -1749,11 +1558,11 @@ ShadowbandMergeResult mergeShadowbandNative(
             std::vector<double> srcOmega;
             addSourceToBlend(src, geometry, sunDir, result.sourceRgb, result.sourceSolidAngle,
                 &srcRaw, &srcBlurred, &srcCounts, &srcOmega);
-            writeRadianceHDR(opts.checkPrefix + "_src.hdr", src, checkHeaderLines(opts.checkPrefix, "src"), false, true);
-            writeRadianceHDR(opts.checkPrefix + "_src_raw.hdr", makeGrayHdr(src.width, src.height, srcRaw), checkHeaderLines(opts.checkPrefix, "src_raw"), false, true);
-            writeRadianceHDR(opts.checkPrefix + "_src_blur.hdr", makeGrayHdr(src.width, src.height, srcBlurred), checkHeaderLines(opts.checkPrefix, "src_blur"), false, true);
-            writeRadianceHDR(opts.checkPrefix + "_src_count.hdr", makeGrayHdr(src.width, src.height, srcCounts), checkHeaderLines(opts.checkPrefix, "src_count"), false, true);
-            writeRadianceHDR(opts.checkPrefix + "_src_omega.hdr", makeGrayHdr(src.width, src.height, srcOmega), checkHeaderLines(opts.checkPrefix, "src_omega"), false, true);
+            writeRadianceHDR(opts.checkPrefix + "_src.hdr", src, checkHeaderLines("src"), false, true);
+            writeRadianceHDR(opts.checkPrefix + "_src_raw.hdr", makeGrayHdr(src.width, src.height, srcRaw), checkHeaderLines("src_raw"), false, true);
+            writeRadianceHDR(opts.checkPrefix + "_src_blur.hdr", makeGrayHdr(src.width, src.height, srcBlurred), checkHeaderLines("src_blur"), false, true);
+            writeRadianceHDR(opts.checkPrefix + "_src_count.hdr", makeGrayHdr(src.width, src.height, srcCounts), checkHeaderLines("src_count"), false, true);
+            writeRadianceHDR(opts.checkPrefix + "_src_omega.hdr", makeGrayHdr(src.width, src.height, srcOmega), checkHeaderLines("src_omega"), false, true);
         }
     }
 

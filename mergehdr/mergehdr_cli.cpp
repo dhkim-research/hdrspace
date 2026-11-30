@@ -2141,12 +2141,10 @@ double effectiveExposure(const FrameInfo &frame, double scaleTotal) {
 }
 
 void emitRangeStats(const std::vector<FrameInfo> &frames, double saturationOffset, double rangeValue,
-                    const ColorHeaders *colorHeaders, const std::vector<float> &cscale) {
+                    const ColorHeaders *colorHeaders) {
     if (colorHeaders == nullptr || colorHeaders->raw)
         return;
 
-    // cam2rgb already holds cscale (buildColorHeaders); multiplying by it again squared it (#19).
-    (void) cscale;
     double calcfac = 0.0;
     for (int idx = 0; idx < 3; ++idx)
         calcfac += colorHeaders->luminanceRgb[idx] * colorHeaders->cam2rgb.row(idx).sum();
@@ -2177,7 +2175,6 @@ std::vector<std::string> buildHeaderLines(const GlobalOptions &global, const Run
                                           const std::vector<FrameInfo> &frames,
                                           const ColorHeaders *colorHeaders,
                                           const std::vector<float> &rawMultipliers,
-                                          const std::vector<float> &cscale,
                                           int effectiveBlacklevel,
                                           int effectiveWhitepoint,
                                           const std::string &coreStep,
@@ -6805,7 +6802,7 @@ int printMakelist(const GlobalOptions &global, const RunOptions &opts) {
 
     std::string coreStep = buildCoreStep(resolved, xyzcamValues, rawMultipliers, cscale, levels);
     std::string commandLine = buildCommandLine(global, resolved);
-    std::vector<std::string> lines = buildHeaderLines(global, resolved, frames, colorHeadersPtr, rawMultipliers, cscale,
+    std::vector<std::string> lines = buildHeaderLines(global, resolved, frames, colorHeadersPtr, rawMultipliers,
                                                       levels.headerBlacklevel, levels.headerWhitepoint, coreStep, commandLine);
     if (!resolved.vfilePath.empty())
         lines.push_back("VIGNETTING_CORRECTION= " + resolved.vfilePath);
@@ -6885,12 +6882,12 @@ int runMerge(const GlobalOptions &global, const RunOptions &opts) {
     }
 
     if (!jpegInput)
-        emitRangeStats(frames, resolved.saturation, resolved.rangeValue, colorHeadersPtr, cscale);
+        emitRangeStats(frames, resolved.saturation, resolved.rangeValue, colorHeadersPtr);
 
     ResolvedRawLevels levels = jpegInput ? ResolvedRawLevels() : resolveRawLevels(resolved, frames);
     std::string coreStep = buildCoreStep(resolved, xyzcamValues, rawMultipliers, cscale, levels, jpegInput);
     std::string commandLine = buildCommandLine(global, resolved);
-    std::vector<std::string> lines = buildHeaderLines(global, resolved, frames, colorHeadersPtr, rawMultipliers, cscale,
+    std::vector<std::string> lines = buildHeaderLines(global, resolved, frames, colorHeadersPtr, rawMultipliers,
                                                       levels.headerBlacklevel, levels.headerWhitepoint, coreStep, commandLine);
     if (jpegInput) {
         lines.push_back("MERGEHDR_INPUT= JPEG");

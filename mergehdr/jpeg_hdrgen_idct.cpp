@@ -1120,16 +1120,6 @@ public:
 	FAST_FLOAT		GetRowEntry(int row) const;
 };
 
-// Real replacement for range_limit[] lookup (0-1 output)
-inline static FAST_FLOAT
-real_range_limit(FAST_FLOAT fv)
-{
-	FAST_FLOAT	v = (fv + (FAST_FLOAT)(CENTERJSAMPLE<<3))/VALUE_MAX;
-	if (v > 1.f) return 1.f;
-	if (v < 0) return .0f;
-	return v;
-}
-
 // Get QT table index from table for a positive, normalized component and QF
 inline static int
 getQTindex(const unsigned char compQT[N_COMP_QT], FAST_FLOAT fn, FAST_FLOAT qn)

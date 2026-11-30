@@ -2110,26 +2110,6 @@ ImageStatisticsResult computeImageStatistics(
     return result;
 }
 
-std::vector<uint8_t> renderImageStatisticsGraphsToRgba(
-    const ImageStatisticsResult& result,
-    EImageStatisticsGraphMode graphMode,
-    int width,
-    int panelHeight
-) {
-    if (result.graphs.empty() || width <= 0 || panelHeight <= 0) {
-        return {};
-    }
-
-    return renderGraphPanelsToRgba(
-        result.graphs,
-        graphMode,
-        width,
-        panelHeight * static_cast<int>(result.graphs.size()),
-        nanogui::Color(18, 22, 31, 255),
-        nullptr
-    );
-}
-
 std::vector<uint8_t> renderGraphPanelsToRgba(
     std::span<const ImageStatisticsGraph> graphs,
     EImageStatisticsGraphMode graphMode,

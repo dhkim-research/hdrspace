@@ -75,8 +75,6 @@ double createViewSphericalQuadSolidAngle(
 
 bool createViewPointInPolygon2D(const std::array<double, 2>& point, const std::vector<std::array<double, 2>>& polygon);
 
-std::array<double, 3> createViewVec3RotateZ(const std::array<double, 3>& v, double degrees);
-
 void growCreateViewBounds(CreateViewRoomInfo& info, double x, double y, double z);
 
 CreateViewTransform createViewTransformMultiply(const CreateViewTransform& a, const CreateViewTransform& b);

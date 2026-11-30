@@ -169,7 +169,6 @@ public:
     bool valid() const { return !samples_.empty(); }
     nanogui::Vector2i imageSize() const { return imageSize_; }
     size_t sampleCount() const { return samples_.size(); }
-    const GazeProjectionInfo& projectionInfo() const { return projectionInfo_; }
     const GazeLuminanceInfo& luminanceInfo() const { return luminanceInfo_; }
     std::string_view channelDescription() const { return channelDescription_; }
     std::string_view statusMessage() const { return statusMessage_; }
