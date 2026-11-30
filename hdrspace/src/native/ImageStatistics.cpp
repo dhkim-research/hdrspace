@@ -5,6 +5,7 @@
 
 #include "glareeval.h"
 #include "hdrimage.h"
+#include "colour.h"
 
 #include <algorithm>
 #include <array>
@@ -25,7 +26,7 @@ namespace native {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr float kWhiteEfficacy = 179.0f;
+constexpr float kWhiteEfficacy = static_cast<float>(colour::kWhiteEfficacy);
 
 enum class EDetectedProjection {
     Unknown,
@@ -269,31 +270,25 @@ void findAttributeValues(std::span<const tev::AttributeNode> nodes, std::string_
     }
 }
 
+std::array<float, 3> radianceLuminanceWeights() {
+    constexpr std::array<double, 3> w = colour::luminanceWeights(colour::kRadiance);
+    return {static_cast<float>(w[0]), static_cast<float>(w[1]), static_cast<float>(w[2])};
+}
+
 Matrix3f primariesToXyzMatrix(const tev::chroma_t& chroma) {
-    Matrix3f pxyz = Matrix3f{1.0f};
-    for (int c = 0; c < 3; ++c) {
-        const float x = chroma[static_cast<size_t>(c)].x();
-        const float y = chroma[static_cast<size_t>(c)].y();
-        const float z = 1.0f - x - y;
-        pxyz.m[static_cast<size_t>(c)][0] = x;
-        pxyz.m[static_cast<size_t>(c)][1] = y;
-        pxyz.m[static_cast<size_t>(c)][2] = z;
+    colour::Chromaticities c{};
+    for (size_t i = 0; i < 4; ++i) {
+        c[2 * i] = chroma[i].x();
+        c[2 * i + 1] = chroma[i].y();
     }
-
-    Vector3f wxyz;
-    wxyz[0] = chroma[3].x() / chroma[3].y();
-    wxyz[1] = 1.0f;
-    wxyz[2] = (1.0f - chroma[3].x() - chroma[3].y()) / chroma[3].y();
-
-    const Vector3f scales = inverse(pxyz) * wxyz;
-    Matrix3f rgbToXyz = pxyz;
-    for (int c = 0; c < 3; ++c) {
-        rgbToXyz.m[static_cast<size_t>(c)][0] *= scales[c];
-        rgbToXyz.m[static_cast<size_t>(c)][1] *= scales[c];
-        rgbToXyz.m[static_cast<size_t>(c)][2] *= scales[c];
+    const colour::Matrix3 m = colour::rgbToXyz(c);
+    Matrix3f result{1.0f};
+    for (size_t row = 0; row < 3; ++row) {
+        for (size_t col = 0; col < 3; ++col) {
+            result.m[col][row] = static_cast<float>(m[row][col]);
+        }
     }
-
-    return rgbToXyz;
+    return result;
 }
 
 std::optional<tev::chroma_t> parseTargetChroma(std::span<const tev::AttributeNode> nodes) {
@@ -588,7 +583,7 @@ StatisticsColorInfo resolveStatisticsColorInfo(
 
     if (looksLikeTechnoteamOrLmk(image.attributes())) {
         info.luminanceMode = EStatisticsLuminanceMode::Weighted;
-        info.luminanceWeights = {0.26507413f, 0.67011464f, 0.06481124f};
+        info.luminanceWeights = radianceLuminanceWeights();
         info.description = "Technoteam/LMK Radiance fallback";
         return info;
     }
@@ -596,7 +591,7 @@ StatisticsColorInfo resolveStatisticsColorInfo(
     if (const auto format = findAttributeValue(image.attributes(), "FORMAT");
         format && toLowerCopy(std::string{*format}).find("rgbe") != std::string::npos) {
         info.luminanceMode = EStatisticsLuminanceMode::Weighted;
-        info.luminanceWeights = {0.26507413f, 0.67011464f, 0.06481124f};
+        info.luminanceWeights = radianceLuminanceWeights();
         info.description = "standard Radiance RGBE fallback";
         return info;
     }
@@ -1700,7 +1695,8 @@ SoftAxisLayout buildSoftAxisLayout(
 }
 
 float softColorLuminance(const Color& color) {
-    return 0.2126f * color.r() + 0.7152f * color.g() + 0.0722f * color.b();
+    constexpr std::array<double, 3> w = colour::luminanceWeights(colour::kSrgb);
+    return static_cast<float>(w[0]) * color.r() + static_cast<float>(w[1]) * color.g() + static_cast<float>(w[2]) * color.b();
 }
 
 struct SoftDerivedGraphColors {

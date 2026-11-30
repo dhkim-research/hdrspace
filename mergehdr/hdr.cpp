@@ -1,4 +1,5 @@
 #include "mergehdrcore.h"
+#include "colour.h"
 #include <string.h>
 #include <limits>
 #include <unordered_set>
@@ -1054,13 +1055,14 @@ void ExposureSeries::vcal() {
     Eigen::VectorXd b(nPixels);
 
     cout << "Fitting a 6-th order polynomial to the vignetting profile .." << endl;
+    constexpr std::array<double, 3> kSrgbWeights = colour::luminanceWeights(colour::kSrgb);
     size_t idx = 0;
 
     for (size_t y=0; y<height; y += skip) {
         float3 *ptr = image_demosaiced + y*width;
         double dy = ((y + 0.5f) - center_y)*size_scale, dy2 = dy*dy;
         for (size_t x=0; x<width; x += skip) {
-            double luminance = ptr[0][0] * 0.212671 + ptr[0][1] * 0.715160 + ptr[0][2] * 0.072169;
+            double luminance = ptr[0][0] * kSrgbWeights[0] + ptr[0][1] * kSrgbWeights[1] + ptr[0][2] * kSrgbWeights[2];
             double dx = ((x + 0.5f) - center_x) * size_scale, dx2 = dx*dx;
             double dist2 = dx2+dy2, dist4 = dist2*dist2, dist6 = dist4*dist2;
             A(idx, 0) = 1.0f;

@@ -1,6 +1,7 @@
 #include "glareeval.h"
 
 #include "hdrimage.h"
+#include "colour.h"
 #include "cie2006_cone_fundamentals.h"
 #include "srgb_mallett2019_d65.h"
 
@@ -115,7 +116,7 @@ struct BoundedCache {
 };
 
 const double kPi = std::acos(-1.0);
-const double kWhiteEfficacy = 179.0;
+using colour::kWhiteEfficacy;
 const double kDgmScaleThreshold = 2.346;
 const double kDgmThresholdCapDegrees = 6.552;
 
@@ -152,39 +153,6 @@ const char *hdrvdpConeFundamentalsLabel(ViewVisibilitySummaryOptions::ConeFundam
 
 const char *hdrvdpXyzToDisplayLabel(ViewVisibilitySummaryOptions::XyzToDisplay xyzToDisplay) {
     return xyzToDisplay == ViewVisibilitySummaryOptions::XyzToDisplay::Convert ? "convert" : "direct";
-}
-
-Vec3d viewVisibilityInputXyzAt(
-    const HdrImage &image,
-    size_t pixelIndex,
-    ViewVisibilitySummaryOptions::InputColor inputColor,
-    double inputScale
-) {
-    const size_t index = pixelIndex * 3;
-    const double c0 = static_cast<double>(image.rgb[index + 0]);
-    const double c1 = static_cast<double>(image.rgb[index + 1]);
-    const double c2 = static_cast<double>(image.rgb[index + 2]);
-
-    if (inputColor == ViewVisibilitySummaryOptions::InputColor::Xyz ||
-        inputColor == ViewVisibilitySummaryOptions::InputColor::XyzCdm2)
-        return Vec3d{c0 * inputScale, c1 * inputScale, c2 * inputScale};
-
-    const double r = c0 * inputScale;
-    const double g = c1 * inputScale;
-    const double b = c2 * inputScale;
-    if (inputColor == ViewVisibilitySummaryOptions::InputColor::Srgb) {
-        return Vec3d{
-            0.4124564 * r + 0.3575761 * g + 0.1804375 * b,
-            0.2126729 * r + 0.7151522 * g + 0.0721750 * b,
-            0.0193339 * r + 0.1191920 * g + 0.9503041 * b,
-        };
-    }
-
-    return Vec3d{
-        0.51408315 * r + 0.32388874 * g + 0.16202811 * b,
-        0.26507413 * r + 0.67011463 * g + 0.06481124 * b,
-        0.02409765 * r + 0.12285435 * g + 0.85334803 * b,
-    };
 }
 
 struct ViewBasis {
@@ -376,18 +344,6 @@ bool parseSensorToXyz(const HdrImage &image, Mat3d &sensorToXyz) {
     return invertMatrix(xyzCam, sensorToXyz);
 }
 
-std::array<double, 8> radiancePrimariesAndWhite() {
-    return {{0.6400, 0.3300, 0.2900, 0.6000, 0.1500, 0.0600, 0.3333, 0.3333}};
-}
-
-std::array<double, 8> srgbPrimariesAndWhite() {
-    return {{0.6400, 0.3300, 0.3000, 0.6000, 0.1500, 0.0600, 0.3127, 0.3290}};
-}
-
-std::array<double, 8> xyzPrimariesAndWhite() {
-    return {{1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.3333, 0.3333}};
-}
-
 bool samePrimariesAndWhite(const std::array<double, 8> &a, const std::array<double, 8> &b, double eps = 5e-3) {
     for (size_t i = 0; i < a.size(); ++i) {
         if (std::abs(a[i] - b[i]) > eps)
@@ -396,118 +352,49 @@ bool samePrimariesAndWhite(const std::array<double, 8> &a, const std::array<doub
     return true;
 }
 
-Mat3d radianceRgbToXyzMatrix() {
-    Mat3d matrix{};
-    matrix.m[0][0] = 0.51408315;
-    matrix.m[0][1] = 0.32388874;
-    matrix.m[0][2] = 0.16202811;
-    matrix.m[1][0] = 0.26507413;
-    matrix.m[1][1] = 0.67011463;
-    matrix.m[1][2] = 0.06481124;
-    matrix.m[2][0] = 0.02409765;
-    matrix.m[2][1] = 0.12285435;
-    matrix.m[2][2] = 0.85334803;
+Mat3d toMat3d(const colour::Matrix3 &source) {
+    Mat3d matrix;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            matrix.m[r][c] = source[static_cast<size_t>(r)][static_cast<size_t>(c)];
     return matrix;
 }
 
 bool primariesToXyzMatrix(const std::array<double, 8> &primaries, Mat3d &matrix) {
-    const double rx = primaries[0];
-    const double ry = primaries[1];
-    const double gx = primaries[2];
-    const double gy = primaries[3];
-    const double bx = primaries[4];
-    const double by = primaries[5];
-    const double wx = primaries[6];
-    const double wy = primaries[7];
-    // Only the white y is divided by. Primaries with y = 0 are valid: XYZ identity primaries
-    // (1 0, 0 1, 0 0), as hdrspace's "Interpret file as > XYZ" writes them, give the weights 0 1 0.
-    // A degenerate set is caught by the matrix inversion.
-    if (!(wy > 0.0))
+    colour::Matrix3 m{};
+    if (!colour::rgbToXyz(primaries, m))
         return false;
-
-    Mat3d pxyz{};
-    pxyz.m[0][0] = rx;
-    pxyz.m[1][0] = ry;
-    pxyz.m[2][0] = 1.0 - rx - ry;
-    pxyz.m[0][1] = gx;
-    pxyz.m[1][1] = gy;
-    pxyz.m[2][1] = 1.0 - gx - gy;
-    pxyz.m[0][2] = bx;
-    pxyz.m[1][2] = by;
-    pxyz.m[2][2] = 1.0 - bx - by;
-
-    Mat3d inversePxyz;
-    if (!invertMatrix(pxyz, inversePxyz))
-        return false;
-
-    const Vec3d white{
-        wx / wy,
-        1.0,
-        (1.0 - wx - wy) / wy,
-    };
-
-    const Vec3d scales{
-        inversePxyz.m[0][0] * white.x + inversePxyz.m[0][1] * white.y + inversePxyz.m[0][2] * white.z,
-        inversePxyz.m[1][0] * white.x + inversePxyz.m[1][1] * white.y + inversePxyz.m[1][2] * white.z,
-        inversePxyz.m[2][0] * white.x + inversePxyz.m[2][1] * white.y + inversePxyz.m[2][2] * white.z,
-    };
-
-    matrix = pxyz;
-    for (int col = 0; col < 3; ++col) {
-        matrix.m[0][col] *= (col == 0 ? scales.x : (col == 1 ? scales.y : scales.z));
-        matrix.m[1][col] *= (col == 0 ? scales.x : (col == 1 ? scales.y : scales.z));
-        matrix.m[2][col] *= (col == 0 ? scales.x : (col == 1 ? scales.y : scales.z));
-    }
+    matrix = toMat3d(m);
     return true;
 }
 
 bool weightsFromPrimaries(const std::array<double, 8> &primaries, std::array<double, 3> &weights) {
-    const double rx = primaries[0];
-    const double ry = primaries[1];
-    const double gx = primaries[2];
-    const double gy = primaries[3];
-    const double bx = primaries[4];
-    const double by = primaries[5];
-    const double wx = primaries[6];
-    const double wy = primaries[7];
-    // Only the white y is divided by. Primaries with y = 0 are valid: XYZ identity primaries
-    // (1 0, 0 1, 0 0), as hdrspace's "Interpret file as > XYZ" writes them, give the weights 0 1 0.
-    // A degenerate set is caught by the matrix inversion.
-    if (!(wy > 0.0))
+    colour::Matrix3 m{};
+    if (!colour::rgbToXyz(primaries, m))
         return false;
-
-    Mat3d pxyz;
-    pxyz.m[0][0] = rx;
-    pxyz.m[1][0] = ry;
-    pxyz.m[2][0] = 1.0 - rx - ry;
-    pxyz.m[0][1] = gx;
-    pxyz.m[1][1] = gy;
-    pxyz.m[2][1] = 1.0 - gx - gy;
-    pxyz.m[0][2] = bx;
-    pxyz.m[1][2] = by;
-    pxyz.m[2][2] = 1.0 - bx - by;
-
-    Mat3d inversePxyz;
-    if (!invertMatrix(pxyz, inversePxyz))
-        return false;
-
-    const Vec3d white{
-        wx / wy,
-        1.0,
-        (1.0 - wx - wy) / wy,
-    };
-
-    const Vec3d scales{
-        inversePxyz.m[0][0] * white.x + inversePxyz.m[0][1] * white.y + inversePxyz.m[0][2] * white.z,
-        inversePxyz.m[1][0] * white.x + inversePxyz.m[1][1] * white.y + inversePxyz.m[1][2] * white.z,
-        inversePxyz.m[2][0] * white.x + inversePxyz.m[2][1] * white.y + inversePxyz.m[2][2] * white.z,
-    };
-
-    weights[0] = pxyz.m[1][0] * scales.x;
-    weights[1] = pxyz.m[1][1] * scales.y;
-    weights[2] = pxyz.m[1][2] * scales.z;
+    weights = m[1];
     return std::isfinite(weights[0]) && std::isfinite(weights[1]) && std::isfinite(weights[2]) &&
            (weights[0] > 0.0 || weights[1] > 0.0 || weights[2] > 0.0);
+}
+
+std::array<double, 8> radianceChromaticities(const HdrImage &image) {
+    std::array<double, 8> declared{};
+    if ((parseTargetPrimariesAndWhite(image, declared) || parseRadiancePrimaries(image, declared)) &&
+        colour::sameRgbPrimaries(declared, colour::kRadiance))
+        return declared;
+    return colour::kRadiance;
+}
+
+Mat3d viewVisibilityRgbToXyz(const HdrImage &image, ViewVisibilitySummaryOptions::InputColor inputColor) {
+    switch (inputColor) {
+        case ViewVisibilitySummaryOptions::InputColor::Xyz:
+        case ViewVisibilitySummaryOptions::InputColor::XyzCdm2:
+            return Mat3d{};
+        case ViewVisibilitySummaryOptions::InputColor::Srgb:
+            return toMat3d(colour::rgbToXyz(colour::kSrgb));
+        default:
+            return toMat3d(colour::rgbToXyz(radianceChromaticities(image)));
+    }
 }
 
 bool weightsFromSensorToXyz(const Mat3d &sensorToXyz, std::array<double, 3> &weights) {
@@ -602,23 +489,23 @@ EquivalentLuminanceInputInfo resolveEquivalentLuminanceInputInfo(const HdrImage 
 
     std::array<double, 8> primaries{};
     if (parseTargetPrimariesAndWhite(image, primaries) || parseRadiancePrimaries(image, primaries)) {
-        if (samePrimariesAndWhite(primaries, xyzPrimariesAndWhite())) {
+        if (samePrimariesAndWhite(primaries, colour::kXyz)) {
             info.mode = EquivalentLuminanceInputInfo::Xyz;
             info.description = "XYZ input";
             return info;
         }
-        if (samePrimariesAndWhite(primaries, srgbPrimariesAndWhite())) {
+        if (samePrimariesAndWhite(primaries, colour::kSrgb)) {
             info.mode = EquivalentLuminanceInputInfo::Srgb;
             if (!primariesToXyzMatrix(primaries, info.rgbToXyz))
                 throw std::runtime_error("Could not derive sRGB->XYZ conversion for Eqv_Luminance.");
-            if (!invertMatrix(radianceRgbToXyzMatrix(), info.xyzToRadianceRgb))
+            if (!invertMatrix(toMat3d(colour::rgbToXyz(colour::kRadiance)), info.xyzToRadianceRgb))
                 throw std::runtime_error("Could not derive XYZ->Radiance RGB conversion for Eqv_Luminance.");
             info.description = "sRGB input";
             return info;
         }
-        if (samePrimariesAndWhite(primaries, radiancePrimariesAndWhite())) {
+        if (samePrimariesAndWhite(primaries, colour::kRadiance)) {
             info.mode = EquivalentLuminanceInputInfo::RadianceRgb;
-            info.rgbToXyz = radianceRgbToXyzMatrix();
+            info.rgbToXyz = toMat3d(colour::rgbToXyz(primaries));
             info.description = "Radiance RGB input";
             return info;
         }
@@ -634,7 +521,7 @@ EquivalentLuminanceInputInfo resolveEquivalentLuminanceInputInfo(const HdrImage 
 
     if (looksLikePlainRadianceRgb(image)) {
         info.mode = EquivalentLuminanceInputInfo::RadianceRgb;
-        info.rgbToXyz = radianceRgbToXyzMatrix();
+        info.rgbToXyz = toMat3d(colour::rgbToXyz(colour::kRadiance));
         info.description = "Plain Radiance RGB fallback";
         return info;
     }
@@ -761,14 +648,14 @@ HeaderLuminanceInfo resolveLuminanceInfo(const HdrImage &image) {
 
     if (looksLikeTechnoteamOrLmk(image)) {
         info.mode = HeaderLuminanceInfo::Weighted;
-        info.weights = {{0.265074126, 0.670114631, 0.064811243}};
+        info.weights = colour::luminanceWeights(colour::kRadiance);
         info.description = "Technoteam/LMK Radiance fallback";
         return info;
     }
 
     if (looksLikePlainRadianceRgb(image)) {
         info.mode = HeaderLuminanceInfo::Weighted;
-        info.weights = {{0.265074126, 0.670114631, 0.064811243}};
+        info.weights = colour::luminanceWeights(colour::kRadiance);
         info.description = "Plain Radiance RGB fallback";
         return info;
     }
@@ -785,7 +672,7 @@ HeaderLuminanceInfo resolveViewVisibilityLuminanceInfo(const HdrImage &image) {
 
     if (!image.rgb.empty() && image.rgb.size() == image.width * image.height * 3) {
         info.mode = HeaderLuminanceInfo::Weighted;
-        info.weights = {{0.265074126, 0.670114631, 0.064811243}};
+        info.weights = colour::luminanceWeights(colour::kRadiance);
         info.description = "View visibility RGB fallback";
     }
 
@@ -809,11 +696,12 @@ double luminanceAt(const HdrImage &image, size_t x, size_t y, const HeaderLumina
 }
 
 double radianceRgbLuminanceRawAt(const HdrImage &image, size_t x, size_t y) {
+    constexpr std::array<double, 3> w = colour::luminanceWeights(colour::kRadiance);
     const size_t index = (y * image.width + x) * 3;
     return
-        static_cast<double>(image.rgb[index + 0]) * 0.265074126 +
-        static_cast<double>(image.rgb[index + 1]) * 0.670114631 +
-        static_cast<double>(image.rgb[index + 2]) * 0.064811243;
+        static_cast<double>(image.rgb[index + 0]) * w[0] +
+        static_cast<double>(image.rgb[index + 1]) * w[1] +
+        static_cast<double>(image.rgb[index + 2]) * w[2];
 }
 
 double compareMaskWeightAt(const HdrImage &image, size_t x, size_t y) {
@@ -822,6 +710,25 @@ double compareMaskWeightAt(const HdrImage &image, size_t x, size_t y) {
 }
 
 Vec3d mulMat3Vec(const Mat3d &matrix, const Vec3d &value);
+
+struct ViewVisibilityInput {
+    Mat3d toXyz;
+    double scale = 1.0;
+};
+
+ViewVisibilityInput viewVisibilityInput(const HdrImage &image, ViewVisibilitySummaryOptions::InputColor inputColor) {
+    return {viewVisibilityRgbToXyz(image, inputColor), viewVisibilityInputScale(image, inputColor)};
+}
+
+Vec3d viewVisibilityInputXyzAt(const HdrImage &image, size_t pixelIndex, const ViewVisibilityInput &input) {
+    const size_t index = pixelIndex * 3;
+    const Vec3d rgb{
+        static_cast<double>(image.rgb[index + 0]) * input.scale,
+        static_cast<double>(image.rgb[index + 1]) * input.scale,
+        static_cast<double>(image.rgb[index + 2]) * input.scale,
+    };
+    return mulMat3Vec(input.toXyz, rgb);
+}
 
 Vec3d equivalentLuminanceXyzAt(
     const HdrImage &image,
@@ -2992,10 +2899,9 @@ Vec3d hdrvdpPreMtfChannelsAt(
     size_t pixelIndex,
     HdrvdpPreparedImageMode mode,
     const Mat3d &xyzToNativePreAod,
-    ViewVisibilitySummaryOptions::InputColor inputColor,
-    double inputScale
+    const ViewVisibilityInput &input
 ) {
-    const Vec3d xyzIn = viewVisibilityInputXyzAt(image, pixelIndex, inputColor, inputScale);
+    const Vec3d xyzIn = viewVisibilityInputXyzAt(image, pixelIndex, input);
     if (mode == HdrvdpPreparedImageMode::NativeTransformed) {
         const Vec3d native = mulMat3Vec(xyzToNativePreAod, xyzIn);
         return Vec3d{std::max(1e-6, native.x), std::max(1e-6, native.y), std::max(1e-6, native.z)};
@@ -3034,9 +2940,9 @@ HdrvdpPreparedImage prepareHdrvdpImage(
     std::vector<double> workY(pixelCount, 0.0);
     std::vector<double> workZ(pixelCount, 0.0);
 
-    const double inputScale = viewVisibilityInputScale(image, inputColor);
+    const ViewVisibilityInput input = viewVisibilityInput(image, inputColor);
     for (size_t i = 0; i < pixelCount; ++i) {
-        const Vec3d channels = hdrvdpPreMtfChannelsAt(image, i, mode, spectralContext.xyzToNativePreAod, inputColor, inputScale);
+        const Vec3d channels = hdrvdpPreMtfChannelsAt(image, i, mode, spectralContext.xyzToNativePreAod, input);
         workX[i] = channels.x;
         workY[i] = channels.y;
         workZ[i] = channels.z;
@@ -4075,42 +3981,11 @@ double dgmThresholdSolidAngleForDir(const Vec3d &dir, const ViewBasis &view) {
 // ============================================================================================
 namespace eg {
 
-// ---- color.h: CIE luminance coefficients evaluated exactly like the Radiance macros ----
-#define EG_CIE_x_r 0.640
-#define EG_CIE_y_r 0.330
-#define EG_CIE_x_g 0.290
-#define EG_CIE_y_g 0.600
-#define EG_CIE_x_b 0.150
-#define EG_CIE_y_b 0.060
-#define EG_CIE_x_w (1./3.)
-#define EG_CIE_y_w (1./3.)
-#define EG_CIE_D (EG_CIE_x_r*(EG_CIE_y_g - EG_CIE_y_b) + EG_CIE_x_g*(EG_CIE_y_b - EG_CIE_y_r) + \
-                  EG_CIE_x_b*(EG_CIE_y_r - EG_CIE_y_g))
-#define EG_CIE_C_rD ((1./EG_CIE_y_w) * (EG_CIE_x_w*(EG_CIE_y_g - EG_CIE_y_b) - \
-                     EG_CIE_y_w*(EG_CIE_x_g - EG_CIE_x_b) + EG_CIE_x_g*EG_CIE_y_b - EG_CIE_x_b*EG_CIE_y_g))
-#define EG_CIE_C_gD ((1./EG_CIE_y_w) * (EG_CIE_x_w*(EG_CIE_y_b - EG_CIE_y_r) - \
-                     EG_CIE_y_w*(EG_CIE_x_b - EG_CIE_x_r) - EG_CIE_x_r*EG_CIE_y_b + EG_CIE_x_b*EG_CIE_y_r))
-#define EG_CIE_C_bD ((1./EG_CIE_y_w) * (EG_CIE_x_w*(EG_CIE_y_r - EG_CIE_y_g) - \
-                     EG_CIE_y_w*(EG_CIE_x_r - EG_CIE_x_g) + EG_CIE_x_r*EG_CIE_y_g - EG_CIE_x_g*EG_CIE_y_r))
-// = 0.26510582010582007, 0.67010582010581987, 0.064788359788359784 (current Radiance color.h,
-// equal-energy white); older Radiance releases used 0.3333 white (0.265074126/0.670114631/0.064811243).
-const double CIE_rf = (EG_CIE_y_r*EG_CIE_C_rD/EG_CIE_D);
-const double CIE_gf = (EG_CIE_y_g*EG_CIE_C_gD/EG_CIE_D);
-const double CIE_bf = (EG_CIE_y_b*EG_CIE_C_bD/EG_CIE_D);
-#undef EG_CIE_x_r
-#undef EG_CIE_y_r
-#undef EG_CIE_x_g
-#undef EG_CIE_y_g
-#undef EG_CIE_x_b
-#undef EG_CIE_y_b
-#undef EG_CIE_x_w
-#undef EG_CIE_y_w
-#undef EG_CIE_D
-#undef EG_CIE_C_rD
-#undef EG_CIE_C_gD
-#undef EG_CIE_C_bD
+const double CIE_rf = colour::luminanceWeights(colour::kRadiance)[0];
+const double CIE_gf = colour::luminanceWeights(colour::kRadiance)[1];
+const double CIE_bf = colour::luminanceWeights(colour::kRadiance)[2];
 
-const double WHTEFFICACY = 179.;
+const double WHTEFFICACY = colour::kWhiteEfficacy;
 const double FTINY = 1e-6;
 const double PI = 3.14159265358979323846;
 const double kMPi = 3.14159265358979323846;
@@ -5841,14 +5716,14 @@ std::vector<float> greyValues(const HdrImage &img, double exposure, const std::a
             const size_t src = static_cast<size_t>(y) * static_cast<size_t>(xr) + static_cast<size_t>(x);
             const size_t dst = static_cast<size_t>(x) * static_cast<size_t>(yr) + static_cast<size_t>(y);
             if (equivalentLuminance) {
-                grey[dst] = static_cast<float>((*equivalentLuminance)[src] / 179.0);
+                grey[dst] = static_cast<float>((*equivalentLuminance)[src] / WHTEFFICACY);
                 continue;
             }
             float c[3];
             c[0] = static_cast<float>(img.rgb[src*3 + 0] * sf);
             c[1] = static_cast<float>(img.rgb[src*3 + 1] * sf);
             c[2] = static_cast<float>(img.rgb[src*3 + 2] * sf);
-            grey[dst] = static_cast<float>((WHTEFFICACY * (w[0]*c[0] + w[1]*c[1] + w[2]*c[2])) / 179.0);
+            grey[dst] = static_cast<float>((WHTEFFICACY * (w[0]*c[0] + w[1]*c[1] + w[2]*c[2])) / WHTEFFICACY);
         }
     }
     return grey;
@@ -6097,7 +5972,7 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
         const LuminanceWeights lw = resolveGlareWeights(img);
         // A picture marked as cd/m² (HDRSPACE_COLOR) holds 179 times the Radiance values: Glare
         // follows the mark like the viewer and Statistics. Other pictures are read as evalglare does.
-        const double markScale = radianceValuesInCdm2(img.header) ? 179.0 : 1.0;
+        const double markScale = radianceValuesInCdm2(img.header) ? WHTEFFICACY : 1.0;
         if (o.equivLuminance) {
             equivalentMap = std::make_shared<std::vector<double>>(computeEquivalentLuminanceMap(img));
             if (markScale != 1.0) {
@@ -6166,7 +6041,7 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
         fallbackView = &headerView;
         for (size_t k = 0; k < npixels; ++k) {
             float *c = &pict.col[k*3];
-            const float v = static_cast<float>(luminance(c)/179.0);
+            const float v = static_cast<float>(luminance(c)/WHTEFFICACY);
             c[0] = c[1] = c[2] = v;
         }
     } else if (!pict.validView) {
@@ -6303,7 +6178,7 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                     if (y1 >= p->yr)
                         continue;
                     lum = luminance(p->color(x, y1));
-                    setGrey(p->color(x, y), lum / 179.0);
+                    setGrey(p->color(x, y), lum / WHTEFFICACY);
                 }
         }
 
@@ -6349,14 +6224,14 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                                 const int y1 = y - 1;
                                 if (y1 >= 0) {
                                     lum = luminance(p->color(x, y1));
-                                    setGrey(p->color(x, y), lum / 179.0);
+                                    setGrey(p->color(x, y), lum / WHTEFFICACY);
                                 }
                             }
                             if (lum > abs_max)
                                 abs_max = lum;
                             if (img_corr == 1) {
                                 if (set_lum_max == 1 && lum >= lum_max) {
-                                    setGrey(p->color(x, y), new_lum_max / 179.0);
+                                    setGrey(p->color(x, y), new_lum_max / WHTEFFICACY);
                                     lum = luminance(p->color(x, y));
                                 }
                                 if (set_lum_max2 == 1 && lum >= lum_max) {
@@ -6426,14 +6301,14 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                             if (p->valid(x, y)) {
                                 lum = luminance(p->color(x, y));
                                 if (set_lum_max2 == 1 && lum >= lum_max) {
-                                    setGrey(p->color(x, y), setvalue / 179.0);
+                                    setGrey(p->color(x, y), setvalue / WHTEFFICACY);
                                 } else {
                                     if (set_lum_max2 > 1) {
                                         r_actual = std::acos(DOT(p->cdir(x_disk, y_disk), p->cdir(x, y))) * 2;
                                         if (x_disk == x && y_disk == y)
                                             r_actual = 0.0;
                                         if (r_actual <= angle_disk)
-                                            setGrey(p->color(x, y), setvalue / 179.0);
+                                            setGrey(p->color(x, y), setvalue / WHTEFFICACY);
                                     }
                                 }
                             }
@@ -6918,7 +6793,7 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
                                 omega_mask += p->omega(x, y);
                                 lum_mask_av += p->omega(x, y) * luminance(p->color(x, y));
                                 E_v_mask += DOT(p->view.vdir, p->cdir(x, y)) * p->omega(x, y) * luminance(p->color(x, y));
-                                pm.grey[k] = static_cast<float>(luminance(p->color(x, y))/179.0);
+                                pm.grey[k] = static_cast<float>(luminance(p->color(x, y))/WHTEFFICACY);
                             } else {
                                 setGrey(p->color(x, y), 0.0);
                             }
@@ -8580,17 +8455,17 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
                 testLuminance[idx] = std::max(0.0, luminanceAt(test, x, y, testInfo));
             }
         } else {
-            const double refInputScale = viewVisibilityInputScale(reference, opts.inputColor);
-            const double testInputScale = viewVisibilityInputScale(test, opts.inputColor);
+            const ViewVisibilityInput refInput = viewVisibilityInput(reference, opts.inputColor);
+            const ViewVisibilityInput testInput = viewVisibilityInput(test, opts.inputColor);
             #if defined(_OPENMP)
             #pragma omp parallel for schedule(static)
             #endif
             for (long long i = 0; i < static_cast<long long>(pixelCount); ++i) {
                 const size_t idx = static_cast<size_t>(i);
                 refLuminance[idx] = std::max(
-                    0.0, viewVisibilityInputXyzAt(reference, idx, opts.inputColor, refInputScale).y);
+                    0.0, viewVisibilityInputXyzAt(reference, idx, refInput).y);
                 testLuminance[idx] = std::max(
-                    0.0, viewVisibilityInputXyzAt(test, idx, opts.inputColor, testInputScale).y);
+                    0.0, viewVisibilityInputXyzAt(test, idx, testInput).y);
             }
         }
         result.detailLabel = "Contrast proxy";
@@ -8658,18 +8533,16 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
             opts.testPath, opts.testPath, opts.spectralEmissionPath, opts.sensitivityCorrection, opts.pixelsPerDegree,
             HdrvdpPreparedImageMode::NativeTransformed, kPreparedVisibilityFields, kPreparedVisibilityFields, false, false, opts.inputColor, opts.coneFundamentals);
         std::vector<double> diffMask(pixelCount, 0.0);
-        const double refInputScale = viewVisibilityInputScale(reference, opts.inputColor);
-        const double testInputScale = viewVisibilityInputScale(test, opts.inputColor);
+        const ViewVisibilityInput refInput = viewVisibilityInput(reference, opts.inputColor);
+        const ViewVisibilityInput testInput = viewVisibilityInput(test, opts.inputColor);
         #if defined(_OPENMP)
         #pragma omp parallel for schedule(static)
         #endif
         for (long long i = 0; i < static_cast<long long>(pixelCount); ++i) {
             const Vec3d refNative = hdrvdpPreMtfChannelsAt(reference, static_cast<size_t>(i),
-                HdrvdpPreparedImageMode::NativeTransformed, referenceSideBySidePrepared.spectralContext->xyzToNativePreAod, opts.inputColor,
-                refInputScale);
+                HdrvdpPreparedImageMode::NativeTransformed, referenceSideBySidePrepared.spectralContext->xyzToNativePreAod, refInput);
             const Vec3d testNative = hdrvdpPreMtfChannelsAt(test, static_cast<size_t>(i),
-                HdrvdpPreparedImageMode::NativeTransformed, testSideBySidePrepared.spectralContext->xyzToNativePreAod, opts.inputColor,
-                testInputScale);
+                HdrvdpPreparedImageMode::NativeTransformed, testSideBySidePrepared.spectralContext->xyzToNativePreAod, testInput);
             const double refR = refNative.x;
             const double refG = refNative.y;
             const double refB = refNative.z;
@@ -8779,8 +8652,8 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
     result.visibilityRatio = result.visibilityTotal / std::max(result.referenceTotal, 1e-9);
     if (opts.colourMetrics) {
         // The same XYZ (cd/m^2) as the HDR-VDP 3 stages read; see cvvdp_view.h.
-        const double refInputScale = viewVisibilityInputScale(reference, opts.inputColor);
-        const double testInputScale = viewVisibilityInputScale(test, opts.inputColor);
+        const ViewVisibilityInput refInput = viewVisibilityInput(reference, opts.inputColor);
+        const ViewVisibilityInput testInput = viewVisibilityInput(test, opts.inputColor);
         std::vector<float> referenceXyz(pixelCount * 3, 0.0f);
         std::vector<float> testXyz(pixelCount * 3, 0.0f);
         #if defined(_OPENMP)
@@ -8788,8 +8661,8 @@ ViewVisibilitySummaryResult analyzeViewVisibilitySummary(const ViewVisibilitySum
         #endif
         for (long long i = 0; i < static_cast<long long>(pixelCount); ++i) {
             const size_t idx = static_cast<size_t>(i);
-            const Vec3d r = viewVisibilityInputXyzAt(reference, idx, opts.inputColor, refInputScale);
-            const Vec3d t = viewVisibilityInputXyzAt(test, idx, opts.inputColor, testInputScale);
+            const Vec3d r = viewVisibilityInputXyzAt(reference, idx, refInput);
+            const Vec3d t = viewVisibilityInputXyzAt(test, idx, testInput);
             referenceXyz[idx * 3 + 0] = static_cast<float>(r.x);
             referenceXyz[idx * 3 + 1] = static_cast<float>(r.y);
             referenceXyz[idx * 3 + 2] = static_cast<float>(r.z);
@@ -9130,15 +9003,15 @@ void writeViewVisibilityDebugDump(const ViewVisibilitySummaryOptions &opts, cons
     std::vector<double> sideTestLogLmSum(pixelCount, 0.0);
     std::vector<double> sideRefAdaptLogBlur(pixelCount, 0.0);
     std::vector<double> sideTestAdaptLogBlur(pixelCount, 0.0);
-    const double refInputScale = viewVisibilityInputScale(reference, opts.inputColor);
-    const double testInputScale = viewVisibilityInputScale(test, opts.inputColor);
+    const ViewVisibilityInput refInput = viewVisibilityInput(reference, opts.inputColor);
+    const ViewVisibilityInput testInput = viewVisibilityInput(test, opts.inputColor);
     #if defined(_OPENMP)
     #pragma omp parallel for schedule(static)
     #endif
     for (long long i = 0; i < static_cast<long long>(pixelCount); ++i) {
         const size_t idx = static_cast<size_t>(i);
-        const Vec3d refXyz = viewVisibilityInputXyzAt(reference, idx, opts.inputColor, refInputScale);
-        const Vec3d testXyz = viewVisibilityInputXyzAt(test, idx, opts.inputColor, testInputScale);
+        const Vec3d refXyz = viewVisibilityInputXyzAt(reference, idx, refInput);
+        const Vec3d testXyz = viewVisibilityInputXyzAt(test, idx, testInput);
         refXyzX[idx] = refXyz.x;
         refXyzY[idx] = refXyz.y;
         refXyzZ[idx] = refXyz.z;

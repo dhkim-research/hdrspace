@@ -5,6 +5,7 @@
 
 #include "glareeval.h"
 #include "hdrimage.h"
+#include "colour.h"
 
 #include <algorithm>
 #include <array>
@@ -23,9 +24,9 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kLuminanceFloor = 1e-8;
-constexpr double kWhiteEfficacy = 179.0;
-constexpr std::array<double, 3> kRec709LuminanceWeights{0.2126, 0.7152, 0.0722};
-constexpr std::array<double, 3> kRadianceLuminanceWeights{0.26507413, 0.67011464, 0.06481124};
+constexpr double kWhiteEfficacy = colour::kWhiteEfficacy;
+constexpr std::array<double, 3> kRec709LuminanceWeights = colour::luminanceWeights(colour::kSrgb);
+constexpr std::array<double, 3> kRadianceLuminanceWeights = colour::luminanceWeights(colour::kRadiance);
 
 std::string lowerCopy(std::string_view text) {
     std::string result{text};
@@ -82,27 +83,17 @@ bool validWeights(const std::array<double, 3>& weights) {
 }
 
 nanogui::Matrix3f primariesToXyzMatrix(const tev::chroma_t& chroma) {
-    nanogui::Matrix3f pxyz{1.0f};
-    for (int c = 0; c < 3; ++c) {
-        const float x = chroma[static_cast<size_t>(c)].x();
-        const float y = chroma[static_cast<size_t>(c)].y();
-        const float z = 1.0f - x - y;
-        pxyz.m[static_cast<size_t>(c)][0] = x;
-        pxyz.m[static_cast<size_t>(c)][1] = y;
-        pxyz.m[static_cast<size_t>(c)][2] = z;
+    colour::Chromaticities c{};
+    for (size_t i = 0; i < 4; ++i) {
+        c[2 * i] = chroma[i].x();
+        c[2 * i + 1] = chroma[i].y();
     }
-
-    nanogui::Vector3f white;
-    white[0] = chroma[3].x() / chroma[3].y();
-    white[1] = 1.0f;
-    white[2] = (1.0f - chroma[3].x() - chroma[3].y()) / chroma[3].y();
-    const nanogui::Vector3f scales = inverse(pxyz) * white;
-
-    nanogui::Matrix3f result = pxyz;
-    for (int c = 0; c < 3; ++c) {
-        result.m[static_cast<size_t>(c)][0] *= scales[c];
-        result.m[static_cast<size_t>(c)][1] *= scales[c];
-        result.m[static_cast<size_t>(c)][2] *= scales[c];
+    const colour::Matrix3 m = colour::rgbToXyz(c);
+    nanogui::Matrix3f result{1.0f};
+    for (size_t row = 0; row < 3; ++row) {
+        for (size_t col = 0; col < 3; ++col) {
+            result.m[col][row] = static_cast<float>(m[row][col]);
+        }
     }
     return result;
 }

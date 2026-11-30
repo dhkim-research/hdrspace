@@ -6,6 +6,7 @@
 #include <fstream>
 #include <Eigen/LU>
 #include <array>
+#include "colour.h"
 #include "mergehdrcore.h"
 #include "camera_detect.h"
 
@@ -16,8 +17,7 @@ namespace {
 struct ColorSpaceSpec {
     bool raw = false;
     bool xyz = false;
-    std::array<float, 6> primaries{};
-    std::array<float, 2> white{};
+    colour::Chromaticities chromaticities{};
 };
 
 ColorSpaceSpec parseColorSpaceSpec(const std::string &value) {
@@ -32,42 +32,27 @@ ColorSpaceSpec parseColorSpaceSpec(const std::string &value) {
         return spec;
     }
     if (lowered == "rad") {
-        spec.primaries = { 0.640f, 0.330f, 0.290f, 0.600f, 0.150f, 0.060f };
-        spec.white = { 0.3333f, 0.3333f };
+        spec.chromaticities = colour::kRadianceWhite3333;
         return spec;
     }
     if (lowered == "srgb") {
-        spec.primaries = { 0.6400f, 0.3300f, 0.3000f, 0.6000f, 0.1500f, 0.0600f };
-        spec.white = { 0.3127f, 0.3290f };
+        spec.chromaticities = colour::kSrgb;
         return spec;
     }
     throw std::runtime_error("Unsupported --colorspace argument (expected raw/native, xyz, rad, or srgb)");
 }
 
+constexpr colour::Matrix3 srgbToXyz = colour::rgbToXyz(colour::kSrgb);
+
 Eigen::Matrix3f primariesToXYZ(const ColorSpaceSpec &spec) {
     if (spec.xyz)
         return Eigen::Matrix3f::Identity();
-
-    Eigen::Matrix3f pxyz;
-    for (int c = 0; c < 3; ++c) {
-        float x = spec.primaries[2 * c + 0];
-        float y = spec.primaries[2 * c + 1];
-        float z = 1.0f - x - y;
-        pxyz(0, c) = x;
-        pxyz(1, c) = y;
-        pxyz(2, c) = z;
-    }
-
-    Eigen::Vector3f wxyz;
-    wxyz(0) = spec.white[0] / spec.white[1];
-    wxyz(1) = 1.0f;
-    wxyz(2) = (1.0f - spec.white[0] - spec.white[1]) / spec.white[1];
-
-    Eigen::Vector3f scales = pxyz.inverse() * wxyz;
-    Eigen::Matrix3f rgb_xyz = pxyz;
-    for (int c = 0; c < 3; ++c)
-        rgb_xyz.col(c) *= scales(c);
-    return rgb_xyz;
+    const colour::Matrix3 m = colour::rgbToXyz(spec.chromaticities);
+    Eigen::Matrix3f out;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            out(r, c) = static_cast<float>(m[static_cast<size_t>(r)][static_cast<size_t>(c)]);
+    return out;
 }
 
 float roundToNearestThirdStop(float value) {
@@ -436,9 +421,9 @@ int main(int argc, char **argv) {
             aperture_overrides[fo_v[i]] = fo_v[i + 1];
 
         float sensor2xyz[9] = {
-            0.412453f, 0.357580f, 0.180423f,
-            0.212671f, 0.715160f, 0.072169f,
-            0.019334f, 0.119193f, 0.950227f
+            static_cast<float>(srgbToXyz[0][0]), static_cast<float>(srgbToXyz[0][1]), static_cast<float>(srgbToXyz[0][2]),
+            static_cast<float>(srgbToXyz[1][0]), static_cast<float>(srgbToXyz[1][1]), static_cast<float>(srgbToXyz[1][2]),
+            static_cast<float>(srgbToXyz[2][0]), static_cast<float>(srgbToXyz[2][1]), static_cast<float>(srgbToXyz[2][2])
         };
         float cam2rgb[9] = {
             1.0f, 0.0f, 0.0f,

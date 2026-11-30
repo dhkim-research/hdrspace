@@ -1,4 +1,5 @@
 #include "colorcalibrate.h"
+#include "colour.h"
 #include "hdrimage.h"
 #include "third_party/nlopt_slsqp/slsqp.h"
 
@@ -209,27 +210,18 @@ void saveMatrixRows(const std::string &path, const Eigen::MatrixXd &matrix) {
     }
 }
 
+Eigen::Matrix3d rgbToXyzMatrix(const colour::Chromaticities &chromaticities) {
+    const colour::Matrix3 m = colour::rgbToXyz(chromaticities);
+    Eigen::Matrix3d out;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            out(r, c) = m[static_cast<size_t>(r)][static_cast<size_t>(c)];
+    return out;
+}
+
 Eigen::Matrix3d primariesToXYZ(const std::array<double, 6> &primaries, const std::array<double, 2> &white) {
-    Eigen::Matrix3d pxyz;
-    for (int c = 0; c < 3; ++c) {
-        double x = primaries[2 * c + 0];
-        double y = primaries[2 * c + 1];
-        double z = 1.0 - x - y;
-        pxyz(0, c) = x;
-        pxyz(1, c) = y;
-        pxyz(2, c) = z;
-    }
-
-    Eigen::Vector3d wxyz;
-    wxyz(0) = white[0] / white[1];
-    wxyz(1) = 1.0;
-    wxyz(2) = (1.0 - white[0] - white[1]) / white[1];
-
-    Eigen::Vector3d scales = pxyz.inverse() * wxyz;
-    Eigen::Matrix3d rgbXYZ = pxyz;
-    for (int c = 0; c < 3; ++c)
-        rgbXYZ.col(c) *= scales(c);
-    return rgbXYZ;
+    return rgbToXyzMatrix({primaries[0], primaries[1], primaries[2], primaries[3], primaries[4], primaries[5],
+                           white[0], white[1]});
 }
 
 Eigen::Matrix3d parseReferenceColor(const std::string &refcol) {
@@ -237,9 +229,9 @@ Eigen::Matrix3d parseReferenceColor(const std::string &refcol) {
     if (lowered == "xyz")
         return Eigen::Matrix3d::Identity();
     if (lowered == "rad")
-        return primariesToXYZ({0.640, 0.330, 0.290, 0.600, 0.150, 0.060}, {0.3333, 0.3333});
+        return rgbToXyzMatrix(colour::kRadianceWhite3333);
     if (lowered == "srgb")
-        return primariesToXYZ({0.640, 0.330, 0.300, 0.600, 0.150, 0.060}, {0.3127, 0.3290});
+        return rgbToXyzMatrix(colour::kSrgb);
 
     std::vector<double> values = parseDoubleList(refcol);
     if (values.size() == 8) {
@@ -447,7 +439,7 @@ Eigen::MatrixXd loadSampledData(const std::string &path, const std::string &cell
         HdrImage image = readRadianceHDR(path);
         if (headerOut)
             *headerOut = image.header;
-        return sampleCells(image, loadCellFile(cellsPath), 179.0 / hdrExposureProduct(image));
+        return sampleCells(image, loadCellFile(cellsPath), colour::kWhiteEfficacy / hdrExposureProduct(image));
     }
     if (headerOut)
         headerOut->clear();

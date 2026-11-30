@@ -1,4 +1,5 @@
 #include "hdrimage.h"
+#include "colour.h"
 
 #include <algorithm>
 #include <cctype>
@@ -30,7 +31,7 @@ float rgbeScale(unsigned char exponent) {
     return std::ldexp(1.0f, static_cast<int>(exponent) - (128 + 8));
 }
 
-constexpr float kWhiteEfficacy = 179.0f;
+constexpr float kWhiteEfficacy = static_cast<float>(colour::kWhiteEfficacy);
 
 using Trgbe = unsigned char;
 

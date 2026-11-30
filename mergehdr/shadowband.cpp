@@ -1,4 +1,5 @@
 #include "shadowband.h"
+#include "colour.h"
 
 #include <algorithm>
 #include <array>
@@ -19,7 +20,7 @@
 namespace {
 
 const double kPi = 3.14159265358979323846;
-const std::array<double, 3> kRadianceLumWeights{{0.26507413, 0.67011463, 0.06481124}};
+constexpr std::array<double, 3> kRadianceLumWeights = colour::luminanceWeights(colour::kRadianceWhite3333);
 
 struct Vec3d {
     double x = 0.0;
@@ -1149,7 +1150,7 @@ Vec3d findSunDirection(const std::vector<PixelGeometry> &geometry, const HdrImag
     std::vector<PeakSample> candidates;
     candidates.reserve(filtered.size());
     for (const PeakSample &sample : filtered) {
-        if (sample.lum > (1e5 / 179.0))
+        if (sample.lum > (1e5 / colour::kWhiteEfficacy))
             candidates.push_back(sample);
     }
     if (candidates.empty())

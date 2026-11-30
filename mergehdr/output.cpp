@@ -1,4 +1,5 @@
 #include "mergehdrcore.h"
+#include "colour.h"
 
 #include <boost/format.hpp>
 #include <cstdio>
@@ -20,7 +21,7 @@ extern "C" {
 
 namespace {
 
-const float WHITE_EFFICACY = 179.0f;
+const float WHITE_EFFICACY = static_cast<float>(colour::kWhiteEfficacy);
 
 typedef unsigned char Trgbe;
 struct TrgbePixel {

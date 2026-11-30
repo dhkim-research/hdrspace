@@ -202,6 +202,7 @@ endif()
 # "cmake --build <dir> --target hdrspace_tests" and run the executable).
 add_executable(hdrspace_tests EXCLUDE_FROM_ALL
   tests/TestMain.cpp
+  tests/ColourTests.cpp
   tests/CreateViewTests.cpp
   tests/RadianceHeaderTests.cpp
   tests/JobRunnerTests.cpp

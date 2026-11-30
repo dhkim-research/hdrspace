@@ -3,6 +3,7 @@
 #include "Environment.h"
 #include "Geometry.h"
 #include "SceneFile.h"
+#include "colour.h"
 #include "ViewFile.h"
 #include "../core/TextUtil.h"
 #include "hdrimage.h"
@@ -380,7 +381,9 @@ std::vector<CreateViewEnvironmentInfo::Patch> buildCreateViewEnvironmentPatches(
                 accum[1] / static_cast<float>(std::max(1, sampleCount)),
                 accum[2] / static_cast<float>(std::max(1, sampleCount)),
             };
-            const float luminance = std::max(0.0f, 0.26507413f * rawPatch.raw[0] + 0.67011463f * rawPatch.raw[1] + 0.06481124f * rawPatch.raw[2]);
+            constexpr std::array<double, 3> w = colour::luminanceWeights(colour::kRadiance);
+            const float luminance = std::max(0.0f, static_cast<float>(w[0]) * rawPatch.raw[0] + static_cast<float>(w[1]) * rawPatch.raw[1] +
+                                                   static_cast<float>(w[2]) * rawPatch.raw[2]);
             luminances.push_back(luminance);
             rawPatches.push_back(std::move(rawPatch));
         }

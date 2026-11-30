@@ -5,6 +5,7 @@
 #include <exiv2/easyaccess.hpp>
 #include <exiv2/image.hpp>
 
+#include "colour.h"
 #include "camera_detect.h"
 #include "chartcells.h"
 #include "colorcalibrate.h"
@@ -323,7 +324,7 @@ struct ColorHeaders {
     Eigen::Matrix3f sensor2xyz = Eigen::Matrix3f::Identity();
     std::array<float, 6> primaries{};
     std::array<float, 2> white{};
-    std::array<float, 3> luminanceRgb{};
+    std::array<double, 3> luminanceRgb{};
     std::array<float, 3> whiteSaturation{};
     bool raw = false;
     bool xyz = false;
@@ -1064,8 +1065,7 @@ FrameInfo readFrameInfo(const std::string &path, bool correct, double shutterc,
 struct ColorSpaceSpec {
     bool raw = false;
     bool xyz = false;
-    std::array<float, 6> primaries{};
-    std::array<float, 2> white{};
+    colour::Chromaticities chromaticities{};
 };
 
 ColorSpaceSpec parseColorSpaceSpec(const std::string &value) {
@@ -1077,45 +1077,38 @@ ColorSpaceSpec parseColorSpaceSpec(const std::string &value) {
     }
     if (lowered == "xyz") {
         spec.xyz = true;
-        spec.primaries = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
-        spec.white = { 0.33333333f, 0.33333333f };
+        spec.chromaticities = colour::kXyz;
         return spec;
     }
     if (lowered == "rad") {
-        spec.primaries = { 0.640f, 0.330f, 0.290f, 0.600f, 0.150f, 0.060f };
-        spec.white = { 0.3333f, 0.3333f };
+        spec.chromaticities = colour::kRadianceWhite3333;
         return spec;
     }
     if (lowered == "srgb") {
-        spec.primaries = { 0.6400f, 0.3300f, 0.3000f, 0.6000f, 0.1500f, 0.0600f };
-        spec.white = { 0.3127f, 0.3290f };
+        spec.chromaticities = colour::kSrgb;
         return spec;
     }
     throw std::runtime_error("Unsupported colorspace: " + value);
 }
 
 Eigen::Matrix3f primariesToXYZ(const ColorSpaceSpec &spec) {
-    Eigen::Matrix3f pxyz;
-    for (int c = 0; c < 3; ++c) {
-        float x = spec.primaries[2 * c + 0];
-        float y = spec.primaries[2 * c + 1];
-        float z = 1.0f - x - y;
-        pxyz(0, c) = x;
-        pxyz(1, c) = y;
-        pxyz(2, c) = z;
-    }
-
-    Eigen::Vector3f wxyz;
-    wxyz(0) = spec.white[0] / spec.white[1];
-    wxyz(1) = 1.0f;
-    wxyz(2) = (1.0f - spec.white[0] - spec.white[1]) / spec.white[1];
-
-    Eigen::Vector3f scales = pxyz.inverse() * wxyz;
-    Eigen::Matrix3f rgbXYZ = pxyz;
-    for (int c = 0; c < 3; ++c)
-        rgbXYZ.col(c) *= scales(c);
-    return rgbXYZ;
+    const colour::Matrix3 m = colour::rgbToXyz(spec.chromaticities);
+    Eigen::Matrix3f out;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            out(r, c) = static_cast<float>(m[static_cast<size_t>(r)][static_cast<size_t>(c)]);
+    return out;
 }
+
+std::array<float, 6> primariesOf(const colour::Chromaticities &c) {
+    return {static_cast<float>(c[0]), static_cast<float>(c[1]), static_cast<float>(c[2]),
+            static_cast<float>(c[3]), static_cast<float>(c[4]), static_cast<float>(c[5])};
+}
+
+std::array<float, 2> whiteOf(const colour::Chromaticities &c) {
+    return {static_cast<float>(c[6]), static_cast<float>(c[7])};
+}
+
 
 ColorHeaders buildColorHeaders(const std::string &colorspace, const std::vector<float> &xyzcamInput,
                                const std::vector<float> &rawMultipliers,
@@ -1146,19 +1139,18 @@ ColorHeaders buildColorHeaders(const std::string &colorspace, const std::vector<
         return out;
     }
 
-    out.primaries = spec.primaries;
-    out.white = spec.white;
+    out.primaries = primariesOf(spec.chromaticities);
+    out.white = whiteOf(spec.chromaticities);
 
     if (spec.xyz) {
         out.cam2rgb = out.sensor2xyz;
-        out.luminanceRgb = { 0.0f, 1.0f, 0.0f };
+        out.luminanceRgb = { 0.0, 1.0, 0.0 };
         out.whiteSaturation = { 1.0f, 1.0f, 1.0f };
     } else {
         Eigen::Matrix3f rgbXYZ = primariesToXYZ(spec);
         Eigen::Matrix3f rgbCam = xyzcam * rgbXYZ;
         out.cam2rgb = rgbCam.inverse();
-        for (int i = 0; i < 3; ++i)
-            out.luminanceRgb[i] = rgbXYZ(1, i);
+        out.luminanceRgb = colour::luminanceWeights(spec.chromaticities);
         Eigen::Vector3f sums = rgbCam.rowwise().sum();
         float maxSum = sums.maxCoeff();
         for (int i = 0; i < 3; ++i)
@@ -1190,6 +1182,13 @@ std::string formatMatrixHeader(const std::string &name, const Eigen::Matrix3f &m
 }
 
 std::string formatTripletHeader(const std::string &name, const std::array<float, 3> &values, int precision = 8) {
+    std::ostringstream oss;
+    oss << name << "= " << std::fixed << std::setprecision(precision)
+        << values[0] << ' ' << values[1] << ' ' << values[2];
+    return oss.str();
+}
+
+std::string formatTripletHeader(const std::string &name, const std::array<double, 3> &values, int precision = 8) {
     std::ostringstream oss;
     oss << name << "= " << std::fixed << std::setprecision(precision)
         << values[0] << ' ' << values[1] << ' ' << values[2];
@@ -2958,14 +2957,6 @@ bool extractLooksLikePlainRadianceRgb(const HdrImage &image) {
     return !extractLooksLikeTechnoteamOrLmk(image);
 }
 
-std::array<double, 8> shadowbandRadiancePrimariesAndWhite() {
-    return {{0.6400, 0.3300, 0.2900, 0.6000, 0.1500, 0.0600, 0.3333, 0.3333}};
-}
-
-std::array<double, 8> shadowbandXyzPrimariesAndWhite() {
-    return {{1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.3333, 0.3333}};
-}
-
 bool shadowbandSamePrimariesAndWhite(const std::array<double, 8> &a, const std::array<double, 8> &b, double eps = 5e-3) {
     for (size_t i = 0; i < a.size(); ++i) {
         if (std::abs(a[i] - b[i]) > eps)
@@ -2974,68 +2965,27 @@ bool shadowbandSamePrimariesAndWhite(const std::array<double, 8> &a, const std::
     return true;
 }
 
-ExtractMat3d extractRadianceRgbToXyzMatrix() {
-    ExtractMat3d matrix{};
-    matrix.m[0][0] = 0.51408315;
-    matrix.m[0][1] = 0.32388874;
-    matrix.m[0][2] = 0.16202811;
-    matrix.m[1][0] = 0.26507413;
-    matrix.m[1][1] = 0.67011463;
-    matrix.m[1][2] = 0.06481124;
-    matrix.m[2][0] = 0.02409765;
-    matrix.m[2][1] = 0.12285435;
-    matrix.m[2][2] = 0.85334803;
+ExtractMat3d toExtractMat3d(const colour::Matrix3 &source) {
+    ExtractMat3d matrix;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            matrix.m[r][c] = source[static_cast<size_t>(r)][static_cast<size_t>(c)];
     return matrix;
 }
 
 bool extractPrimariesToXyzMatrix(const std::array<double, 8> &primaries, ExtractMat3d &matrix) {
-    const double rx = primaries[0];
-    const double ry = primaries[1];
-    const double gx = primaries[2];
-    const double gy = primaries[3];
-    const double bx = primaries[4];
-    const double by = primaries[5];
-    const double wx = primaries[6];
-    const double wy = primaries[7];
-    // Only the white y is divided by; primaries with y = 0 (XYZ identity primaries) are valid, and a
-    // degenerate set is caught by the matrix inversion (as in glareeval).
-    if (!(wy > 0.0))
+    colour::Matrix3 m{};
+    if (!colour::rgbToXyz(primaries, m))
         return false;
+    matrix = toExtractMat3d(m);
+    return true;
+}
 
-    ExtractMat3d pxyz{};
-    pxyz.m[0][0] = rx;
-    pxyz.m[1][0] = ry;
-    pxyz.m[2][0] = 1.0 - rx - ry;
-    pxyz.m[0][1] = gx;
-    pxyz.m[1][1] = gy;
-    pxyz.m[2][1] = 1.0 - gx - gy;
-    pxyz.m[0][2] = bx;
-    pxyz.m[1][2] = by;
-    pxyz.m[2][2] = 1.0 - bx - by;
-
-    ExtractMat3d inversePxyz;
-    if (!extractInvertMatrix(pxyz, inversePxyz))
-        return false;
-
-    const ExtractVec3d white{
-        wx / wy,
-        1.0,
-        (1.0 - wx - wy) / wy
-    };
-
-    const ExtractVec3d scales{
-        inversePxyz.m[0][0] * white.x + inversePxyz.m[0][1] * white.y + inversePxyz.m[0][2] * white.z,
-        inversePxyz.m[1][0] * white.x + inversePxyz.m[1][1] * white.y + inversePxyz.m[1][2] * white.z,
-        inversePxyz.m[2][0] * white.x + inversePxyz.m[2][1] * white.y + inversePxyz.m[2][2] * white.z
-    };
-
-    matrix = pxyz;
-    for (int col = 0; col < 3; ++col) {
-        const double scale = (col == 0 ? scales.x : (col == 1 ? scales.y : scales.z));
-        matrix.m[0][col] *= scale;
-        matrix.m[1][col] *= scale;
-        matrix.m[2][col] *= scale;
-    }
+bool sameMatrix(const ExtractMat3d &a, const ExtractMat3d &b) {
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            if (a.m[r][c] != b.m[r][c])
+                return false;
     return true;
 }
 
@@ -3067,7 +3017,6 @@ struct ShadowbandInputColorInfo {
 
 ShadowbandInputColorInfo resolveShadowbandInputColorInfo(const HdrImage &image) {
     ShadowbandInputColorInfo info;
-    ExtractMat3d radianceRgbToXyz = extractRadianceRgbToXyzMatrix();
 
     std::array<double, 3> luminance{};
     if (extractParseHeaderTriplet(image, "LuminanceRGB", luminance)) {
@@ -3079,14 +3028,14 @@ ShadowbandInputColorInfo resolveShadowbandInputColorInfo(const HdrImage &image) 
     if (extractParseTargetPrimariesAndWhite(image, primaries) || extractParseRadiancePrimaries(image, primaries)) {
         info.primariesWhite = primaries;
         info.havePrimariesWhite = true;
-        if (shadowbandSamePrimariesAndWhite(primaries, shadowbandXyzPrimariesAndWhite())) {
+        if (shadowbandSamePrimariesAndWhite(primaries, colour::kXyz)) {
             info.mode = ShadowbandInputColorInfo::Xyz;
             info.description = "XYZ input";
             return info;
         }
-        if (shadowbandSamePrimariesAndWhite(primaries, shadowbandRadiancePrimariesAndWhite())) {
+        if (shadowbandSamePrimariesAndWhite(primaries, colour::kRadiance)) {
             info.mode = ShadowbandInputColorInfo::RadianceRgb;
-            info.sourceToXyz = radianceRgbToXyz;
+            info.sourceToXyz = toExtractMat3d(colour::rgbToXyz(primaries));
             info.description = "Radiance RGB input";
             return info;
         }
@@ -3107,7 +3056,7 @@ ShadowbandInputColorInfo resolveShadowbandInputColorInfo(const HdrImage &image) 
 
     if (extractLooksLikePlainRadianceRgb(image)) {
         info.mode = ShadowbandInputColorInfo::RadianceRgb;
-        info.sourceToXyz = radianceRgbToXyz;
+        info.sourceToXyz = toExtractMat3d(colour::rgbToXyz(colour::kRadiance));
         info.description = "Plain Radiance RGB fallback";
         return info;
     }
@@ -3137,11 +3086,12 @@ bool sameShadowbandColorMetadata(const ShadowbandInputColorInfo &a, const Shadow
 HdrImage convertShadowbandInputToRadiance(const HdrImage &image, const ShadowbandInputColorInfo &info) {
     if (info.mode == ShadowbandInputColorInfo::Unsupported)
         throw std::runtime_error("shadowband input color space is unsupported; need Rad, XYZ, RGB primaries, or SENSOR2XYZ/XYZCAM.");
-    if (info.mode == ShadowbandInputColorInfo::RadianceRgb)
+    const ExtractMat3d radianceToXyz = toExtractMat3d(colour::rgbToXyz(colour::kRadianceWhite3333));
+    if (info.mode == ShadowbandInputColorInfo::RadianceRgb && sameMatrix(info.sourceToXyz, radianceToXyz))
         return image;
 
     ExtractMat3d xyzToRadiance;
-    if (!extractInvertMatrix(extractRadianceRgbToXyzMatrix(), xyzToRadiance))
+    if (!extractInvertMatrix(radianceToXyz, xyzToRadiance))
         throw std::runtime_error("shadowband could not derive XYZ->Radiance RGB conversion.");
 
     HdrImage out = image;
@@ -3163,9 +3113,9 @@ HdrImage convertShadowbandInputToRadiance(const HdrImage &image, const Shadowban
         "sensor2xyz", "xyzcam", "cam_premultipliers", "camera2rgb", "whitesaturation", "rgb2rgb"
     };
     std::vector<std::string> cleanLines = headerLinesReplacing(out, removedKeys);
-    cleanLines.push_back(formatPrimariesHeader(parseColorSpaceSpec("rad").primaries));
-    cleanLines.push_back(formatPairHeader("TargetWhitePoint", parseColorSpaceSpec("rad").white));
-    cleanLines.push_back(formatTripletHeader("LuminanceRGB", std::array<float, 3>{{0.26507413f, 0.67011463f, 0.06481124f}}));
+    cleanLines.push_back(formatPrimariesHeader(primariesOf(colour::kRadianceWhite3333)));
+    cleanLines.push_back(formatPairHeader("TargetWhitePoint", whiteOf(colour::kRadianceWhite3333)));
+    cleanLines.push_back(formatTripletHeader("LuminanceRGB", colour::luminanceWeights(colour::kRadianceWhite3333)));
     cleanLines.push_back("MERGEHDR_INPUT_COLORSPACE_CONVERTED= " + info.description + " -> Rad");
     out.headerLines = cleanLines;
     out.header.erase("PRIMARIES");
@@ -3178,9 +3128,10 @@ HdrImage convertShadowbandInputToRadiance(const HdrImage &image, const Shadowban
     out.header.erase("Camera2RGB");
     out.header.erase("WhiteSaturation");
     out.header.erase("RGB2RGB");
-    out.header["TargetPrimaries"] = "0.6400 0.3300 0.2900 0.6000 0.1500 0.0600";
-    out.header["TargetWhitePoint"] = "0.3333 0.3333";
-    out.header["LuminanceRGB"] = "0.26507413 0.67011463 0.06481124";
+    const auto valueOf = [](const std::string &line) { return line.substr(line.find("= ") + 2); };
+    out.header["TargetPrimaries"] = valueOf(formatPrimariesHeader(primariesOf(colour::kRadianceWhite3333)));
+    out.header["TargetWhitePoint"] = valueOf(formatPairHeader("TargetWhitePoint", whiteOf(colour::kRadianceWhite3333)));
+    out.header["LuminanceRGB"] = valueOf(formatTripletHeader("LuminanceRGB", colour::luminanceWeights(colour::kRadianceWhite3333)));
     return out;
 }
 
@@ -3287,7 +3238,7 @@ double extractLuminanceAt(const HdrImage &image, size_t x, size_t y, const Extra
             image.rgb[index + 1] * info.weights[1] +
             image.rgb[index + 2] * info.weights[2];
     }
-    luminance *= 179.0;
+    luminance *= colour::kWhiteEfficacy;
     luminance *= info.exposureScale;
     return luminance;
 }
@@ -6627,9 +6578,9 @@ int printShadowband(const ShadowbandCliOptions &opts) {
     header.push_back(sbopts.str());
     header.insert(header.end(), inputProjectionNotes.begin(), inputProjectionNotes.end());
     header.insert(header.end(), inputExposureNotes.begin(), inputExposureNotes.end());
-    header.push_back(formatPrimariesHeader(parseColorSpaceSpec("rad").primaries));
-    header.push_back(formatPairHeader("TargetWhitePoint", parseColorSpaceSpec("rad").white));
-    header.push_back(formatTripletHeader("LuminanceRGB", std::array<float, 3>{{0.26507413f, 0.67011463f, 0.06481124f}}));
+    header.push_back(formatPrimariesHeader(primariesOf(colour::kRadianceWhite3333)));
+    header.push_back(formatPairHeader("TargetWhitePoint", whiteOf(colour::kRadianceWhite3333)));
+    header.push_back(formatTripletHeader("LuminanceRGB", colour::luminanceWeights(colour::kRadianceWhite3333)));
     if (!sameInputColorMetadata)
         header.push_back("MERGEHDR_SHADOWBAND_INPUT_COLORSPACE_MISMATCH= converted all inputs to Rad before merge");
 

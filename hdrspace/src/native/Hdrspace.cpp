@@ -3,6 +3,7 @@
 #include "native/ImageStatistics.h"
 #include "native/PfsToneMapping.h"
 
+#include "colour.h"
 #include "glareeval.h"
 #include "hdrimage.h"
 #include "native/core/JobRunner.h"
@@ -4639,6 +4640,8 @@ static std::vector<uint8_t> renderCreateViewTurntableFrameToRgba(
     return rgba;
 }
 
+constexpr std::array<double, 3> kPreviewWeights = colour::luminanceWeights(colour::kRadiance);
+
 static std::vector<uint8_t> createViewPreviewRgbaFromHdr(const HdrImage& image) {
     if (image.width == 0 || image.height == 0 || image.rgb.empty()) {
         return {};
@@ -4653,7 +4656,8 @@ static std::vector<uint8_t> createViewPreviewRgbaFromHdr(const HdrImage& image) 
         const float r = image.rgb[idx + 0];
         const float g = image.rgb[idx + 1];
         const float b = image.rgb[idx + 2];
-        luminanceSamples.push_back(0.2126f * r + 0.7152f * g + 0.0722f * b);
+        luminanceSamples.push_back(static_cast<float>(kPreviewWeights[0]) * r + static_cast<float>(kPreviewWeights[1]) * g +
+                                   static_cast<float>(kPreviewWeights[2]) * b);
     }
 
     float whitePoint = 1.0f;
@@ -4702,7 +4706,8 @@ static std::vector<uint8_t> createHdrThumbnailRgba(const HdrImage& image, const 
         const float r = image.rgb[idx + 0];
         const float g = image.rgb[idx + 1];
         const float b = image.rgb[idx + 2];
-        luminanceSamples.push_back(0.2126f * r + 0.7152f * g + 0.0722f * b);
+        luminanceSamples.push_back(static_cast<float>(kPreviewWeights[0]) * r + static_cast<float>(kPreviewWeights[1]) * g +
+                                   static_cast<float>(kPreviewWeights[2]) * b);
     }
 
     float whitePoint = 1.0f;
@@ -14183,7 +14188,7 @@ private:
         bool xyzIdentity = false;
         BlurMat3 sourceToXyz{};
         BlurMat3 xyzToSource{};
-        std::array<double, 2> whitePoint{0.3127, 0.3290};
+        std::array<double, 2> whitePoint{colour::kSrgb[6], colour::kSrgb[7]};
         std::string description;
     };
 
@@ -14365,71 +14370,27 @@ private:
         return true;
     }
 
+    static BlurMat3 toBlurMat3(const colour::Matrix3& source) {
+        BlurMat3 matrix{};
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                matrix.m[r][c] = source[static_cast<size_t>(r)][static_cast<size_t>(c)];
+            }
+        }
+        return matrix;
+    }
+
     static bool blurPrimariesToXyzMatrix(const std::array<double, 8>& primaries, BlurMat3& matrix) {
-        const double rx = primaries[0];
-        const double ry = primaries[1];
-        const double gx = primaries[2];
-        const double gy = primaries[3];
-        const double bx = primaries[4];
-        const double by = primaries[5];
-        const double wx = primaries[6];
-        const double wy = primaries[7];
-        // Only the white y is divided by; primaries with y = 0 (XYZ identity primaries) are valid, and
-        // a degenerate set is caught by the matrix inversion (as in glareeval).
-        if (!(wy > 0.0)) {
+        colour::Matrix3 m{};
+        if (!colour::rgbToXyz(primaries, m)) {
             return false;
         }
-
-        BlurMat3 pxyz{};
-        pxyz.m[0][0] = rx;
-        pxyz.m[1][0] = ry;
-        pxyz.m[2][0] = 1.0 - rx - ry;
-        pxyz.m[0][1] = gx;
-        pxyz.m[1][1] = gy;
-        pxyz.m[2][1] = 1.0 - gx - gy;
-        pxyz.m[0][2] = bx;
-        pxyz.m[1][2] = by;
-        pxyz.m[2][2] = 1.0 - bx - by;
-
-        BlurMat3 inversePxyz{};
-        if (!blurInvertMat3(pxyz, inversePxyz)) {
-            return false;
-        }
-
-        const std::array<double, 3> white{
-            wx / wy,
-            1.0,
-            (1.0 - wx - wy) / wy,
-        };
-
-        const std::array<double, 3> scales{
-            inversePxyz.m[0][0] * white[0] + inversePxyz.m[0][1] * white[1] + inversePxyz.m[0][2] * white[2],
-            inversePxyz.m[1][0] * white[0] + inversePxyz.m[1][1] * white[1] + inversePxyz.m[1][2] * white[2],
-            inversePxyz.m[2][0] * white[0] + inversePxyz.m[2][1] * white[1] + inversePxyz.m[2][2] * white[2],
-        };
-
-        matrix = pxyz;
-        for (int col = 0; col < 3; ++col) {
-            const double scale = scales[static_cast<size_t>(col)];
-            matrix.m[0][col] *= scale;
-            matrix.m[1][col] *= scale;
-            matrix.m[2][col] *= scale;
-        }
+        matrix = toBlurMat3(m);
         return true;
     }
 
     static BlurMat3 blurRadianceRgbToXyzMatrix() {
-        BlurMat3 matrix{};
-        matrix.m[0][0] = 0.51408315;
-        matrix.m[0][1] = 0.32388874;
-        matrix.m[0][2] = 0.16202811;
-        matrix.m[1][0] = 0.26507413;
-        matrix.m[1][1] = 0.67011463;
-        matrix.m[1][2] = 0.06481124;
-        matrix.m[2][0] = 0.02409765;
-        matrix.m[2][1] = 0.12285435;
-        matrix.m[2][2] = 0.85334803;
-        return matrix;
+        return toBlurMat3(colour::rgbToXyz(colour::kRadiance));
     }
 
     static bool blurParseSensorToXyz(const HdrImage& image, BlurMat3& sensorToXyz) {
@@ -14456,7 +14417,7 @@ private:
 
     static std::array<double, 3> blurXyToXyz(const std::array<double, 2>& white) {
         if (white[1] <= 1e-12) {
-            return {0.95047, 1.0, 1.08883};
+            return colour::whiteXyz(colour::kSrgb);
         }
         return {
             white[0] / white[1],
@@ -14496,7 +14457,7 @@ private:
             info.xyzIdentity = false;
             info.sourceToXyz = blurRadianceRgbToXyzMatrix();
             blurInvertMat3(info.sourceToXyz, info.xyzToSource);
-            info.whitePoint = {0.3333, 0.3333};
+            info.whitePoint = {colour::kRadiance[6], colour::kRadiance[7]};
             info.description = blurLooksLikeTechnoteamOrLmk(image)
                 ? "Technoteam/LMK monochrome fallback"
                 : "Monochrome RGB fallback";
@@ -14521,7 +14482,7 @@ private:
 
         if (blurParseSensorToXyz(image, info.sourceToXyz) && blurInvertMat3(info.sourceToXyz, info.xyzToSource)) {
             info.valid = true;
-            info.whitePoint = {0.3127, 0.3290};
+            info.whitePoint = {colour::kSrgb[6], colour::kSrgb[7]};
             info.description = image.header.find("SENSOR2XYZ") != image.header.end()
                 ? "SENSOR2XYZ + D65 white fallback"
                 : "XYZCAM + D65 white fallback";
@@ -14530,7 +14491,7 @@ private:
 
         if (blurLooksLikePlainRadianceRgb(image)) {
             info.valid = true;
-            info.whitePoint = {0.3333, 0.3333};
+            info.whitePoint = {colour::kRadiance[6], colour::kRadiance[7]};
             info.sourceToXyz = blurRadianceRgbToXyzMatrix();
             blurInvertMat3(info.sourceToXyz, info.xyzToSource);
             info.description = "Plain Radiance RGB fallback";
@@ -21253,7 +21214,7 @@ private:
         fs::create_directories(exrPath.parent_path());
         HdrImage image = readRadianceHDR(hdrPath.string(), true, false);
         for (float& value : image.rgb) {
-            value *= 179.0f;
+            value *= static_cast<float>(colour::kWhiteEfficacy);
         }
         auto headerLines = hdrHeaderLinesForExrWrite(image);
         headerLines.push_back("HDRSPACE_EXR_CONVERSION= native");
@@ -25291,13 +25252,7 @@ private:
                     colorInfo.sourceToXyz = blurRadianceRgbToXyzMatrix();
                     colorInfo.description = "Reference space fallback: Radiance RGB";
                 } else if (space == "srgb") {
-                    const std::array<double, 8> srgb{
-                        0.6400, 0.3300,
-                        0.3000, 0.6000,
-                        0.1500, 0.0600,
-                        0.3127, 0.3290,
-                    };
-                    if (!blurPrimariesToXyzMatrix(srgb, colorInfo.sourceToXyz)) {
+                    if (!blurPrimariesToXyzMatrix(colour::kSrgb, colorInfo.sourceToXyz)) {
                         throw std::runtime_error("Could not construct the sRGB-to-XYZ matrix.");
                     }
                     colorInfo.valid = true;
@@ -25338,7 +25293,7 @@ private:
                         source[2] += static_cast<double>(image.rgb[pixel + 2]);
                     }
                 }
-                const double sampleScale = 179.0 / exposureProduct / static_cast<double>(cell.w * cell.h);
+                const double sampleScale = colour::kWhiteEfficacy / exposureProduct / static_cast<double>(cell.w * cell.h);
                 for (double& value : source) {
                     value *= sampleScale;
                 }
