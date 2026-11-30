@@ -219,8 +219,8 @@ def package(args: argparse.Namespace) -> Path:
     baseline_info = plistlib.loads((baseline / "Contents/Info.plist").read_bytes())
     built_info = plistlib.loads((built / "Contents/Info.plist").read_bytes())
     missing = [item for item in REQUIRED_BASELINE_PAYLOAD if not (baseline / item).is_dir()]
-    if missing or baseline_info.get("CFBundleIdentifier") == BUNDLE_ID:
-        raise RuntimeError("Expected the validated baseline app payload (missing: "
+    if missing:
+        raise RuntimeError("The baseline payload is incomplete (missing: "
                            + ", ".join(missing) + ").")
     if built_info.get("CFBundleIdentifier") != BUNDLE_ID:
         raise RuntimeError("The build artifact does not have the hdrspace bundle identifier.")
@@ -255,7 +255,7 @@ def package(args: argparse.Namespace) -> Path:
     for name in AI_HELPERS:
         if not (ai_tools / name).is_file():
             raise RuntimeError(f"Missing AI helper {ai_tools / name}")
-    exclusions = ["Contents/Info.plist", "Contents/_CodeSignature",
+    exclusions = ["Contents/Info.plist", "Contents/_CodeSignature", "Contents/Resources/licenses",
                   "Contents/MacOS/" + old_executable_name] + removed + old_branding + [
                   "Contents/Resources/ai/" + name for name in AI_HELPERS]
     if rebuilt_dir:
