@@ -341,13 +341,14 @@ void writePerceptualMapHdr(const std::string &path, const PerceptualMapResult &r
 void writeViewVisibilityDebugDump(const ViewVisibilitySummaryOptions &opts, const std::string &outDir);
 std::string formatEvalGlare(const EvalGlareAnalysisResult &result, bool detailed, bool simple);
 
-struct RadianceCropView {
+struct RadianceDerivedView {
     bool sourceHasView = false;
     std::string sourceView;
     std::string view;
     std::string note;
 };
-RadianceCropView radianceCropView(const HdrImage &source, int left, int top, int width, int height);
+RadianceDerivedView radianceCropView(const HdrImage &source, int left, int top, int width, int height);
+RadianceDerivedView radianceRotatedView(const HdrImage &source, double angleDegrees);
 int printEvalGlare(const EvalGlareOptions &opts);
 
 #endif

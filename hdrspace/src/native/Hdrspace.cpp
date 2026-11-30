@@ -17044,7 +17044,7 @@ private:
                 } else {
                     blurredImage = applyHdrHumanVisionDklColorExperimental(inputImage, result.imageInfo);
                 }
-                blurredImage.headerLines = inputImage.headerLines;
+                blurredImage.headerLines = radianceCopiedHeaderLines(inputImage);
                 if (mode == BlurRunMode::PhysicalSizeGaussian) {
                     blurredImage.headerLines.push_back(std::format("MERGEHDR_BLUR_MODE= physical_size"));
                 } else if (mode == BlurRunMode::HumanVisionAchromaticExperimental) {
@@ -21282,7 +21282,7 @@ private:
             if (!imagePath.empty()) {
                 try {
                     HdrImage input = readRadianceHDR(imagePath.string());
-                    for (const std::string& line : input.headerLines) {
+                    for (const std::string& line : radianceCopiedHeaderLines(input)) {
                         if (line.rfind("VIEW=", 0) == 0) {
                             headerLines.push_back(line);
                         }
@@ -21296,30 +21296,35 @@ private:
         return headerLines;
     }
 
-    std::vector<std::string> currentSourceHdrHeaderLines() const {
-        std::vector<std::string> headerLines;
-        if (!viewer_ || !viewer_->currentImage()) {
-            return headerLines;
+    std::optional<HdrImage> currentSourceHdr() const {
+        if (!viewer_ || !viewer_->currentImage() || viewer_->currentImage()->path().empty()) {
+            return std::nullopt;
         }
-
-        const fs::path imagePath = viewer_->currentImage()->path();
-        if (imagePath.empty()) {
-            return headerLines;
-        }
-
         try {
-            HdrImage input = readRadianceHDR(imagePath.string());
-            headerLines = input.headerLines;
+            return readRadianceHDR(viewer_->currentImage()->path().string());
         } catch (...) {
+            return std::nullopt;
         }
-        return headerLines;
     }
 
     std::vector<std::string> buildCurrentExportHeaderLines(
         const std::string& exportKind,
-        std::vector<std::string> extraLines = {}
+        std::vector<std::string> extraLines = {},
+        std::optional<std::array<int, 4>> crop = std::nullopt
     ) const {
-        auto headerLines = currentSourceHdrHeaderLines();
+        std::vector<std::string> headerLines;
+        if (const auto source = currentSourceHdr()) {
+            headerLines = radianceCopiedHeaderLines(*source);
+            if (crop) {
+                headerLines = withoutDescribingKeys(std::move(headerLines), {"VIEW"});
+                const auto view = radianceCropView(*source, (*crop)[0], (*crop)[1], (*crop)[2], (*crop)[3]);
+                if (!view.view.empty()) {
+                    headerLines.push_back("VIEW=" + view.view);
+                } else if (view.sourceHasView) {
+                    headerLines.push_back("HDRSPACE_EXPORT_VIEW_NOTE= no view for the region: " + view.note);
+                }
+            }
+        }
         headerLines.push_back("HDRSPACE_EXPORT= " + exportKind);
         headerLines.push_back("HDRSPACE_EXPORT_APP= hdrspace");
         if (viewer_ && viewer_->currentImage()) {
@@ -23297,7 +23302,7 @@ private:
             auto headerLines = buildCurrentExportHeaderLines("statistics_region", {
                 std::format("HDRSPACE_EXPORT_BOUNDS= {} {} {} {}", bounds.min.x(), bounds.min.y(), outSize.x(), outSize.y()),
                 std::format("HDRSPACE_EXPORT_VALUES= {}", imageStatsValueLabel())
-            });
+            }, std::array<int, 4>{bounds.min.x(), bounds.min.y(), outSize.x(), outSize.y()});
             saveHdrImageWithCsv(outputPath, std::move(outImage), std::move(headerLines));
             setImageStatisticsStatusCaption("Saved region HDR: " + outputPath.filename().string());
             showMessage("Statistics region HDR + CSV saved:\n" + outputPath.string());

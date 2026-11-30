@@ -405,8 +405,7 @@ HdrImage cropTopDown(const HdrImage &image, int left, int top, int width, int he
     HdrImage out;
     out.width = static_cast<size_t>(width);
     out.height = static_cast<size_t>(height);
-    out.header = image.header;
-    out.headerLines = image.headerLines;
+    copyRadianceHeader(out, image);
     out.rgb.assign(out.width * out.height * 3, 0.0f);
 
     for (int y = 0; y < height; ++y) {
@@ -1008,8 +1007,7 @@ HdrImage applyAlignment(const HdrImage &image, int shiftX, int shiftY, int margi
     HdrImage out;
     out.width = static_cast<size_t>(outWidth);
     out.height = static_cast<size_t>(outHeight);
-    out.header = image.header;
-    out.headerLines = image.headerLines;
+    copyRadianceHeader(out, image);
     out.rgb.assign(out.width * out.height * 3, 0.0f);
 
     const int srcX0 = std::max(0, margin + shiftX);

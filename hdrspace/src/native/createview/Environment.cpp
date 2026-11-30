@@ -476,7 +476,6 @@ CreateViewEnvironmentInfo parseCreateViewEnvironment(const std::string& spec, co
             info.sourceLabel = path.filename().string();
             info.width = image.width;
             info.height = image.height;
-            info.headerLines = image.headerLines;
             info.orientation = image.header.contains("ORIENTATION") ? image.header.at("ORIENTATION") : "";
             info.skyDescription = image.header.contains("SKYDESC") ? image.header.at("SKYDESC") : "";
             if (image.header.contains("HASDIRECTSUN")) {

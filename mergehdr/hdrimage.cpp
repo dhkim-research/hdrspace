@@ -144,7 +144,70 @@ double radianceHeaderExposureProduct(const std::vector<std::string> &rawHeaderLi
 }
 
 double hdrExposureProduct(const HdrImage &image) {
-    return radianceHeaderExposureProduct(image.rawHeaderLines.empty() ? image.headerLines : image.rawHeaderLines);
+    return radianceHeaderExposureProduct(radianceCurrentHeaderLines(image));
+}
+
+std::vector<std::string> radianceParsedHeaderLines(const std::vector<std::string> &rawHeaderLines) {
+    std::vector<std::string> parsed;
+    for (const std::string &line : rawHeaderLines) {
+        if (line.empty() || line[0] == '#')
+            continue;
+        const size_t eq = line.find('=');
+        if (eq != std::string::npos)
+            parsed.push_back(trimCopy(line.substr(0, eq)) + "= " + trimCopy(line.substr(eq + 1)));
+    }
+    return parsed;
+}
+
+const std::vector<std::string> &radianceCurrentHeaderLines(const HdrImage &image) {
+    if (!image.rawHeaderLines.empty() && radianceParsedHeaderLines(image.rawHeaderLines) == image.headerLines)
+        return image.rawHeaderLines;
+    return image.headerLines;
+}
+
+namespace {
+
+std::string describingKeyLower(const std::string &line) {
+    if (line.empty() || line[0] == '#' || std::isspace(static_cast<unsigned char>(line[0])))
+        return "";
+    const size_t eq = line.find('=');
+    if (eq == std::string::npos)
+        return "";
+    std::string key = trimCopy(line.substr(0, eq));
+    for (char &c : key)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return key;
+}
+
+}
+
+std::vector<std::string> radianceCopiedHeaderLines(const HdrImage &image) {
+    std::vector<std::string> lines;
+    for (const std::string &line : radianceCurrentHeaderLines(image)) {
+        if (line.compare(0, 2, "#?") != 0 && describingKeyLower(line) != "format")
+            lines.push_back(line);
+    }
+    return lines;
+}
+
+std::vector<std::string> withoutDescribingKeys(std::vector<std::string> lines, const std::vector<std::string> &keys) {
+    std::vector<std::string> lowered;
+    for (std::string key : keys) {
+        for (char &c : key)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        lowered.push_back(key);
+    }
+    lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const std::string &line) {
+        return std::find(lowered.begin(), lowered.end(), describingKeyLower(line)) != lowered.end();
+    }), lines.end());
+    return lines;
+}
+
+void copyRadianceHeader(HdrImage &to, const HdrImage &from) {
+    to.header = from.header;
+    to.headerLines = from.headerLines;
+    to.rawHeaderLines = from.rawHeaderLines;
+    to.magicLine = from.magicLine;
 }
 
 bool radianceColourKey(const std::string &key) {
@@ -250,15 +313,8 @@ HdrImage readRadianceHDR(const std::string &path, bool addHalfStep, bool flipY) 
         if (line.empty())
             break;
         image.rawHeaderLines.push_back(line);
-        if (line[0] == '#')
-            continue;
-        size_t eq = line.find('=');
-        if (eq != std::string::npos) {
-            std::string key = trimCopy(line.substr(0, eq));
-            std::string value = trimCopy(line.substr(eq + 1));
-            image.headerLines.push_back(key + "= " + value);
-        }
     }
+    image.headerLines = radianceParsedHeaderLines(image.rawHeaderLines);
     image.header = radianceDescribingValues(image.rawHeaderLines);
 
     // Resolution line, parsed like Radiance str2resolu(): the last 'X' and 'Y' in the line give the
@@ -402,7 +458,7 @@ void writeRadianceHDRInternal(const std::string &path,
     }
 
     std::fprintf(file, "#?RADIANCE\n");
-    const auto& lines = headerLines.empty() ? image.headerLines : headerLines;
+    const std::vector<std::string> lines = headerLines.empty() ? radianceCopiedHeaderLines(image) : headerLines;
     for (const std::string &line : lines) {
         if (line.rfind("VIEW=", 0) != 0) {
             std::fprintf(file, "%s\n", line.c_str());

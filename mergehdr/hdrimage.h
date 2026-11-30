@@ -42,6 +42,11 @@ double radianceHeaderExposureProduct(const std::vector<std::string> &rawHeaderLi
 // HDRSPACE_COLOR marks the values as cd/m² (the viewer's "Interpret file as ... (cd/m²)").
 bool radianceValuesInCdm2(const std::map<std::string, std::string> &values);
 std::vector<std::string> radianceHeaderLinesOfFile(const std::string &path);
+std::vector<std::string> radianceParsedHeaderLines(const std::vector<std::string> &rawHeaderLines);
+const std::vector<std::string> &radianceCurrentHeaderLines(const HdrImage &image);
+std::vector<std::string> radianceCopiedHeaderLines(const HdrImage &image);
+std::vector<std::string> withoutDescribingKeys(std::vector<std::string> lines, const std::vector<std::string> &keys);
+void copyRadianceHeader(HdrImage &to, const HdrImage &from);
 // Reads a Radiance picture. All eight resolution-line orientations are accepted and mapped exactly
 // like Radiance fgetsresolu() + pictool pict_read(): scanline number s (0 = first in the file) becomes
 // Radiance row y = (YDECR ? height-1-s : s) (row 0 = bottom for standard files), pixels keep their

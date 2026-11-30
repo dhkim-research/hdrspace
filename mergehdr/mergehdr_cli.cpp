@@ -1262,7 +1262,13 @@ std::vector<std::string> dedupeLines(const std::vector<std::string> &lines) {
     std::vector<std::string> result;
     for (const std::string &line : lines) {
         std::string trimmed = trimCopy(line);
-        if (trimmed.empty() || seen.count(trimmed))
+        if (trimmed.empty())
+            continue;
+        if (std::isspace(static_cast<unsigned char>(line[0]))) {
+            result.push_back(line);
+            continue;
+        }
+        if (seen.count(trimmed))
             continue;
         seen.insert(trimmed);
         result.push_back(trimmed);
@@ -1271,18 +1277,8 @@ std::vector<std::string> dedupeLines(const std::vector<std::string> &lines) {
 }
 
 std::vector<std::string> headerLinesForWrite(const HdrImage &image) {
-    if (!image.headerLines.empty()) {
-        std::vector<std::string> lines;
-        for (const std::string &line : image.headerLines) {
-            const std::string trimmed = trimCopy(line);
-            const size_t eq = trimmed.find('=');
-            const std::string key = lowerCopy(trimCopy(trimmed.substr(0, eq)));
-            if (key == "format")
-                continue;
-            lines.push_back(line);
-        }
-        return lines;
-    }
+    if (!image.headerLines.empty() || !image.rawHeaderLines.empty())
+        return radianceCopiedHeaderLines(image);
 
     std::vector<std::string> lines;
     for (const auto &entry : image.header) {
@@ -1332,8 +1328,7 @@ HdrImage cropHdrImageTopLeftTopDown(const HdrImage &image, int left, int top, in
     HdrImage cropped;
     cropped.width = static_cast<size_t>(width);
     cropped.height = static_cast<size_t>(height);
-    cropped.header = image.header;
-    cropped.headerLines = image.headerLines;
+    copyRadianceHeader(cropped, image);
     cropped.rgb.assign(cropped.width * cropped.height * 3, 0.0f);
 
     for (int y = 0; y < height; ++y) {
@@ -1353,8 +1348,7 @@ HdrImage rotateHdrImageTopDown(const HdrImage &image, double angleDegrees) {
     HdrImage rotated;
     rotated.width = image.width;
     rotated.height = image.height;
-    rotated.header = image.header;
-    rotated.headerLines = image.headerLines;
+    copyRadianceHeader(rotated, image);
     rotated.rgb.assign(image.rgb.size(), 0.0f);
 
     if (image.width == 0 || image.height == 0)
@@ -1498,14 +1492,20 @@ std::vector<std::string> appendVignettingHeaderLines(
 }
 
 std::vector<std::string> headerLinesReplacing(const HdrImage &image, const std::set<std::string> &replacedKeys) {
-    std::vector<std::string> lines;
-    for (const std::string &line : headerLinesForWrite(image)) {
-        const std::string key = headerKeyLower(line);
-        if (replacedKeys.find(key) != replacedKeys.end())
-            continue;
-        lines.push_back(line);
-    }
-    return lines;
+    return withoutDescribingKeys(headerLinesForWrite(image), std::vector<std::string>(replacedKeys.begin(), replacedKeys.end()));
+}
+
+void appendDerivedView(std::vector<std::string> &lines, const RadianceDerivedView &view, const std::string &tag) {
+    if (!view.sourceHasView)
+        return;
+    const std::string sourceKey = "MERGEHDR_" + tag + "_SOURCE_VIEW_OPTIONS";
+    const std::string sourceKeyLower = lowerCopy(sourceKey);
+    if (std::none_of(lines.begin(), lines.end(), [&](const std::string &line) { return headerKeyLower(line) == sourceKeyLower; }))
+        lines.push_back(sourceKey + "=" + view.sourceView);
+    if (!view.view.empty())
+        lines.push_back("VIEW=" + view.view);
+    else
+        lines.push_back("MERGEHDR_" + tag + "_VIEW_NOTE= no view for the " + lowerCopy(tag) + ": " + view.note);
 }
 
 inline void sampleBilinearHdr(const HdrImage &image, double xCenter, double yCenter, float *out) {
@@ -1941,28 +1941,14 @@ std::string buildHdrCropCommandLine(const GlobalOptions &global, const HdrCropOp
 
 std::vector<std::string> buildHdrCropHeaderLines(const HdrImage &source, const HdrCropOptions &opts,
         const std::string &commandLine) {
-    std::vector<std::string> lines = headerLinesForWrite(source);
-    const RadianceCropView cropView = radianceCropView(source, opts.crop[0], opts.crop[1], opts.crop[2], opts.crop[3]);
-    lines.erase(std::remove_if(lines.begin(), lines.end(), [](const std::string &line) {
-        return headerKeyLower(line) == "view";
-    }), lines.end());
+    std::vector<std::string> lines = withoutDescribingKeys(headerLinesForWrite(source), {"VIEW"});
     const int stepIndex = nextMergeHdrStepIndex(lines);
     lines.push_back("MERGEHDR_STEP_" + std::to_string(stepIndex) + "= " + commandLine);
     lines.push_back("MERGEHDR_CROP= " + std::to_string(opts.crop[0]) + " " + std::to_string(opts.crop[1]) +
                     " " + std::to_string(opts.crop[2]) + " " + std::to_string(opts.crop[3]));
     lines.push_back("MERGEHDR_CROP_SOURCE= " + fs::path(opts.inputPath).filename().string());
     lines.push_back("MERGEHDR_CROP_SOURCE_SIZE= " + std::to_string(source.width) + " " + std::to_string(source.height));
-    if (cropView.sourceHasView) {
-        const bool haveSourceView = std::any_of(lines.begin(), lines.end(), [](const std::string &line) {
-            return headerKeyLower(line) == "mergehdr_crop_source_view_options";
-        });
-        if (!haveSourceView)
-            lines.push_back("MERGEHDR_CROP_SOURCE_VIEW_OPTIONS=" + cropView.sourceView);
-        if (!cropView.view.empty())
-            lines.push_back("VIEW=" + cropView.view);
-        else
-            lines.push_back("MERGEHDR_CROP_VIEW_NOTE= no view for the crop: " + cropView.note);
-    }
+    appendDerivedView(lines, radianceCropView(source, opts.crop[0], opts.crop[1], opts.crop[2], opts.crop[3]), "CROP");
     return lines;
 }
 
@@ -1989,7 +1975,7 @@ std::string buildHdrRotateCommandLine(const GlobalOptions &global, const HdrRota
 
 std::vector<std::string> buildHdrRotateHeaderLines(const HdrImage &source,
         const HdrRotateOptions &opts, const std::string &commandLine) {
-    std::vector<std::string> lines = headerLinesForWrite(source);
+    std::vector<std::string> lines = withoutDescribingKeys(headerLinesForWrite(source), {"VIEW"});
     const int stepIndex = nextMergeHdrStepIndex(lines);
     lines.push_back("MERGEHDR_STEP_" + std::to_string(stepIndex) + "= " + commandLine);
     std::ostringstream angle;
@@ -2000,6 +1986,7 @@ std::vector<std::string> buildHdrRotateHeaderLines(const HdrImage &source,
     lines.push_back("MERGEHDR_ROTATION_CANVAS= fixed " + std::to_string(source.width) + " " +
                     std::to_string(source.height));
     lines.push_back("MERGEHDR_ROTATION_OUTSIDE_SOURCE= RGB 0 0 0");
+    appendDerivedView(lines, radianceRotatedView(source, opts.angleDegrees), "ROTATION");
     return lines;
 }
 
@@ -3360,10 +3347,9 @@ std::vector<ExtractPixelSample> extractCollectCircleSamples(const HdrImage &imag
     return samples;
 }
 
-std::vector<std::string> extractHeaderLinesForImage(const HdrImage &image, const ExtractOptions &opts) {
-    std::set<std::string> replacedKeys;
-    replacedKeys.insert("view");
-    std::vector<std::string> lines = headerLinesReplacing(image, replacedKeys);
+std::vector<std::string> extractHeaderLinesForImage(const HdrImage &image, const ExtractOptions &opts,
+        int left, int top, int width, int height) {
+    std::vector<std::string> lines = withoutDescribingKeys(headerLinesForWrite(image), {"VIEW"});
     std::ostringstream tag;
     if (opts.mode == ExtractOptions::RankedCircle) {
         tag << "MERGEHDR_EXTRACT= circle x=" << opts.centerX << " y=" << opts.centerY
@@ -3373,14 +3359,18 @@ std::vector<std::string> extractHeaderLinesForImage(const HdrImage &image, const
             << " width=" << opts.width << " height=" << opts.height;
     }
     lines.push_back(tag.str());
+    appendDerivedView(lines, radianceCropView(image, left, top, width, height), "EXTRACT");
     return lines;
 }
 
 void extractWriteImageResult(const HdrImage &image, const ExtractOptions &opts, const std::vector<ExtractPixelSample> &samples) {
     HdrImage outImage;
+    int left = 0;
+    int top = 0;
     if (opts.mode == ExtractOptions::AverageOfRows || opts.mode == ExtractOptions::AverageOfColumns || opts.mode == ExtractOptions::RankedRectangle) {
-        const int top = extractTopFromBottom(image, opts.bottom, opts.height);
-        outImage = cropHdrImageTopLeftTopDown(image, opts.left, top, opts.width, opts.height);
+        left = opts.left;
+        top = extractTopFromBottom(image, opts.bottom, opts.height);
+        outImage = cropHdrImageTopLeftTopDown(image, left, top, opts.width, opts.height);
     } else {
         if (samples.empty())
             throw std::runtime_error("Circle selection did not include any valid pixels.");
@@ -3397,8 +3387,9 @@ void extractWriteImageResult(const HdrImage &image, const ExtractOptions &opts, 
         outImage.width = static_cast<size_t>(maxX - minX + 1);
         outImage.height = static_cast<size_t>(maxY - minY + 1);
         outImage.rgb.assign(outImage.width * outImage.height * 3, 0.0f);
-        outImage.header = image.header;
-        outImage.headerLines = image.headerLines;
+        copyRadianceHeader(outImage, image);
+        left = minX;
+        top = minY;
         for (size_t i = 0; i < samples.size(); ++i) {
             const size_t dstIndex =
                 (static_cast<size_t>(samples[i].y - minY) * outImage.width + static_cast<size_t>(samples[i].x - minX)) * 3;
@@ -3408,7 +3399,8 @@ void extractWriteImageResult(const HdrImage &image, const ExtractOptions &opts, 
         }
     }
 
-    const std::vector<std::string> headerLines = extractHeaderLinesForImage(image, opts);
+    const std::vector<std::string> headerLines = extractHeaderLinesForImage(image, opts, left, top,
+        static_cast<int>(outImage.width), static_cast<int>(outImage.height));
     if (!opts.outputPath.empty()) {
         writeRadianceHDR(opts.outputPath, outImage, headerLines, false, true);
         return;

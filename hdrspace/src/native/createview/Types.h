@@ -185,7 +185,6 @@ struct CreateViewEnvironmentInfo {
     double imageZRotationDegrees = 0.0;
     std::string rawSkySource;
     std::string rawSolarSource;
-    std::vector<std::string> headerLines;
     std::vector<Patch> patches;
     std::string note;
 };

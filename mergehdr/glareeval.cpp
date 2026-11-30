@@ -5653,9 +5653,7 @@ struct PictHeader {
 PictHeader parsePictHeader(const HdrImage &img) {
     PictHeader h;
     setview(h.view);
-    const std::vector<std::string> fallback = img.headerLines;
-    const std::vector<std::string> &lines = img.rawHeaderLines.empty() ? fallback : img.rawHeaderLines;
-    forEachHeaderLine(lines, [&](const char *s) {
+    forEachHeaderLine(radianceCurrentHeaderLines(img), [&](const char *s) {
         if (h.invalidExposure)
             return;
         if (std::strstr(s, "EXPOSURE=") != nullptr && std::strstr(s, "\t") != nullptr) {
@@ -7556,26 +7554,69 @@ std::string formatRadianceViewOptions(const eg::RadView &v) {
 
 }
 
-RadianceCropView radianceCropView(const HdrImage &source, int left, int top, int width, int height) {
-    using namespace eg;
-    RadianceCropView out;
-    const PictHeader h = parsePictHeader(source);
+namespace {
+
+bool startDerivedView(const HdrImage &source, RadianceDerivedView &out, eg::RadView &view) {
+    const eg::PictHeader h = eg::parsePictHeader(source);
     if (h.viewLines == 0)
-        return out;
+        return false;
     out.sourceHasView = true;
     out.sourceView = formatRadianceViewOptions(h.view);
-    if (h.invalidExposure) {
+    if (h.invalidExposure)
         out.note = "the header has an EXPOSURE line with a tab, which stops the header reading";
-        return out;
-    }
-    if (h.viewError) {
+    else if (h.viewError)
         out.note = std::string("the picture's view is not valid (") + h.viewError + ")";
-        return out;
-    }
-    if (source.radianceOrientation != kRadiancePixStandard) {
+    else if (source.radianceOrientation != kRadiancePixStandard)
         out.note = "the picture is not stored in the standard orientation (-Y h +X w)";
+    view = h.view;
+    return out.note.empty();
+}
+
+}
+
+RadianceDerivedView radianceRotatedView(const HdrImage &source, double angleDegrees) {
+    using namespace eg;
+    RadianceDerivedView out;
+    RadView v;
+    if (!startDerivedView(source, out, v))
+        return out;
+    if (v.type == VT_CYL) {
+        out.note = "a cylindrical view has no rotation about the picture centre";
         return out;
     }
+    if (std::abs(v.hoff) > FTINY || std::abs(v.voff) > FTINY) {
+        out.note = "the view is shifted (-vs, -vl), so the picture centre is not the view centre";
+        return out;
+    }
+    const double W = static_cast<double>(source.width);
+    const double H = static_cast<double>(source.height);
+    const double anisotropy = std::sqrt(v.hn2) / W / (std::sqrt(v.vn2) / H) - 1.0;
+    if (std::abs(anisotropy) * 0.5 * std::hypot(W, H) > 0.01) {
+        out.note = "the view's pixels are not square, so turning the pixels does not turn the view";
+        return out;
+    }
+    double h[3] = {v.hvec[0], v.hvec[1], v.hvec[2]};
+    double u[3] = {v.vvec[0], v.vvec[1], v.vvec[2]};
+    normalize(h);
+    normalize(u);
+    const double t = angleDegrees * PI / 180.0;
+    for (int i = 0; i < 3; ++i)
+        v.vup[i] = std::sin(t) * h[i] + std::cos(t) * u[i];
+    RadView check = v;
+    if (const char *error = setview(check)) {
+        out.note = std::string("the rotated view is not valid (") + error + ")";
+        return out;
+    }
+    out.view = formatRadianceViewOptions(v);
+    return out;
+}
+
+RadianceDerivedView radianceCropView(const HdrImage &source, int left, int top, int width, int height) {
+    using namespace eg;
+    RadianceDerivedView out;
+    RadView v;
+    if (!startDerivedView(source, out, v))
+        return out;
     if (left < 0 || top < 0 || width <= 0 || height <= 0 ||
             static_cast<size_t>(left + width) > source.width || static_cast<size_t>(top + height) > source.height) {
         out.note = "the crop is outside the picture";
@@ -7585,7 +7626,6 @@ RadianceCropView radianceCropView(const HdrImage &source, int left, int top, int
     // viewray() takes x = pixel/width + hoff - 0.5 (y counted from the bottom) and multiplies it by a
     // factor of the view size that setview() computes per projection. Keeping every pixel's direction
     // means: that factor scales by crop size / picture size, and the offset moves to the crop.
-    RadView v = h.view;
     const double W = static_cast<double>(source.width);
     const double H = static_cast<double>(source.height);
     const double w = static_cast<double>(width);
@@ -7655,13 +7695,7 @@ HdrLuminanceEvaluator resolveHeaderLuminanceEvaluator(const std::vector<std::str
     header.rawHeaderLines = rawHeaderLines;
     if (!rawHeaderLines.empty() && rawHeaderLines.front().compare(0, 2, "#?") == 0)
         header.magicLine = rawHeaderLines.front();
-    for (const std::string &line : rawHeaderLines) {
-        if (line.empty() || line[0] == '#')
-            continue;
-        const size_t eq = line.find('=');
-        if (eq != std::string::npos)
-            header.headerLines.push_back(trimCopy(line.substr(0, eq)) + "= " + trimCopy(line.substr(eq + 1)));
-    }
+    header.headerLines = radianceParsedHeaderLines(rawHeaderLines);
     header.header = radianceDescribingValues(rawHeaderLines);
     return resolveHdrLuminanceEvaluator(header);
 }
