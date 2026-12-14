@@ -72,8 +72,8 @@ class WorkflowMap final : public nanogui::Widget {
         : Widget(parent), snapshot(std::move(read)), reference(std::move(show)), layout(std::move(place)) {}
 
     bool isCompact() const { return compact; }
-    void setCompact(bool small) {
-        compact = small;
+    void setCompact(bool compactLayout) {
+        compact = compactLayout;
         hover = pressed = -1;
         hits.clear();
         layout();
@@ -136,8 +136,8 @@ class WorkflowMap final : public nanogui::Widget {
         nvgSave(c);
         nvgTranslate(c, m_pos.x(), m_pos.y());
         const float W = width(), H = height();
-        const bool small = W < 590 || H < 635;
-        const float pad = small ? 18 : 30, inner = std::min(W - 2 * pad, 870.f), x = std::round((W - inner) / 2),
+        const bool compactLayout = W < 590 || H < 635;
+        const float pad = compactLayout ? 18 : 30, inner = std::min(W - 2 * pad, 870.f), x = std::round((W - inner) / 2),
                     end = x + inner;
         const auto fg = nvgRGB(234, 236, 237), muted = nvgRGB(165, 174, 179), mint = nvgRGB(99, 218, 188),
                    edge = nvgRGB(56, 62, 65), alt = nvgRGB(116, 126, 130), clear = nvgRGBA(0, 0, 0, 0);
@@ -214,27 +214,27 @@ class WorkflowMap final : public nanogui::Widget {
             nvgRestore(c);
             return;
         }
-        const float y = small ? 23 : 29;
+        const float y = compactLayout ? 23 : 29;
         text(x, y, 110, "Help", 14, fg, true);
         link(end - 282, y, 88, Fold, "Collapse");
         link(end - 192, y, 88, Keys, "Shortcuts");
         link(end - 102, y, 62, About, "About");
         link(end - 32, y, 32, Close, "×");
         line(x, 2 * y, end, 2 * y, edge);
-        const float title = 2 * y + (small ? 27 : 40);
-        text(x, title, inner - 165, r.tool, small ? 20 : 23, fg, true);
+        const float title = 2 * y + (compactLayout ? 27 : 40);
+        text(x, title, inner - 165, r.tool, compactLayout ? 20 : 23, fg, true);
         line(end - 157, title, end - 139, title, mint);
         text(end - 132, title, 52, "Live", 12, mint);
         line(end - 94, title, end - 74, title, alt, true);
         text(end - 67, title, 68, "Alternative", 12, muted);
-        const float fields = title + (small ? 33 : 46);
+        const float fields = title + (compactLayout ? 33 : 46);
         for (int i = 0; i < 3 && i < (int)r.settings.size(); ++i) {
             float a = x + i * inner / 3;
             text(a, fields, inner / 3 - 8, r.settings[i].first, 12, muted);
-            text(a, fields + 21, inner / 3 - 8, r.settings[i].second, small ? 13 : 15, fg, true);
+            text(a, fields + 21, inner / 3 - 8, r.settings[i].second, compactLayout ? 13 : 15, fg, true);
         }
-        const float gap = small ? 19 : 29, w = (inner - gap * 3) / 4, h = small ? 43 : 51;
-        const float row = fields + (small ? 70 : 94), branch = row + h + (small ? 21 : 32);
+        const float gap = compactLayout ? 19 : 29, w = (inner - gap * 3) / 4, h = compactLayout ? 43 : 51;
+        const float row = fields + (compactLayout ? 70 : 94), branch = row + h + (compactLayout ? 21 : 32);
         auto arrow = [&](float a, float b, float d, float e, NVGcolor col, bool dash) {
             line(a, b, d, e, col, dash);
             nvgBeginPath(c);
@@ -264,7 +264,7 @@ class WorkflowMap final : public nanogui::Widget {
                     line(a + w * (1 + i) / 2, b - h / 2 + 2, a + w * (1 + i) / 2, b + h / 2 - 2, alt, true);
                 }
             }
-            const float font = small ? 13 : 14;
+            const float font = compactLayout ? 13 : 14;
             nvgFontFace(c, "sans");
             nvgFontSize(c, font);
             std::string label = step.name;
@@ -296,19 +296,19 @@ class WorkflowMap final : public nanogui::Widget {
             box(x + 3 * (w + gap), row - h / 2, w, h, nvgRGB(67, 49, 31), nvgRGB(231, 178, 103), 5);
             text(end - w / 2, row, w - 6, "Blocked", 14, fg, true, NVG_ALIGN_CENTER);
         }
-        const float divider = branch + h / 2 + (small ? 20 : 30);
+        const float divider = branch + h / 2 + (compactLayout ? 20 : 30);
         line(x, divider, end, divider, edge);
         auto &stage = active == 4 ? r.alternative : r.steps[active];
         text(x, divider + 26, inner - 112, stage.name, 16, fg, true);
         text(end, divider + 26, 110, active == 4 ? "Alternative" : std::to_string(active + 1) + "  /  4", 13,
              active == 4 ? muted : mint, false, NVG_ALIGN_RIGHT);
         nvgFontFace(c, "sans");
-        nvgFontSize(c, small ? 13 : 14);
+        nvgFontSize(c, compactLayout ? 13 : 14);
         nvgTextLineHeight(c, 1.24f);
         nvgTextAlign(c, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
         nvgFillColor(c, fg);
         nvgTextBox(c, x, divider + 45, inner, stage.detail.c_str(), nullptr);
-        const float details = divider + (small ? 104 : 116);
+        const float details = divider + (compactLayout ? 104 : 116);
         if (!r.warning.empty())
             text(x, details - 19, inner, r.warning, 12, nvgRGB(250, 197, 100));
         line(x, details, end, details, edge);

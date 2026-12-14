@@ -158,9 +158,9 @@ hdrspace::help::Route currentWorkflow() const {
                 unknown = true;
         }
         const bool grid = !jpeg && (on(rawgridBox_) || extraGrid);
-        const bool dht = selectedDemosaic() == "dht", near = selectedMergeWeight() == "neighborhood";
-        const bool invalid = first && (jpeg || grid || !dht || !near);
-        const std::string weight = near ? "Neighborhood" : "Pixel", demosaic = dht ? "DHT" : "AHD";
+        const bool dht = selectedDemosaic() == "dht", useNeighborhood = selectedMergeWeight() == "neighborhood";
+        const bool invalid = first && (jpeg || grid || !dht || !useNeighborhood);
+        const std::string weight = useNeighborhood ? "Neighborhood" : "Pixel", demosaic = dht ? "DHT" : "AHD";
         const std::string fmt = dual ? "HDR" : mergeFormatLabel();
         const bool single = !jpeg && helpSingleProjection_;
         const bool vignette = !jpeg && helpVignette_;
@@ -216,7 +216,7 @@ hdrspace::help::Route currentWorkflow() const {
                 "RAW bracket",
                 "Decode the exposures using the camera profile, black level, white level and sensor multipliers."};
             Stage merge{weight + " merge",
-                        near ? "Weight the exposures using neighbouring samples. Bloom prevent initially selects "
+                        useNeighborhood ? "Weight the exposures using neighbouring samples. Bloom prevent initially selects "
                                "Neighborhood and DHT."
                              : "Weight each sensor position across the bracket before interpolating colour."};
             Stage interp{demosaic + " demosaic", "Demosaic the merged sensor grid using " + demosaic +
