@@ -1,242 +1,286 @@
-# Using hdrspace
+# Using hdrspace 1.1
 
-This guide walks through a typical session: look at an HDR image, make one from RAW files, then
-analyse it. The screenshots use a 180° fisheye capture of a courtyard.
+Download the [courtyard HDR](../mergehdr/tests/crossplatform/data/a47.hdr) with **Download raw file**.
+Drop it into hdrspace. The left rail selects a tool, the centre shows the image or graph,
+and the inspector on the right holds the settings for that tool.
 
-The window always has the same layout. The **tool rail** is on the left (View, Capture,
-Process, Analyze, Masks, Scene). The **canvas** is in the middle, with a strip of open images
-underneath. The **inspector** for the current tool is on the right. **Open…** at the top
-loads HDR and EXR files and the usual image formats (PNG, JPEG, TIFF, PFM, …), and you can
-also drop files onto the window. **Export image** saves the current image; a Radiance picture
-saved as EXR is written in cd/m² (× 179 ÷ `EXPOSURE`), like the EXR output of Merge HDR. The
-gear button opens **Settings** (tool locations), and **?** opens the help window with all
-keyboard shortcuts. Closing the window also stops the work that is still running: a merge, a
-Create View render, a shell command of a tool or the AI helper.
+[Live Help](#live-help) · [Viewer](#viewer) · [Tonemapping](#tonemapping) · [Merge HDR](#merge-hdr) · [Calibrate](#calibrate) · [Crop & Projection](#crop--projection) · [Blur](#blur) · [Glare](#glare) · [Statistics](#statistics) · [View Visibility](#view-visibility) · [View Volume](#view-volume) · [Perceptual maps](#perceptual-maps) · [AI Segmentation](#ai-segmentation) · [Create View](#create-view)
 
----
+The screenshots show the macOS app. See [Windows](../README.md#windows) for platform differences.
+Save results you need before closing the app. Closing the window stops running jobs.
 
-## 1. Look at an image (Viewer)
+## Live Help
 
-![Viewer with the Pixel values menu open](images/01-viewer.jpg)
+Click **?** with a tool selected. A solid line follows the active route. A dashed line shows an
+alternative. Click either step to inspect it without changing the settings.
 
-- **Display**: **sRGB**, **Gamma** or **False** colour. **Legend** shows the false-colour
-  scale. **Normalize** stretches the image to its own range and **Reset** puts exposure and
-  offset back to zero and gamma back to 2.2, and resets zoom and pan.
-- **Pixel values** sets which numbers you read when you hover, in the histogram and in region
-  statistics. It does not change the file.
-  - *Rad (header)* shows the values as stored, in the colour space the header declares.
-  - *Raw*, *Rad*, *sRGB* and *XYZ* convert to that space.
-  - *Luminance* gives Y in cd/m². Radiance files are scaled by 179 here.
-- **Region (ROI)**: right-drag on the image to get mean / min / max / std of a region.
-- **Channels** switches R, G, B and A on and off (**Ungroup** splits the current channel group
-  into single channels), **Highlight range** under the histogram marks the pixels between two
-  values, and **Images** lists the open files.
-- The bar under the canvas shows the file's colour space, tone mapping, exposure, projection
-  and field of view (read from the `VIEW` header).
+![Viewer Help with Log scale selected and Settings expanded](images/06-live-help.jpg)
 
-**Files without colour information.** If a file has no primaries or colour header, the colour
-shows as *Unknown* and conversions are turned off, because hdrspace does not guess. For a
-Radiance file (`.hdr`, `.pic`, `.rgbe`), use **Interpret file as** in the same menu to say
-what it is: Radiance RGB, sRGB / Rec.709, XYZ, XYZ (cd/m²), Raw (camera), or Luminance
-(cd/m²). An EXR without colour data stays *Unknown*. Plain *XYZ* means Radiance units
-(cd/m² ÷ 179), which is how
-mergehdr and Radiance write XYZ. Choose *XYZ (cd/m²)* only for XYZ files that another
-program saved directly in cd/m². hdrspace then adds one or two lines (`PRIMARIES=` and `HDRSPACE_COLOR=`) to
-the header. It asks before writing and leaves every other header line and all pixel data
-unchanged.
+- Change a setting in the inspector. Press **Enter** after typing a value. The diagram follows the committed settings.
+- Open **Settings** below the diagram to see the values behind the selected route. **Collapse** leaves a compact path over the workspace. **Expand** restores the diagram.
+- Use **Shortcuts** for keyboard controls and **About** for version information. Close Help with **×**.
 
-## 2. Make an HDR image from RAW files (Merge HDR)
+The diagram describes the current setup. It can show a route before input files have been selected.
+For a merge with custom arguments, check **Copy command** as well. Extra arguments can override the displayed route.
 
-![Merge HDR with the Expert settings](images/02-merge-hdr.jpg)
+## Viewer
 
-1. **Choose RAW, JPEG or TIFF files**: select every frame of one bracket. For JPEG or 8-bit TIFF frames, choose the
-   **Response**: *Fit from bracket* (hdrgen's polynomial), *sRGB curve*, or an hdrgen **Response
-   file**. **Match hdrgen** repeats every step of `hdrgen -a`, and **Save response** writes the
-   response next to the output as `.rsp`. In *Expert*, the hdrgen steps can be switched one by
-   one: **Upper limit**, **Adjust exposures**, **Clean bad pixels**, **hdrgen decoding** and
-   **ExposureTime**. Profiles and the RAW settings are greyed out for JPEG frames.
-2. **Output**: set the file name, format and folder. By default the result goes next to the
-   RAW files.
-3. **Fine-tune**: *Basic* is enough for most brackets. *Expert* lets you choose:
-   - the camera **Profile**: *Auto (LibRaw)* uses the matrix from the RAW file, or pick one of
-     the bundled profiles;
-   - the **Output colour** (`rad`, `srgb`, `xyz`, or `raw` camera RGB, which has no
-     `LuminanceRGB`);
-   - under **Merge behavior**, the **Interpolation** (AHD or DHT demosaicing) and the
-     **Merge weight** (*Pixel*, or *Neighborhood* against sensor bloom). **Bloom prevent**
-     sets *Neighborhood* with DHT;
-   - **Fisheye correction**;
-   - black, white, saturation and ND values, **Raw grid**, **Scale**, **Raw multipliers**,
-     **XYZCAM**, and **Extra arguments** for any other `mergehdr run` option. **Command**
-     shows the whole command line (**Copy command**).
-4. Press **Merge**. The result opens in the viewer when it is done. EXR output (Radiance RGB
-   or XYZ only) is written in cd/m² (× 179) with the primaries as EXR chromaticities, for
-   software outside Radiance.
+![Viewer showing a47.hdr, its 180° equidistant projection and the display controls](images/01-viewer.jpg)
 
-Run **Calibrate** first if you need it. It fits a colour matrix from a photographed chart, and
-the real shutter times and apertures of your camera. The results are shown as text (Color
-also has **Copy xyzcam**). To use them in Merge HDR, enter them in **XYZCAM** or **Extra
-arguments**: the Profile menu lists only *Auto (LibRaw)* and the bundled profiles.
+**Open** loads an image. The strip below the canvas shows the colour interpretation,
+display mode, exposure, projection and field of view. Use **Fit** to see the whole image or
+**1:1** to inspect individual pixels.
 
-**About luminance.** The output is in Radiance units in every colour space, and the header
-records the luminance weights as `LuminanceRGB`. The [README](../README.md#camera-rgb-to-calibrated-colour-and-luminance)
-explains how to get cd/m² from those weights for each colour space.
+**Display** controls how the picture looks. Switch between **sRGB**, **Gamma** and **False**.
+**Normalize** fits the display to the image range. **Reset** restores the display and view.
+Use the channel buttons to isolate components, or **Ungroup** for separate channels.
 
-## 3. Glare
+### Read a false-colour scale
 
-<img src="images/03-glare-panel.jpg" alt="Glare inspector after Analyze" width="300" align="right">
+1. Select **False** and turn on **Legend**. Choose **Linear** for equal differences or **Log** for equal ratios.
+2. Set **Min** and **Max**. A log scale needs a positive minimum. For 0.1 to 1,000, **Mid · Auto** gives 10 on a log scale and 500.05 on a linear scale.
+3. Enter **1** under **Mid** to put 1 at the centre of the palette, as below. The value must lie strictly between the endpoints. Clear it or click **Mid · Reset** to restore automatic placement.
+4. Choose **3 labels**, **5 labels** or **10 labels** to print fewer or more numbers. With **Manual**, enter values such as `0.1, 1, 10, 100, 1000`. **Copy legend** copies the scale.
 
-1. Open a square equidistant (angular fisheye) HDR image, as mergehdr writes it. Other
-   images are refused unless **Force** (`-f`) is ticked.
-2. Leave **Threshold** blank to use evalglare's default (2000 cd/m², or 5 × the task
-   luminance if you set a task area). **Advanced** has the radius, zones, masks, task area and
-   the other evalglare flags.
-3. Press **Analyze**.
+![Turbo log scale with 0.1 at the left, a manual midpoint of 1 and 1000 at the right](images/07-false-colour.jpg)
 
-The **Result** row shows DGP, vertical illuminance E_v and background luminance L_bg. Each
-small menu switches to another metric (UGR, DGI, CGI, VCP, …). **Glare sources** lists each source with
-its solid angle, luminance and position index. Click a row to highlight that source on the
-canvas.
+The labels mark positions on the scale. Changing the label count leaves the colours alone.
+With fixed endpoints and midpoint, changing the logarithm base also preserves the colours.
+The scale shows display intensity after exposure and offset. To read luminance, use **Pixel values → Luminance**.
 
-**Report** opens the full evalglare output as a table or as raw text, and **Copy** puts it on
-the clipboard. **Profile** plots luminance along rows and columns. **Save** writes three files
-next to the image: the glare-source HDR, a CSV and the text report.
+### Read the file values
 
-<br clear="right">
+**Pixel values** controls the numbers in the readout, histogram and region statistics.
+Check the header interpretation first. Right-drag to select a rectangle, then open
+**Measurements**. Use **Histogram** to inspect a range and **Images** to switch files.
 
-## 4. Perceptual maps
+<details>
+<summary>Unknown colour, XYZ and EXR units</summary>
 
-![Perceptual maps: L+M cone response in false colour](images/04-perceptual-maps.jpg)
+For a Radiance file with no colour information, use **Interpret file as** in the pixel menu.
+Choose the actual encoding. The app asks before writing colour metadata to the header.
+The pixels stay unchanged. An EXR with no colour data can remain **Unknown**.
 
-These maps show what the early stages of HDR-VDP 3 compute for one picture:
+Standard Radiance **XYZ** uses Y in Radiance units. Choose **XYZ (cd/m²)** only when the
+file already stores Y on the photometric scale. Exporting a standard Radiance image to EXR
+applies `179 / EXPOSURE`. Avoid applying this factor twice.
+See [Reading luminance](../README.md#reading-luminance).
 
-| Map | What it shows |
-|---|---|
-| L cone, M cone, Rod | Photoreceptor responses after the eye's optics (glare spread), relative units |
-| L+M | Sum of the cone responses, close to perceived brightness |
-| Adaptation | Local adaptation luminance, cd/m² |
-| Detectable contrast | Contrast that is above the visibility threshold at each pixel |
-| Eqv. luminance | Equivalent luminance, as in the Glare tool's equivalent-luminance mode, cd/m² |
+</details>
 
-1. Pick a map.
-2. Check **Pixels / degree**. For an angular fisheye (`-vta`) or perspective `VIEW` header,
-   hdrspace fills it in (image width ÷ horizontal field of view); other images get 30. You can
-   overwrite it. Maps that depend on viewing distance need a realistic value.
-3. Press **Compute map**.
+## Tonemapping
 
-Under **Display**, switch between the **Map** and the **Original** image, **False colour** and
-**Grey**, and a **Log** or **Linear** scale. The colour ramp spans the 1st to 99th percentile of
-the non-zero values. On a log scale it covers at most four decades, so the dark corners of a
-fisheye image don't stretch it. **Result** lists min, median, mean and max. **Save HDR**
-writes the map as a grey Radiance HDR file and records the settings in its header.
+Open a linear HDR and select the operator name in the inspector. Changing the operator
+updates the preview. Use **Restore HDR** before taking measurements on the original.
 
-The picture must be a saved Radiance file (`.hdr`, `.pic`, `.rgbe`) whose colour space is
-known (Rad, sRGB, XYZ or Luminance). For an *Unknown* file, choose it in the inspector's
-**Assign colour** menu.
+![Tonemapping operator picker with Reinhard (2002) selected on macOS](images/08-tonemapping.jpg)
 
-## 5. View Visibility
+- **Gaze-based** sets exposure from an adaptation region. Check the input interpretation, projection and display response.
+- **Ward (1997)** uses Radiance `pcond`. The other file-based operators use pfstools on macOS.
+- For file-based operators, use **Preview** to check the working resolution. Use **Render full size** for the full-resolution result. **Input & command** shows the input and invocation.
 
-![View Visibility before loading a pair](images/05-view-visibility.jpg)
+## Merge HDR
 
-This compares two pictures of the same view, for example with blinds up (**Reference**) and
-down (**Test**). It tells you how much of the detectable contrast in the view is still visible.
+1. Click **Choose RAW, JPEG or TIFF files** and select the frames of one bracket. The image already on the canvas is separate from this file selection.
+2. Set **Filename**, **Format** and **Folder**. The default output location is beside the inputs.
+3. Keep **Basic** for the defaults. In **Expert**, check the camera **Profile**, **Output color** and **Merge behavior**. Open **?** to inspect the route.
+4. Check **Copy command** if needed, then press **Merge**. The completed image opens in the viewer.
 
-1. Choose the **Reference**, **Test** and a **White mask**. The mask is an HDR image that is
-   white where the view counts, such as the window area. Then press **Load pair**
-   (**Clear compare** removes the pair from the canvas).
-2. Set the viewing conditions: **Input color**, **PPD** (pixels per degree), sensitivity and
-   output detail. For Input color, Radiance RGB, linear sRGB and CIE XYZ are read in Radiance
-   units (× 179). CIE XYZ (cd/m²) is for XYZ files that already hold cd/m². Header
-   `EXPOSURE=` lines are always undone. **Display metric** (E, AE, SE, RAE, RSE) and **Show
-   map** (RGB, Visibility, Test contrast, Reference contrast) choose what the canvas shows,
-   and **Advanced (spectrum, colour)** sets how colour becomes cone responses: **Primaries**
-   (the emission spectra in the **Spectrum** CSV, by default the OLED that HDR-VDP 3 uses for XYZ
-   input, or the built-in Mallett & Yuksel 2019 sRGB primaries times CIE D65, whose white is the
-   D65 spectrum), **Cones** (Smith-Pokorny 1975, HDR-VDP 3's own and the default, or CIE 2006,
-   Stockman & Sharpe, as in ColorVideoVDP) and **XYZ to RGB** (Direct, the default, feeds X, Y, Z
-   to the display's R, G, B in the contrast step; HDR-VDP 3 convert turns XYZ into the display's
-   RGB first, as HDR-VDP 3 and the quality step do). Perceptual maps have the same choices.
-3. Press **Compute visibility**.
+![Merge HDR in Basic mode before a bracket has been selected](images/02-merge-hdr.jpg)
 
-The result is a **Visibility ratio** and a **Quality** score. The tabs above the canvas switch
-between Reference, Test, Mask, Difference and the Result map. **Export HDR** and **Export step
-maps** save the maps for use elsewhere.
+### RAW order
+
+**Merge weight** decides which exposures contribute. **Interpolation** chooses the
+demosaicing method. The choice of DHT alone does not move demosaicing ahead of the merge.
+
+| Setting | Processing order |
+| --- | --- |
+| Default | RAW bracket → Pixel merge → AHD demosaic → output |
+| Bloom prevent | RAW bracket → Neighborhood merge → DHT demosaic → output |
+| Neighborhood + DHT + `--demosaic-first` | RAW bracket → DHT per frame → RGB merge → output |
+| Raw grid | Merge sensor samples without demosaicing. Output stays in camera space and fisheye correction is off. |
+
+**Bloom prevent** excludes exposures with nearby clipping. To change the order, keep
+**Neighborhood** and **DHT**, leave **Raw grid** off and enter `--demosaic-first` under
+**ColorOpt & advanced → Extra arguments**.
+
+| Bloom prevent | With `--demosaic-first` |
+| --- | --- |
+| ![Help showing Neighborhood merge followed by DHT](images/09-bloom-prevent.jpg) | ![Help showing DHT on each frame followed by RGB merge](images/10-demosaic-first.jpg) |
+
+*Both diagrams show the configuration before file selection. Click either screenshot to enlarge it.*
+
+<details>
+<summary>Profiles, output colour and additional corrections</summary>
+
+**Auto (LibRaw)** uses the camera matrix from the input. Choose a [bundled profile](../mergehdr/README.rst#profiles)
+or supply measured corrections. Check black and white levels, saturation, ND, raw multipliers,
+scale and **XYZCAM** when overriding camera defaults. Use a profile or **Extra arguments**
+for a vignetting table and fitted shutter or aperture corrections.
+
+HDR supports `rad`, `srgb`, `xyz` and `raw`. Camera RGB has no `LuminanceRGB` weights.
+Merge HDR offers EXR for `rad` and `xyz`, with the factor of 179 already applied.
+
+</details>
+
+### JPEG and 8-bit TIFF
+
+Select a bracket and choose **Fit from bracket**, **sRGB curve** or **Response file** for
+an existing hdrgen `.rsp` file. **Save response** writes the response next to the output.
+**Match hdrgen** selects the `hdrgen -a` behaviour. Expert controls include **Upper limit**,
+**Adjust exposures**, **Clean bad pixels**, **hdrgen decoding** and **ExposureTime**.
+This path uses a response curve in place of RAW demosaicing.
+
+## Calibrate
+
+| Tab | Inputs and result |
+| --- | --- |
+| Color | Match reference and camera HDR images of the same chart. Check corresponding chart cells, reference space and minimizer. Run the fit and use **Copy xyzcam**. |
+| Shutter | Supply exposure sequences, sample crops and a channel. Run the fit to obtain the shutter correction. |
+| Aperture | Use a common crop, the first sequence as the reference aperture and the shutter correction when available. The fit returns aperture correction pairs. |
+
+Transfer the fitted matrix to **XYZCAM** and corrections to the camera profile or **Extra arguments**.
+Running a fit does not add a profile to the menu.
+
+## Crop & Projection
+
+Set the crop with the image handles or the **Left**, **Top**, **Width** and **Height** fields.
+Use **Crop** to save the selection. For equisolid-to-equidistant conversion, start from a saved,
+cropped square equisolid HDR. Check the projection and use **Convert**. A crop alone preserves the lens projection.
+
+## Blur
+
+For a physical Gaussian, enter pixel size and the desired full width at half maximum (FWHM)
+in millimetres. For vision-based blur, check projection and pixels per degree (PPD) for both
+axes, then choose the achromatic or experimental DKL colour filter. Check the output path
+and press **Run blur**. The source threshold controls highlighting and before/after metrics.
+It does not set the blur strength.
+
+## Glare
+
+1. Open the square equidistant [courtyard image](../mergehdr/tests/crossplatform/data/a47.hdr). Check **Analysis settings**. The default threshold is 2,000 cd/m², or five times the task luminance with a task area. Use a mask or zones to restrict the analysis.
+2. Press **Analyze**. Read daylight glare probability (DGP), vertical illuminance and background luminance. The metric menus also offer indices such as DGI and UGR.
+3. Under **Scene + sources**, select **Brightest** and click source **10**. Then switch to **Most lux** and compare source **7**.
+
+![Source 10 marked in the courtyard with its row and column profiles](images/03-glare-panel.jpg)
+
+| Source | Luminance | Contribution to vertical illuminance |
+| --- | ---: | ---: |
+| 10 | 53,045.5 cd/m² | 26.59 lx |
+| 7 | 5,032.1 cd/m² | 4,900.02 lx |
+
+The small bright region occupies roughly 0.001 sr. Source 7 covers about 1.69 sr.
+This is why the two rankings answer different questions.
+
+**Report** shows the table and raw evalglare output. **Copy** copies the report text.
+**Save report** writes a glare-source HDR, a CSV and the text report.
+
+## Statistics
+
+1. Choose **Rectangle ROI** for the current selection or the full image. For **Circle**, pick a centre and set the angular radius.
+2. Select **Rows + Columns** for a spatial profile or **Ranked** to see the distribution sorted by value. Check **Values** and **Graph settings**, then press **Compute**.
+3. Use **Expand graphs** to inspect the plot. **CSV**, **Graph CSV** and **Region HDR** export the statistics, plot data and selected image region respectively.
+
+![Expanded row and column profiles with zoom, Format and Save CSV](images/11-statistics.jpg)
+
+*The upper plot averages each row. The lower plot averages each column. This example uses a rendered preview. Select the linear HDR to measure the scene.*
+
+## View Visibility
+
+1. Choose a **Reference**, a **Test** of the same view and a **White mask**. White pixels mark the area to evaluate. Click **Load pair** and check alignment using **Reference**, **Test**, **Mask** and **Difference**.
+2. Open **Viewing conditions**. Set **Input color**, sampling and sensitivity. Choose **CIE XYZ (cd/m²)** only for XYZ data already on that scale. Check the display metric and **Spectrum & colour** settings.
+3. Click **Compute visibility**. Read the **Visibility ratio** and **Quality**. Use **Result** and **Show map** to inspect where contrast changed. Use **Export HDR** or **Export step maps** to save results.
+
+![Visibility result for two perspective courtyard views with a white mask and colour metrics enabled](images/05-view-visibility.jpg)
+
+*Here the reference and test are 35° perspective views rendered from [a47.hdr](../mergehdr/tests/crossplatform/data/a47.hdr) and [a64.hdr](../mergehdr/tests/crossplatform/data/a64.hdr). The white mask covers the full frame. The visibility ratio for this pair is 0.401448.*
 
 ### PPD from VIEW
 
-**PPD from VIEW (mask centre)** takes the pixels per degree from the reference's `VIEW=` line
-instead of the PPD box. It needs a perspective view (`-vtv`). In a perspective picture the PPD
-grows away from the centre, so the value is taken at the white mask's centre of mass. It is the
-geometric mean of the radial and tangential PPD there, the PPD of a square pixel with the same
-solid angle. For a picture 4000 pixels wide with a 100° view, the centre has 29 PPD and a point
-45° off axis about 49. After computing, the PPD box shows the value used.
+**PPD from VIEW (mask centre)** requires a perspective reference (`-vtv`). Sampling varies
+across a perspective image. The tool takes the geometric mean of radial and tangential
+pixels per degree at the white mask’s centre of mass. A 4,000-pixel-wide, 100° perspective
+view has about 29 PPD at the centre and 49 PPD at 45° off axis. For a fisheye, enter the
+appropriate PPD manually. The CLI option for automatic sampling is `--ppd auto`.
 
-### Colour metrics (ColorVideoVDP)
+<details>
+<summary>Spectrum, cones and colour metrics</summary>
 
-**Colour metrics (ColorVideoVDP)** adds results from the colour stages of ColorVideoVDP
-(Mantiuk et al. 2024), ported to C++. ColorVideoVDP splits the picture into an achromatic
-channel (A) and two colour-opponent channels, red-green (RG) and yellow-violet (YV). It compares
-them band by band with a contrast sensitivity function and contrast masking. It has no rods, eye
-optics or age, unlike the HDR-VDP 3 stages above. The two complement each other: HDR-VDP 3 tells
-how much detail stays visible, ColorVideoVDP how much colour does.
+The default emission spectrum is OLED. Alternatives include a spectrum CSV and Mallett
+& Yuksel sRGB primaries with D65. Choose Smith–Pokorny or CIE 2006 cone fundamentals.
+**XYZ to RGB** controls whether the contrast stage uses XYZ components directly or converts
+to the display primaries first. Perceptual maps shares these options for eye-model maps.
 
-- **Retention A / RG / YV**: how much of the reference's visible contrast the test keeps inside
-  the mask, per channel. 1 means the same and 0.5 half the contrast. Above 1, the test has more
-  visible contrast, for example from noise. Each picture's contrast sensitivity is taken at its
-  own luminance. A darker test (dark glass, a fabric) therefore loses visible contrast even when
-  its relative contrast is unchanged.
-- **Colour visibility**: the Visibility ratio for colour. It is the share of the reference's
-  detectable colour contrast where the test shows no detectable colour difference. A colour
-  shift of the whole view, as from tinted glass, counts. ColorVideoVDP gives no probability per
-  pixel, so this uses HDR-VDP 3's psychometric function on ColorVideoVDP's contrasts, per pixel
-  and without spatial pooling. It reacts more strongly than the Visibility ratio: a 2 % tint
-  already gives about 0.4. Compare it between tests, not with the Visibility ratio.
-- **ColorVideoVDP**: the quality of the whole picture in JOD, as pycvvdp computes it. 10 means
-  no visible difference.
-- **Detail size** table: one row per band of the contrast pyramid. The detail size is half a
-  period, 1/(2 × cpd). Each row gives the retention of A, RG and YV in that band. A dash marks a
-  band that holds under 1 % of the reference's visible contrast in that channel.
+**Colour metrics (ColorVideoVDP)** adds a contrast pyramid with achromatic (A),
+red–green (RG) and yellow–violet (YV) channels. The CLI switch is `--color-metrics`.
 
-**Show map** then also offers Colour visibility, Colour test contrast and Colour reference
-contrast. They come from a second file, which **Export HDR** saves as `NAME_color.hdr`
-(R colour test contrast, G colour visibility, B colour reference contrast). With both options
-off, every result is the same as before. On the command line the options are `--ppd auto` and
-`--color-metrics` of `mergehdr view_visibility`.
+- **Retention** compares visible test contrast with reference contrast within the mask. A value of 1 indicates equal contrast. Values above 1 can occur with added detail or noise.
+- **Colour visibility** measures how much detectable reference colour contrast remains without a detectable colour difference. The calculation applies the HDR-VDP 3 psychometric function to ColorVideoVDP contrasts per pixel. Compare this value across tests using the same settings.
+- **ColorVideoVDP** reports whole-image quality in JOD. The reference score is 10.
+- **Detail size** lists channel retention by band. Each size is half a period, `1 / (2 × cycles per degree)`. A dash marks a band contributing less than 1% of that channel’s visible reference contrast.
 
----
+**Export HDR** can also write `NAME_color.hdr`. Its channels carry test contrast (R),
+colour visibility (G) and reference contrast (B).
 
-## Other tools
+</details>
 
-- **Tonemapping**: previews with the pfstools operators and Radiance `pcond`, with their
-  default or man-page example settings.
-- **Crop & Projection**: crop, and convert a cropped square equisolid fisheye to equidistant.
-- **Blur**: physical (mm) or vision-based blur, with a glare-source threshold (source solid
-  angle before and after) and row and column profile graphs.
-- **Statistics**: whole-image, rectangle, circle (by opening angle) or mask statistics, row
-  and column profiles, and CSV, Graph CSV and Region HDR export.
-- **AI Segmentation**: SAM 3 masks from a text prompt (default "window, bright window") or
-  clicked points, applied to the Glare mask (Replace, Add or Subtract).
-- **View Volume**: segments buildings and greenery (SAM 3), estimates depth (Depth Anything 3)
-  and computes the image VOS maps. Depth Anything 3 is installed with the **Install DA3
-  Metric** button (needs Homebrew Python 3.12 or 3.13). SAM 3 needs an MLX SAM3 runtime that
-  is already in `~/Library/Application Support/hdrspace/mlx-sam3-runtime`. AI Segmentation and
-  View Volume are not in the Windows build, nor are the pfstools operators in Tonemapping.
-- **Create View**: render a Radiance scene from a chosen view, with a 1000 px quick render, a
-  Fast direct mode and a **Material editor** that previews a changed material and can write it
-  back to the scene file (**Write to source**).
+## View Volume
+
+On macOS, open the interior HDR and check the window distance. Add an aligned, unobstructed
+exterior HDR for a paired comparison. **Calculate Image VOS** combines SAM 3 masks for buildings
+and greenery with Depth Anything 3 metric depth. Inspect building VOS, greenery VOS and radial
+depth. A paired run also compares the two estimates.
+
+Use **Install DA3 Metric** to set up depth estimation. The installer requires Homebrew
+Python 3.12 or 3.13. See [AI Segmentation](#ai-segmentation) for the separate SAM 3 runtime.
+
+## Perceptual maps
+
+1. Open a saved Radiance HDR with a known colour interpretation. Select **L cone** and check **Sampling**. The 512-pixel, 180° courtyard has about 2.84 pixels per degree.
+2. Click **Compute map**, then select **Split**. Move the divider across the same part of the scene. **Original** and **Map** show each side alone.
+3. Compare **Log** with **Linear** or **False colour** with **Grey**. Open **Statistics** for the numeric range. **Save HDR** writes the linear map with its settings.
+
+![Original courtyard on the left and a logarithmic false-colour L cone response on the right](images/04-perceptual-maps.jpg)
+
+| Map | Readout |
+| --- | --- |
+| L cone, M cone, Rod | Relative photoreceptor responses |
+| L+M | Sum of the cone responses |
+| Adaptation | Local adaptation luminance in cd/m² |
+| Detectable contrast | Contrast above the visibility threshold in one picture |
+| Eqv. luminance | Equivalent luminance in cd/m². Uses colour alone and skips the PPD model. |
+
+## AI Segmentation
+
+On macOS, the MLX SAM 3 runtime belongs in
+`~/Library/Application Support/hdrspace/mlx-sam3-runtime`.
+
+Enter a prompt such as `window, bright window` or mark a positive point. Negative points
+exclude unwanted regions. Choose the mask fit and detail, then press **Generate**.
+Review the candidates before applying **Replace**, **Add** or **Subtract** to the Glare mask.
+Subtraction requires an existing mask. **Export HDR** saves a separate mask.
+
+## Create View
+
+1. Select a Radiance **Room**, a **View** and an **Environment**. Inspect the camera in **3D view** and **Top view**.
+2. Use **Quick render** to check framing in **Preview**. The **Material editor** can preview edits. **Write to source** changes the scene file.
+3. Set the output size and HDR path, then use **Run render**. The regular route uses an overture and a final pass. **Fast direct** changes that route. Check **?** for the active output steps.
+
+![Create View showing the room geometry, camera and materials from the example scene](images/12-create-view.jpg)
+
+*This example uses the [sample room and view](../.github/scripts/scene) with the courtyard as the environment. See the [Windows rendering note](../README.md#windows).*
 
 ## Command line
 
-Merge HDR and Calibrate are also available from `mergehdr`. `mergehdr run` always writes a
-Radiance HDR; the EXR output of Merge HDR is converted inside the app.
+`mergehdr run` writes a Radiance HDR. The app handles the optional conversion to EXR.
+The [engine guide](../mergehdr/README.rst) covers camera profiles and worked examples.
 
-```
+```sh
 mergehdr --help
-mergehdr run ...            # RAW or JPEG bracket -> HDR (JPEG: -response or -hdrgen)
-mergehdr colorcalibrate ... # chart -> colour matrix
-mergehdr shutter ... / mergehdr aperture ...
+mergehdr run -o raw-output.hdr *.CR3
+mergehdr run -response fit -o jpeg-output.hdr *.JPG
 ```
 
-The other subcommands are `makelist`, `chartcells`, `hdrcrop` (also rewrites the `VIEW` line
-for the crop), `rotate`, `extract`, `convertprojection`, `shadowband`, `evalglare`,
-`view_visibility`, `view-vos-calculation` and `perceptualmap` (see `mergehdr --help`).
+Calibration commands include `chartcells`, `colorcalibrate`, `shutter` and `aperture`.
+Other commands include `makelist`, `hdrcrop`, `rotate`, `extract`, `convertprojection`,
+`shadowband`, `evalglare`, `view_visibility`, `view-vos-calculation` and `perceptualmap`.

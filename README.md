@@ -1,117 +1,94 @@
 # hdrspace
 
-hdrspace is a Mac and Windows app for HDR photography where the pixel values are meant to be
-measurements. It turns a bracket of camera RAW files into a Radiance HDR image in absolute
-units (luminance in cd/m², colour in CIE XYZ or Radiance / linear sRGB primaries). It also has
-tools to analyse that image: glare, visibility, tone mapping and a few perceptual maps.
+**HDR photography for daylight and visual comfort research on macOS and Windows.**
+Merge a camera bracket, measure luminance, locate glare sources and compare how much of a view remains visible.
 
-I use it for daylighting and visual comfort research. Ordinary raw converters add tone
-curves and white balance, so their output can't be used for luminance. hdrspace keeps the
-whole chain linear and writes every step into the file header, so each result can be traced
-back to the RAW files and settings that made it.
+[Download hdrspace 1.1](https://github.com/dhkim-research/hdrspace/releases/tag/v1.1) · [User guide](docs/usage.md) · [Example HDR](mergehdr/tests/crossplatform/data/a47.hdr) · [Command line](mergehdr/README.rst)
 
-The Mac version runs on Apple Silicon Macs with macOS 26 or newer. The Windows version runs on
-64-bit Windows but lacks AI Segmentation, View Volume and the pfstools tone-mapping operators.
-The app is developed and tested on a Mac, and each Windows build is checked on a Windows
-virtual machine (see [Windows](#windows)).
+![The courtyard in Perceptual maps with the original on the left and the L cone response on the right](docs/images/04-perceptual-maps.jpg)
 
-**Download:** [Latest hdrspace release](https://github.com/dhkim-research/hdrspace/releases/latest).
-On a Mac, unzip `hdrspace-macos-arm64.zip` and move `hdrspace.app` to Applications. The app
-is not notarized, so open it the first time with right-click → Open. On Windows, unzip
-`hdrspace-windows-x64.zip` anywhere and start `hdrspace-windows-x64\bin\hdrspace.exe`.
+*Perceptual maps · Split view of the same courtyard. The right half shows relative L cone response on a logarithmic colour scale.*
 
-**New here?** The [usage guide](docs/usage.md) walks through the app with screenshots.
+## Try it with one image
 
-![hdrspace viewer](docs/images/01-viewer.jpg)
+1. Open [a47.hdr](mergehdr/tests/crossplatform/data/a47.hdr) on GitHub, select **Download raw file** and drop it into hdrspace.
+2. Choose **Glare → Analyze** with the default settings. This 512 × 512 fisheye gives **10 sources** and **DGP 0.5585**.
+3. Choose **Brightest** and select source **10**. Its marker appears in the sky. Switch to **Most lux** to see which source contributes most to vertical illuminance.
 
-## Camera RGB to calibrated colour and luminance
+![Glare source 10 selected on the image, with source values and two luminance profiles in the inspector](docs/images/03-glare-panel.jpg)
 
-The engine is `mergehdr` ([`mergehdr/`](mergehdr)), a C++ re-implementation of Stephen
-Wasilewski's linearhdr / pylinearhdr method.
+*Source 10 has the highest luminance. Source 7 contributes more illuminance because it covers a much larger solid angle.*
 
-1. **RAW decoding** with LibRaw: per-frame black level, no tone curve, no white balance.
-2. **Exposure** of each frame from shutter, aperture and ISO, with optional fitted
-   corrections for the real shutter times and apertures of your camera
-   (`mergehdr shutter`, `mergehdr aperture`). Mixed-aperture brackets work.
-3. **Merging**: the faster *pixel* weighting (from hdrmerge, the default) or *neighborhood*
-   weighting (from linearhdr; frames with clipped pixels nearby are left out, against sensor
-   bloom), and AHD (the default) or DHT demosaicing. The two are chosen separately; *Bloom
-   prevent* (`--bloom-prevent`) sets neighborhood weighting with DHT.
-4. **Colour**: camera RGB → XYZ with the camera matrix from the RAW file, or one fitted to a
-   photographed colour chart (`mergehdr colorcalibrate`, `mergehdr chartcells`). Output in
-   Radiance RGB, linear sRGB or XYZ, with the primaries stored in the header, or in raw
-   camera RGB (no primaries and no `LuminanceRGB`).
-5. **Geometry**: fisheye reprojection (equisolid → equidistant, or a measured lens curve),
-   vignetting correction from an angle table, and a Radiance `VIEW` line.
-6. **Sun**: `shadowband` combines shadowband and ND-filter captures so the solar disc is not
-   clipped.
-7. **JPEG and 8-bit TIFF brackets**: a port of Greg Ward's hdrgen. The camera response is fitted from the
-   bracket, read from an hdrgen `.rsp` file or taken as the sRGB curve. `-hdrgen` (*Match
-   hdrgen* in the app) repeats every step of `hdrgen -a`; each step can also be switched on its
-   own, and hdrspace's fixes are the defaults. See [`mergehdr/`](mergehdr).
+## Follow the calculation in 1.1
 
-Pixel values are stored in Radiance units (W·sr⁻¹·m⁻², i.e. cd/m² ÷ 179) whatever the output
-colour space, and the luminance weights for that space are written to the header as
-`LuminanceRGB` (the Y row of its RGB → XYZ matrix). Luminance is therefore
-`L = 179 × (w_R R + w_G G + w_B B) / EXPOSURE`, where `EXPOSURE` is the product of any
-`EXPOSURE=` lines in the header (1 if there are none):
+Open **?** in any tool. The diagram follows the current settings. Select a step to inspect it,
+or use **Collapse** to keep the path visible while working on the image.
+In [Merge HDR](docs/usage.md#merge-hdr), for example, DHT can run once after the merge or
+on every frame before it.
 
-| Output | w_R, w_G, w_B | Luminance |
-|---|---|---|
-| Radiance RGB | 0.265, 0.670, 0.065 | `179 × (0.265 R + 0.670 G + 0.065 B)` |
-| linear sRGB (Rec. 709) | 0.2126, 0.7152, 0.0722 | `179 × (0.2126 R + 0.7152 G + 0.0722 B)` |
-| XYZ | 0, 1, 0 | `179 × Y` |
+![Live Help showing the Viewer log scale, the automatic midpoint and the active settings](docs/images/06-live-help.jpg)
 
-Glare, Perceptual maps, Statistics and the viewer's luminance read-out read Radiance files
-(`.hdr`, `.pic`, `.rgbe`) this way. View Visibility instead converts with the primaries chosen
-in its *Input color* menu (header `EXPOSURE=` lines are still undone). EXR files are read as
-they are stored. The EXR files hdrspace writes (the Merge HDR output and *Export image*) hold
-cd/m², i.e. the Radiance values × 179 ÷ `EXPOSURE`, with the primaries as EXR chromaticities.
+In [Viewer](docs/usage.md#viewer), set the centre colour explicitly or let **Log** use the geometric mean.
+In [Tonemapping](docs/usage.md#tonemapping), switching operators updates the preview. **Restore HDR** returns to the linear source.
 
-Only header lines that start at the left margin describe the picture; indented lines are the
-headers of input pictures that a program such as `pcomb` or `pcompos` copied. `EXPOSURE` and
-`VIEW` count only at the left margin, as in Radiance. When the top lines carry no colour keys
-(`LuminanceRGB`, `PRIMARIES`, `TargetPrimaries`, `XYZCAM`, ...), they are taken from the nearest
-copied header. Every tool reads headers with this one rule (`mergehdr/hdrimage.h`).
+## Install
 
-An XYZ file that already holds cd/m², for example one written by another program, can be
-marked as *XYZ (cd/m²)* in the viewer (only Radiance files without a colour header). The
-viewer, Statistics, Glare, Blur, extract and gaze tone mapping then leave out the ×179. In View
-Visibility, choose *CIE XYZ (cd/m²)* as Input color (`--input-color xyz-cdm2` for
-`mergehdr view_visibility`).
+Download the archive for your platform from the [latest release](https://github.com/dhkim-research/hdrspace/releases/latest).
 
-The absolute scale comes from the exposure model, so check a new camera and lens against a
-luminance meter before relying on absolute values.
+| Platform | Package | Start |
+| --- | --- | --- |
+| Apple Silicon · macOS 26 or later | `hdrspace-macos-arm64.zip` | Unzip and move `hdrspace.app` to Applications. The app is ad hoc signed and has not been notarized. |
+| [Windows x64](#windows) | `hdrspace-windows-x64.zip` | Extract the whole folder. Run `hdrspace-windows-x64\bin\hdrspace.exe` with its support files in place. The package is unsigned. |
 
 ## Tools in the app
 
-- **Viewer**: pixel values in the file's colour space or converted (Rad, sRGB, XYZ,
-  luminance), false colour, histograms, region statistics. Files without colour information
-  are shown as *Unknown* until you say what they are.
-- **Merge HDR / Calibrate**: the pipeline above, plus colour, shutter and aperture
-  calibration. The shadowband step is only on the command line (`mergehdr shadowband`), and a
-  vignetting table or fitted shutter and aperture corrections come from a profile file or the
-  *Extra arguments* box. Ready-made profiles for the author's cameras are listed in
-  [mergehdr/README.rst](mergehdr/README.rst#profiles).
-- **Glare**: DGP, DGI, UGR, glare sources, bands and zones, based on evalglare 3.06.
-- **View Visibility**: how much of a view's detectable contrast is kept in a second image
-  (e.g. with blinds), using the visibility stages of HDR-VDP 3. Colour becomes cone and rod
-  responses as in HDR-VDP 3 (a display's emission spectra, Smith-Pokorny cones). Options bring
-  this up to date: CIE 2006 cones (Stockman & Sharpe, as in ColorVideoVDP), smooth sRGB
-  primaries with a D65 white (Mallett & Yuksel 2019), and HDR-VDP 3's XYZ-to-display
-  conversion in the contrast step. Another option adds colour results from ColorVideoVDP:
-  contrast retention per channel, a colour visibility ratio and a detail-size table. The pixels
-  per degree can come from the `VIEW` header at the mask centre.
-- **Perceptual maps**: cone and rod response, local adaptation, detectable contrast and
-  equivalent luminance, with pixels per degree read from the `VIEW` header and the same
-  colour options.
-- **Statistics**: whole-image, rectangle, circle (by opening angle) and mask statistics, row
-  and column profiles, and CSV and region-HDR export.
-- **Tonemapping**: pfstools operators and Radiance `pcond` (Ward).
-- **Crop & Projection, Blur, Create View** (Radiance rendering), and **View Volume /
-  AI Segmentation** (SAM 3 and Depth Anything 3). Depth Anything 3 is installed with the
-  *Install DA3 Metric* button (needs Homebrew Python 3.12 or 3.13). SAM 3 needs an MLX SAM3
-  runtime that is already in `~/Library/Application Support/hdrspace/mlx-sam3-runtime`.
+| Task | Tools |
+| --- | --- |
+| Inspect the image and preview a display rendering | [Viewer](docs/usage.md#viewer) · [Tonemapping](docs/usage.md#tonemapping) |
+| Combine exposures and fit a camera profile | [Merge HDR](docs/usage.md#merge-hdr) · [Calibrate](docs/usage.md#calibrate) |
+| Set image bounds, projection and angular detail | [Crop & Projection](docs/usage.md#crop--projection) · [Blur](docs/usage.md#blur) |
+| Measure light, contrast and visual response | [Glare](docs/usage.md#glare) · [Statistics](docs/usage.md#statistics) · [View Visibility](docs/usage.md#view-visibility) · [Perceptual maps](docs/usage.md#perceptual-maps) |
+| Estimate depth, isolate regions or render a scene | [View Volume](docs/usage.md#view-volume) · [AI Segmentation](docs/usage.md#ai-segmentation) · [Create View](docs/usage.md#create-view) |
+
+## Camera RGB to calibrated colour and luminance
+
+[mergehdr](mergehdr/README.rst) implements Stephen Wasilewski’s linearhdr / pylinearhdr
+method in C++. LibRaw decodes the sensor data with per-frame black levels and no tone curve
+or white balance. Shutter time, aperture and ISO set the relative exposures. A camera profile
+can supply measured shutter and aperture corrections, a colour matrix and lens corrections.
+
+For RAW input, the default is **Pixel merge → AHD demosaic**. **Bloom prevent** selects
+**Neighborhood merge → DHT demosaic**. [The guide](docs/usage.md#merge-hdr) covers the
+reverse order, the raw sensor grid and the separate JPEG/TIFF response path.
+The engine also supports measured lens curves, vignetting tables and the command-line
+`shadowband` workflow for solar captures.
+
+### Reading luminance
+
+| File | How to recover luminance in cd/m² |
+| --- | --- |
+| Radiance HDR with known RGB primaries | `179 × (wR × R + wG × G + wB × B) / E` |
+| Radiance HDR in standard XYZ units | `179 × Y / E` |
+| Calibrated EXR from Merge HDR | Use the weighted RGB sum or the XYZ Y channel directly. The conversion to the photometric scale is already included. |
+
+`E` is the product of the image’s `EXPOSURE=` entries, or 1 if absent. Use the header’s
+`LuminanceRGB` weights where supplied. Typical weights are (0.265, 0.670, 0.065) for Radiance
+RGB and (0.2126, 0.7152, 0.0722) for linear sRGB. Raw camera RGB has no calibrated luminance
+weights. Check a new camera and lens against a luminance meter before relying on absolute values.
+
+[Viewer](docs/usage.md#viewer) can also identify XYZ files already stored in cd/m².
+[View Visibility](docs/usage.md#view-visibility) uses its **Input color** selection.
+For third-party EXRs, check the producer’s units before interpreting the numbers.
+
+<details>
+<summary>How hdrspace reads nested Radiance headers</summary>
+
+Only top-level `EXPOSURE=` and `VIEW=` lines describe the current image. Indented entries
+belong to input pictures copied by tools such as `pcomb`. If the current header has no
+colour keys, hdrspace looks for them in the nearest copied header.
+See [hdrimage.h](mergehdr/hdrimage.h).
+
+</details>
 
 ## Based on, and what changed
 
@@ -129,7 +106,7 @@ luminance meter before relying on absolute values.
 | [pfstools](http://pfstools.sourceforge.net/) | GPL / LGPL | Called as external programs for tone mapping. |
 | NanoGUI (Wenzel Jakob), NanoVG (Mikko Mononen) | BSD-3-Clause / zlib | Restyled dialogs, menus and tooltips. |
 
-Known differences from the originals, all intentional: the glare output adds a `dgm`
+The glare output adds a `dgm`
 column, uses the header's `LuminanceRGB`, divides `av_lum_pos2` once, and computes
 `r_contrast` (an uninitialised value in the original). Very dark pixels (a few tens of DN)
 are slightly more precise than in pylinearhdr because there is no 16-bit TIFF step.
@@ -139,28 +116,14 @@ package also gets the BusyBox (busybox-w32) licence note when it is built.
 
 ## Windows
 
-Download `hdrspace-windows-x64.zip` from the
-[latest release](https://github.com/dhkim-research/hdrspace/releases/latest),
-unzip it anywhere and start `hdrspace-windows-x64\bin\hdrspace.exe`. The program is not
-code-signed, so Windows may show a SmartScreen warning the first time ("More info" → "Run
-anyway"). Newer builds are made by GitHub Actions when `hdrspace/`, `mergehdr/` or the
-workflow change. Changes to documentation (`.md`, `README.rst`) or to `mergehdr/profiles` alone
-start no build. The workflow can also be started by hand (workflow "hdrspace Windows app",
-package `hdrspace-windows-x64`). Nothing else has to be installed: the
-package contains `mergehdr`, the Radiance programs, the HDR-VDP data, the camera profiles and a
-small POSIX shell (BusyBox) that runs the background jobs.
+The package includes `mergehdr`, Radiance, HDR-VDP data, camera profiles and BusyBox.
+**Gaze-based** and **Ward (1997)** are available for tone mapping. The pfstools operators,
+AI Segmentation and View Volume are macOS features.
 
-Not available on Windows:
-
-- **AI Segmentation** and **View Volume**.
-- The **pfstools** tone-mapping operators. Radiance `pcond` (Ward '97) works.
-
-Each build is checked on a Windows Server virtual machine with software OpenGL. `mergehdr` and
-the Radiance programs run in the package, and the app opens an HDR image, computes Glare and
-Perceptual maps and saves screenshots. The numbers are compared with the macOS reference
-results for the `mergehdr` command line, in the separate "mergehdr Windows" workflow. The app
-has not yet been tested on a Windows PC with a real graphics card. The command-line tools
-alone are described in [mergehdr/README.rst](mergehdr/README.rst#windows).
+Windows builds run on GitHub Actions with software OpenGL. The 1.1 package passed its
+self-test and launch check. A Create View render timed out during Windows testing, so
+full rendering on Windows remains unconfirmed. See the [release notes](https://github.com/dhkim-research/hdrspace/releases/tag/v1.1)
+and the [Windows command-line guide](mergehdr/README.rst#windows).
 
 ## Building
 
@@ -169,37 +132,23 @@ hdrspace/   the app (C++, NanoGUI, vendored tev)
 mergehdr/   the HDR engine and command-line tool
 ```
 
-Requirements: Xcode command-line tools, CMake, Ninja, pkg-config, and Homebrew OpenEXR,
+The macOS build requires Xcode command-line tools, CMake, Ninja, pkg-config, and Homebrew OpenEXR,
 Imath, jpeg-turbo, little-cms2, Exiv2, LibRaw, Boost (1.90 or newer), FFTW, Eigen and libomp.
 pfstools is optional.
 
-Building and packaging also need a runtime payload that is not in this repository; CMake does
-not configure without it. Place it at `hdrspace-baseline/payload` next to these folders, then:
+Building and packaging also need a runtime payload that is not in this repository.
+Place it at `hdrspace-baseline/payload` alongside the two source folders before running CMake.
 
 ```
 cd hdrspace
 python3 tools/build_hdrspace.py --work-dir /tmp/hdrspace-build
 ```
 
-`hdrspace/tools/baseline_payload_manifest.json` records the payload: the SHA-256 of each of its
-586 files, the Radiance build, and the Homebrew release whose machine code matches each
-library. `build_hdrspace.py` checks the payload against it before building and names the files
-that differ. It also stops unless each Homebrew library is that exact release. The payload
-holds:
-
-- `Contents/Resources/radiance`: Radiance 6.1a (`rpict -version`: LBNL, 2025-10-21,
-  7e412c84d6), `bin` and `lib`. `rtrace.pre_progress_20260327` is a byte-identical copy of
-  `rtrace`, which packaging leaves out.
-- `Contents/Frameworks`: the 24 Homebrew libraries that the app and the helpers load (releases
-  in the manifest). `tools/bundle_macos_helpers.py` copies the libraries a helper links into
-  an app bundle and rewrites their install names.
-- `Contents/MacOS/mergehdr` and `mergehdrcore` (arm64). The build replaces them with helpers
-  built from `mergehdr/`.
-- `Contents/Resources/hdrvdp3/data`: the same files as `hdrspace/assets/hdrvdp3-data`.
-- `Contents/Resources/ai`: the AI helper scripts. `mlx_sam3_mask_helper.py` equals
-  `hdrspace/tools/mlx_sam3_mask_helper.py`; packaging takes the two DA3 scripts from
-  `mergehdr/tools`.
-- `Contents/profiles`: camera profiles (some are also in `mergehdr/profiles`).
+The [payload manifest](hdrspace/tools/baseline_payload_manifest.json) records the SHA-256
+of each file, the Radiance build and the exact Homebrew library versions.
+`build_hdrspace.py` checks them before building. The payload includes Radiance, the shared
+libraries, HDR-VDP data, AI helpers and camera profiles. Packaging replaces the arm64
+`mergehdr` and `mergehdrcore` helpers with builds from this repository.
 
 After a deliberate change of the payload, run the helper checks again
 (`mergehdr/tests/crossplatform`) and record it with
@@ -208,7 +157,7 @@ for one macOS version, `MACOS_DEPLOYMENT_TARGET` in `build_hdrspace.py` (26.0). 
 writes it as the app's minimum system version and stops if a bundled program or library needs
 a newer one.
 
-The engine alone builds with CMake:
+To build just the engine, start at the repository root.
 
 ```
 cd mergehdr
@@ -216,22 +165,21 @@ cmake -S . -B build-mergehdr -DCMAKE_BUILD_TYPE=Release
 cmake --build build-mergehdr -j
 ```
 
-### gui-test (macOS)
+### Interface checks on macOS
 
-To check the interface without anyone driving the mouse, start the app with `--gui-test`:
+From the repository root, use the installed app to capture the tools and the live Help maps.
 
+```sh
+app=/Applications/hdrspace.app/Contents/MacOS/hdrspace
+sample=mergehdr/tests/crossplatform/data/a47.hdr
+out=$(mktemp -d)
+HDRSPACE_GUI_TEST_PASSIVE=1 "$app" --gui-test "$out/tools" --size 1280x800 "$sample"
+HDRSPACE_GUI_TEST_PASSIVE=1 HDRSPACE_GUI_TEST_MAP=1 "$app" --gui-test "$out/help" --size 1280x800 "$sample"
 ```
-hdrspace.app/Contents/MacOS/hdrspace --gui-test /tmp/gui-test mergehdr/tests/crossplatform/data/a47.hdr
-```
 
-It opens every tool in the rail in turn, plus the lower part of the Viewer, the Calibrate
-pages, a perceptual map computed on its background job, the Create View 3D, Top and HDR tabs
-(not Preview), Settings and Help, saves a PNG of the window for each and a list in
-`gui-test.txt`, then quits. When a tool's inspector is taller than its panel, a second
-picture (`-bottom`) shows its lower part. No tooltip is shown in the pictures. `--size 1440x900` sets the
-window size (the default).
-The app reads back its own Metal frames, so macOS asks for no screen-recording permission.
-On Windows the GitHub Actions workflow takes the screenshots instead.
+The app captures its own Metal frames, writes PNGs and `gui-test.txt`, then exits.
+Use `HDRSPACE_GUI_TEST_SCALE_UI=1` in place of `HDRSPACE_GUI_TEST_MAP=1` to exercise
+the Viewer scale, midpoint and labels.
 
 ### Other start options
 
