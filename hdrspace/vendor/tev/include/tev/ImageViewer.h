@@ -199,6 +199,7 @@ public:
     // A negative value restores the workspace top inset as the inspector origin.
     void setWorkspaceInspectorTop(int top);
     void focusCropControls();
+    void setCropInspector(bool crop);
     // hdrspace gui-test: scroll the docked sidebar, 0 = top, 1 = bottom
     void scrollSidebarTo(float fraction);
     // Colour space of the current file's values, as the Pixel values list shows it:
@@ -226,6 +227,7 @@ public:
     void showSourceValues();
     bool perceptualMapShown() const;
     // False colour for the canvas: on/off, log or linear ramp and its range.
+    void restoreViewerScale();
     void setFalseColorDisplay(bool enabled, bool logScale, float minValue, float maxValue);
     // Open the value-mode menu (file values and conversions) in the inspector.
     void openInspectionModeMenu();
@@ -243,6 +245,16 @@ public:
     nanogui::Vector2i sidebarSize() const { return mSidebar->size(); }
 
     void toggleHelpWindow();
+    void showHelpReference(int tab);
+    void setWorkflowHelp(std::function<void()> callback) { mWorkflowHelp = std::move(callback); }
+    bool cropInspectorOpen() const { return mCropGroup && mCropGroup->visible(); }
+    bool referenceOpen() const { return mHelpWindow != nullptr; }
+    struct WorkflowDisplay {
+        std::string group, palette, ticks, target, base, manual;
+        float low, mid, high;
+        bool logarithmic, legend, canProject;
+    };
+    WorkflowDisplay workflowDisplay() const;
 
     void toggleImageInfoWindow();
     void updateImageInfoWindow();
@@ -433,6 +445,12 @@ private:
     nanogui::Button* mHeaderOpenImageButton = nullptr;
     nanogui::Button* mHelpButton = nullptr;
     nanogui::Widget* mSidebarLayout = nullptr;
+    nanogui::Label* mInspectorTitle = nullptr;
+    nanogui::Widget* mDisplayGroup = nullptr;
+    nanogui::Widget* mCropGroup = nullptr;
+    nanogui::Widget* mViewerDetails = nullptr;
+    nanogui::Widget* mMeasurements = nullptr;
+    nanogui::Button* mMeasurementsToggle = nullptr;
     nanogui::Widget* mCropControlsPanel = nullptr;
     std::function<bool(int, int)> mAppShortcutHandler;
 
@@ -508,6 +526,7 @@ private:
     nanogui::Widget* mGroupButtonContainer = nullptr;
     std::string mCurrentGroup;
 
+    std::function<void()> mWorkflowHelp;
     HelpWindow* mHelpWindow = nullptr;
 
     enum class EMouseDragType {
@@ -541,12 +560,16 @@ private:
     std::optional<ColorSpace> mSystemColorSpace;
 
     nanogui::PopupButton* mColorsPopupButton = nullptr;
-    nanogui::PopupButton* mFalseColorPopupButton = nullptr;
-    nanogui::PopupButton* mFalseColorBarPopupButton = nullptr;
-    nanogui::ComboBox* mFalseColorColormapComboBox = nullptr;
-    nanogui::ComboBox* mFalseColorScaleComboBox = nullptr;
-    nanogui::FloatBox<float>* mFalseColorMinBox = nullptr;
-    nanogui::FloatBox<float>* mFalseColorMaxBox = nullptr;
+    nanogui::Widget *mScalePanel = nullptr, *mLegendTools = nullptr;
+    nanogui::Button *mLegendButton = nullptr, *mLinearButton = nullptr, *mLogButton = nullptr, *mMidButton = nullptr;
+    nanogui::ComboBox *mFalseColorColormapComboBox = nullptr, *mLogBase = nullptr;
+    nanogui::TextBox *mScaleBoxes[3] = {};
+    nanogui::Label* mScaleWarning = nullptr;
+    nanogui::Vector2f mScaleLimits{0.03125f,32.f};
+    float mScaleMid = 0.f;
+    bool mLogarithmic = true;
+    std::optional<float> mLinearFloor;
+    bool commitScaleValue(int index, const std::string& input);
     nanogui::ComboBox* mFalseColorBarTicksComboBox = nullptr;
     nanogui::TextBox* mFalseColorBarManualTicksBox = nullptr;
     nanogui::Widget* mFalseColorBarWidget = nullptr;

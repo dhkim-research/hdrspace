@@ -167,8 +167,16 @@ static void fons__tmpfree(void* ptr, void* up);
 #define STBTT_free(x,u)      fons__tmpfree(x,u)
 #include "stb_truetype.h"
 
+#if defined(__APPLE__)
+#include <CoreText/CoreText.h>
+#endif
 struct FONSttFontImpl {
 	stbtt_fontinfo font;
+#if defined(__APPLE__)
+	CTFontRef uiFace;
+	CGGlyph digits[10];
+	CGFloat digitWidth;
+#endif
 };
 typedef struct FONSttFontImpl FONSttFontImpl;
 
@@ -425,16 +433,36 @@ int fons__tt_loadFont(FONScontext *context, FONSttFontImpl *font, unsigned char 
 
 void fons__tt_getFontVMetrics(FONSttFontImpl *font, int *ascent, int *descent, int *lineGap)
 {
+#if defined(__APPLE__)
+	if (font->uiFace) {
+		*ascent = (int)lround(CTFontGetAscent(font->uiFace) * 64);
+		*descent = -(int)lround(CTFontGetDescent(font->uiFace) * 64);
+		*lineGap = 0;
+		return;
+	}
+#endif
 	stbtt_GetFontVMetrics(&font->font, ascent, descent, lineGap);
 }
 
 float fons__tt_getPixelHeightScale(FONSttFontImpl *font, float size)
 {
- 	return stbtt_ScaleForPixelHeight(&font->font, size);
+	// Core Text advances are stored in 1/64 point units at the base UI size.
+#if defined(__APPLE__)
+	if (font->uiFace) return size / (64.f * (float)CTFontGetSize(font->uiFace));
+#endif
+	return stbtt_ScaleForPixelHeight(&font->font, size);
 }
 
 int fons__tt_getGlyphIndex(FONSttFontImpl *font, int codepoint)
 {
+#if defined(__APPLE__)
+	if (font->uiFace) {
+		if (codepoint < 0 || codepoint > 0xffff) return 0;
+		UniChar ch = (UniChar)codepoint;
+		CGGlyph g = 0;
+		return CTFontGetGlyphsForCharacters(font->uiFace, &ch, &g, 1) ? g : 0;
+	}
+#endif
 	return stbtt_FindGlyphIndex(&font->font, codepoint);
 }
 
@@ -442,6 +470,30 @@ int fons__tt_buildGlyphBitmap(FONSttFontImpl *font, int glyph, float size, float
 							  int *advance, int *lsb, int *x0, int *y0, int *x1, int *y1)
 {
 	FONS_NOTUSED(size);
+#if defined(__APPLE__)
+	if (font->uiFace) {
+		const CGGlyph g = (CGGlyph)glyph;
+		const CGFloat ratio = scale * 64;
+		const CGRect rect = CTFontGetBoundingRectsForGlyphs(font->uiFace, kCTFontOrientationHorizontal, &g, NULL, 1);
+		CGFloat width = CTFontGetAdvancesForGlyphs(font->uiFace, kCTFontOrientationHorizontal, &g, NULL, 1);
+		// Match tabular-nums in the design. Keep the original side bearings on other glyphs.
+		int center = 0;
+		for (int i = 0; i < 10; ++i) {
+			if (g != 0 && g == font->digits[i]) {
+				center = (int)lround((font->digitWidth - width) * ratio * .5);
+				width = font->digitWidth;
+				break;
+			}
+		}
+		*advance = (int)lround(width * 64);
+		*lsb = 0;
+		*x0 = (int)floor(CGRectGetMinX(rect) * ratio) - 1 + center;
+		*x1 = (int)ceil(CGRectGetMaxX(rect) * ratio) + 1 + center;
+		*y0 = -(int)ceil(CGRectGetMaxY(rect) * ratio) - 1;
+		*y1 = -(int)floor(CGRectGetMinY(rect) * ratio) + 1;
+		return 1;
+	}
+#endif
 	stbtt_GetGlyphHMetrics(&font->font, glyph, advance, lsb);
 	stbtt_GetGlyphBitmapBox(&font->font, glyph, scale, scale, x0, y0, x1, y1);
 	return 1;
@@ -450,11 +502,42 @@ int fons__tt_buildGlyphBitmap(FONSttFontImpl *font, int glyph, float size, float
 void fons__tt_renderGlyphBitmap(FONSttFontImpl *font, unsigned char *output, int outWidth, int outHeight, int outStride,
 								float scaleX, float scaleY, int glyph)
 {
+#if defined(__APPLE__)
+	if (font->uiFace) {
+		// Only cache misses reach this path. Render in a separate grayscale bitmap:
+		// Core Graphics must never clear adjacent glyphs in the shared atlas.
+		if (outWidth <= 0 || outHeight <= 0) return;
+		CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
+		CGContextRef ctx = CGBitmapContextCreate(NULL, outWidth, outHeight, 8, 0, space, kCGImageAlphaNone);
+		CGColorSpaceRelease(space);
+		if (!ctx) return;
+		const CGGlyph g = (CGGlyph)glyph;
+		const CGRect rect = CTFontGetBoundingRectsForGlyphs(font->uiFace, kCTFontOrientationHorizontal, &g, NULL, 1);
+		CGContextSetGrayFillColor(ctx, 0, 1);
+		CGContextFillRect(ctx, CGRectMake(0, 0, outWidth, outHeight));
+		CGContextSetGrayFillColor(ctx, 1, 1);
+		CGContextSetShouldSmoothFonts(ctx, false);
+		CGContextTranslateCTM(ctx, 1 - floor(CGRectGetMinX(rect) * scaleX * 64),
+		                         1 - floor(CGRectGetMinY(rect) * scaleY * 64));
+		CGContextScaleCTM(ctx, scaleX * 64, scaleY * 64);
+		const CGPoint origin = CGPointZero;
+		CTFontDrawGlyphs(font->uiFace, &g, &origin, 1, ctx);
+		const unsigned char* src = (const unsigned char*)CGBitmapContextGetData(ctx);
+		const size_t stride = CGBitmapContextGetBytesPerRow(ctx);
+		for (int y = 0; y < outHeight; ++y)
+			memcpy(output + y * outStride, src + y * stride, (size_t)outWidth);
+		CGContextRelease(ctx);
+		return;
+	}
+#endif
 	stbtt_MakeGlyphBitmap(&font->font, output, outWidth, outHeight, outStride, scaleX, scaleY, glyph);
 }
 
 int fons__tt_getGlyphKernAdvance(FONSttFontImpl *font, int glyph1, int glyph2)
 {
+#if defined(__APPLE__)
+	if (font->uiFace) return 0;
+#endif
 	return stbtt_GetGlyphKernAdvance(&font->font, glyph1, glyph2);
 }
 
@@ -881,6 +964,9 @@ void fonsClearState(FONScontext* stash)
 static void fons__freeFont(FONSfont* font)
 {
 	if (font == NULL) return;
+#if defined(__APPLE__) && !defined(FONS_USE_FREETYPE)
+	if (font->font.uiFace) CFRelease(font->font.uiFace);
+#endif
 	if (font->glyphs) free(font->glyphs);
 	if (font->freeData && font->data) free(font->data);
 	free(font);
@@ -968,6 +1054,34 @@ int fonsAddFontMem(FONScontext* stash, const char* name, unsigned char* data, in
 	stash->nscratch = 0;
 	if (!fons__tt_loadFont(stash, &font->font, data, dataSize, fontIndex)) goto error;
 
+#if defined(__APPLE__) && !defined(FONS_USE_FREETYPE)
+	// Only the application UI faces opt in. Icons, CJK fallback and any other
+	// font remain on the existing rasterizer. No system font is bundled.
+	if (strcmp(name, "sans") == 0 || strcmp(name, "sans-bold") == 0 || strcmp(name, "mono") == 0) {
+		const CTFontUIFontType type = strcmp(name, "mono") == 0 ? kCTFontUIFontUserFixedPitch :
+			(strcmp(name, "sans-bold") == 0 ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem);
+		if (type != kCTFontUIFontUserFixedPitch)
+			font->font.uiFace = CTFontCreateWithName(type == kCTFontUIFontEmphasizedSystem ?
+				CFSTR("HelveticaNeue-Medium") : CFSTR("HelveticaNeue"), 14, NULL);
+		if (!font->font.uiFace)
+			font->font.uiFace = CTFontCreateUIFontForLanguage(type, 14, NULL);
+		if (font->font.uiFace && getenv("HDRSPACE_GUI_TEST_LAYOUT")) {
+			CFStringRef face = CTFontCopyPostScriptName(font->font.uiFace);
+			char actual[128];
+			if (face && CFStringGetCString(face, actual, sizeof(actual), kCFStringEncodingUTF8))
+				fprintf(stderr, "[gui-test] %s face: %s\n", name, actual);
+			if (face) CFRelease(face);
+		}
+		if (font->font.uiFace) {
+			UniChar digits[10] = {'0','1','2','3','4','5','6','7','8','9'};
+			CGSize widths[10];
+			CTFontGetGlyphsForCharacters(font->font.uiFace, digits, font->font.digits, 10);
+			CTFontGetAdvancesForGlyphs(font->font.uiFace, kCTFontOrientationHorizontal, font->font.digits, widths, 10);
+			for (int i = 0; i < 10; ++i)
+				if (widths[i].width > font->font.digitWidth) font->font.digitWidth = widths[i].width;
+		}
+	}
+#endif
 	// Store normalized line height. The real line height is got
 	// by multiplying the lineh by font size.
 	fons__tt_getFontVMetrics( &font->font, &ascent, &descent, &lineGap);

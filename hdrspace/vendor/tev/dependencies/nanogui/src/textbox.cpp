@@ -152,7 +152,7 @@ void TextBox::draw(NVGcontext* ctx) {
         nvgRoundedRect(ctx, m_pos.x() + 0.5f, m_pos.y() + 0.5f, m_size.x() - 1.f, m_size.y() - 1.f, m_corner_radius);
         nvgFillColor(ctx, (typing && !m_valid_format) ? Color(232, 108, 96, 48) : (hot ? m_flat_hot_fill : m_flat_fill));
         nvgFill(ctx);
-        nvgStrokeColor(ctx, m_flat_edge);
+        nvgStrokeColor(ctx, typing ? Color(249,196,98,225) : m_flat_edge);
         nvgStrokeWidth(ctx, 1.0f);
         nvgStroke(ctx);
     } else {
@@ -281,7 +281,7 @@ void TextBox::draw(NVGcontext* ctx) {
     nvgFontSize(ctx, font_size());
     nvgFillColor(ctx, m_enabled && (!m_committed || !m_value.empty()) ?
         m_theme->m_text_color :
-        m_theme->m_disabled_text_color);
+        (m_enabled && m_flat_style ? Color(171,177,183,255) : m_theme->m_disabled_text_color));
 
     // clip visible text area
     float clip_x = m_pos.x() + x_spacing + spin_arrows_width - 1.0f;

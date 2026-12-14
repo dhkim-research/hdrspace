@@ -116,6 +116,8 @@ extern char** environ;
 #include <objc/runtime.h>
 #endif
 
+#include "native/WorkflowMap.h"
+
 namespace fs = std::filesystem;
 using namespace hdrspace::text;
 using namespace hdrspace::blur;
@@ -475,7 +477,7 @@ std::string utf8FromCodepoint(int codepoint) {
 }
 
 Color hdrspaceAccent(int alpha = 255) {
-    return Color(244, 191, 79, alpha);
+    return Color(255, 202, 97, alpha);
 }
 
 Color hdrspaceInk(int alpha = 255) {
@@ -483,7 +485,7 @@ Color hdrspaceInk(int alpha = 255) {
 }
 
 Color hdrspaceMutedInk(int alpha = 255) {
-    return Color(170, 174, 179, alpha);
+    return Color(181, 185, 190, alpha);
 }
 
 void configureHdrspaceTheme(Theme* theme) {
@@ -505,7 +507,7 @@ void configureHdrspaceTheme(Theme* theme) {
     theme->m_border_medium = Color(66, 69, 73, 255);
     theme->m_border_light = Color(255, 255, 255, 22);
     theme->m_text_color = hdrspaceInk(228);
-    theme->m_disabled_text_color = hdrspaceMutedInk(132);
+    theme->m_disabled_text_color = hdrspaceMutedInk(169);
     theme->m_text_color_shadow = Color(0, 0, 0, 0);
     theme->m_icon_color = hdrspaceInk(228);
 
@@ -516,12 +518,12 @@ void configureHdrspaceTheme(Theme* theme) {
     theme->m_button_gradient_top_pushed = Color(70, 62, 44, 255);
     theme->m_button_gradient_bot_pushed = Color(70, 62, 44, 255);
 
-    theme->m_window_fill_unfocused = Color(29, 31, 33, 255);
-    theme->m_window_fill_focused = Color(29, 31, 33, 255);
+    theme->m_window_fill_unfocused = Color(28, 29, 31, 255);
+    theme->m_window_fill_focused = Color(28, 29, 31, 255);
     theme->m_window_title_unfocused = hdrspaceMutedInk(184);
     theme->m_window_title_focused = hdrspaceInk(228);
-    theme->m_window_header_gradient_top = Color(29, 31, 33, 255);
-    theme->m_window_header_gradient_bot = Color(29, 31, 33, 255);
+    theme->m_window_header_gradient_top = Color(28, 29, 31, 255);
+    theme->m_window_header_gradient_bot = Color(28, 29, 31, 255);
     theme->m_window_header_sep_top = Color(255, 255, 255, 24);
     theme->m_window_header_sep_bot = Color(0, 0, 0, 96);
     theme->m_window_popup = Color(32, 34, 37, 255);
@@ -1206,7 +1208,7 @@ std::string summarizeRangeFromLog(const std::string& text) {
         }
     }
 
-    return "No luminance summary yet";
+    return "";
 }
 
 std::string collectWarnings(const std::string& text) {
@@ -1362,10 +1364,15 @@ public:
     void setMinPanelSize(const Vector2i& size) { minPanelSize_ = size; }
     void setMovable(bool enabled) { movable_ = enabled; }
     void setCardStyle(bool enabled) { cardStyle_ = enabled; }
+    void requestLayout() { layoutPending_ = true; }
 
     void draw(NVGcontext* ctx) override {
         if (beforeDraw_) {
             beforeDraw_();
+        }
+        if (layoutPending_) {
+            layoutPending_ = false;
+            perform_layout(ctx);
         }
         const float x = static_cast<float>(m_pos.x());
         const float y = static_cast<float>(m_pos.y());
@@ -1390,7 +1397,7 @@ public:
         } else {
         nvgBeginPath(ctx);
         nvgRect(ctx, x, y, w, h);
-        nvgFillColor(ctx, Color(29, 31, 33, 255));
+        nvgFillColor(ctx, Color(28, 29, 31, 255));
         nvgFill(ctx);
         nvgBeginPath(ctx);
         nvgMoveTo(ctx, x + 0.5f, y);
@@ -1459,6 +1466,7 @@ public:
     }
 
 private:
+    bool layoutPending_ = false;
     bool cardStyle_ = false;
     bool resizeHandleContains(const Vector2i& p) const {
         const int handle = 18;
@@ -1494,7 +1502,7 @@ public:
         nvgSave(ctx);
         nvgBeginPath(ctx);
         nvgRect(ctx, x, y, w, h);
-        nvgFillColor(ctx, Color(29, 31, 33, 255));
+        nvgFillColor(ctx, Color(28, 29, 31, 255));
         nvgFill(ctx);
         nvgBeginPath(ctx);
         nvgMoveTo(ctx, x, y + 0.5f);
@@ -1523,7 +1531,7 @@ class HdrspaceTabButton final : public nanogui::Button {
 public:
     HdrspaceTabButton(Widget* parent, const std::string& text) : Button(parent, text) {
         set_flags(0);
-        set_font_size(14);
+        set_font_size(12);
         set_fixed_height(36);
     }
     void draw(NVGcontext* ctx) override {
@@ -1544,74 +1552,170 @@ public:
         nvgFontFace(ctx, "sans");
         nvgFontSize(ctx, static_cast<float>(font_size()));
         nvgTextAlign(ctx, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-        nvgFillColor(ctx, enabled() ? (pushed() ? hdrspaceInk() : hdrspaceMutedInk()) : Color(140, 144, 149, 255));
+        nvgFillColor(ctx, enabled() ? (pushed() ? hdrspaceAccent() : hdrspaceMutedInk()) : Color(140, 144, 149, 255));
         nvgText(ctx, x + w / 2, y + h / 2, caption().data(), caption().data() + caption().size());
+        nvgRestore(ctx);
+    }
+};
+
+// Native, scale-independent line icons. Coordinates are on a 24-point grid.
+void drawToolIcon(NVGcontext* ctx, int icon, float x, float y, Color ink) {
+    nvgSave(ctx);
+    nvgTranslate(ctx, x - 10, y - 10);
+    nvgScale(ctx, 20.f / 24.f, 20.f / 24.f);
+    nvgStrokeWidth(ctx, 1.7f);
+    nvgStrokeColor(ctx, ink);
+    nvgLineCap(ctx, NVG_ROUND);
+    nvgLineJoin(ctx, NVG_ROUND);
+    nvgBeginPath(ctx);
+    const auto ring = [&](float cx, float cy, float radius) { nvgCircle(ctx, cx, cy, radius); };
+    const auto line = [&](float ax, float ay, float bx, float by) {
+        nvgMoveTo(ctx, ax, ay);
+        nvgLineTo(ctx, bx, by);
+    };
+    switch (icon) {
+    case FA_IMAGE:
+        nvgRoundedRect(ctx, 2, 3, 20, 18, 2);
+        ring(8, 9, 2);
+        line(3, 18, 8, 14); nvgLineTo(ctx, 11, 16); nvgLineTo(ctx, 16, 10); nvgLineTo(ctx, 22, 16);
+        break;
+    case FA_ADJUST:
+        ring(12, 12, 9.5f); line(12, 3, 12, 21);
+        nvgMoveTo(ctx, 15, 7); nvgBezierTo(ctx, 19, 10, 19, 14, 15, 17);
+        break;
+    case FA_LAYER_GROUP:
+        line(2, 7, 12, 2); nvgLineTo(ctx, 22, 7); nvgLineTo(ctx, 12, 12); nvgClosePath(ctx);
+        for (float h : {12.f, 17.f}) { line(2, h, 12, h + 5); nvgLineTo(ctx, 22, h); }
+        break;
+    case FA_BULLSEYE:
+        for (float r : {10.f, 6.f, 2.f}) ring(12, 12, r);
+        break;
+    case FA_CROP_ALT:
+        line(2, 6, 18, 6); nvgLineTo(ctx, 18, 22);
+        line(6, 2, 6, 18); nvgLineTo(ctx, 22, 18);
+        break;
+    case FA_TINT:
+        nvgMoveTo(ctx, 12, 2); nvgBezierTo(ctx, 12, 4, 5, 10, 5, 15);
+        nvgBezierTo(ctx, 5, 24, 19, 24, 19, 15); nvgBezierTo(ctx, 19, 10, 12, 4, 12, 2);
+        nvgMoveTo(ctx, 9, 15); nvgQuadTo(ctx, 9, 18, 12, 18);
+        break;
+    case FA_SUN:
+        ring(12, 12, 5);
+        for (int i = 0; i < 8; ++i) {
+            const float a = i * 0.78539816f, dx = std::cos(a), dy = std::sin(a);
+            line(12 + 8 * dx, 12 + 8 * dy, 12 + 11 * dx, 12 + 11 * dy);
+        }
+        break;
+    case FA_CHART_BAR:
+        line(3, 3, 3, 21); nvgLineTo(ctx, 22, 21);
+        line(8, 12, 8, 17); line(13, 5, 13, 17); line(18, 9, 18, 17);
+        break;
+    case FA_EYE:
+        nvgMoveTo(ctx, 1, 12); nvgBezierTo(ctx, 7, 1, 17, 1, 23, 12);
+        nvgBezierTo(ctx, 17, 23, 7, 23, 1, 12); ring(12, 12, 3.5f);
+        break;
+    case FA_CUBE:
+    case FA_HOME:
+        line(3, 7, 12, 2); nvgLineTo(ctx, 21, 7); nvgLineTo(ctx, 21, 17);
+        nvgLineTo(ctx, 12, 22); nvgLineTo(ctx, 3, 17); nvgClosePath(ctx);
+        line(3, 7, 12, 12); nvgLineTo(ctx, 21, 7); line(12, 12, 12, 22);
+        if (icon == FA_HOME) { line(12, 2, 12, 7); line(3, 17, 8, 14); line(21, 17, 16, 14); }
+        break;
+    case FA_BRAIN:
+        for (float s : {-1.f, 1.f}) {
+            nvgMoveTo(ctx, 12, 5); nvgBezierTo(ctx, 12, 1, 12+s*6, 1, 12+s*6, 6);
+            nvgBezierTo(ctx, 12+s*11, 7, 12+s*10, 11, 12+s*9, 12);
+            nvgBezierTo(ctx, 12+s*11, 15, 12+s*10, 18, 12+s*6, 19);
+            nvgBezierTo(ctx, 12+s*5, 23, 12, 23, 12, 19);
+            line(12+s*6, 19, 12+s*6, 16); line(12, 10, 12+s*3, 7);
+        }
+        line(12, 5, 12, 19);
+        break;
+    default:
+        nvgRoundedRect(ctx, 2, 2, 8, 8, 2); nvgRoundedRect(ctx, 14, 14, 8, 8, 2);
+        line(6, 10, 6, 18); nvgLineTo(ctx, 14, 18);
+        break;
+    }
+    nvgStroke(ctx);
+    nvgRestore(ctx);
+}
+
+class WorkspaceCommand final : public nanogui::Button {
+public:
+    using Button::Button;
+    void draw(NVGcontext* ctx) override {
+        nvgSave(ctx);
+        const float x = m_pos.x(), y = m_pos.y(), w = m_size.x(), h = m_size.y();
+        if (m_mouse_focus || pushed()) {
+            nvgBeginPath(ctx);
+            nvgRoundedRect(ctx, x, y, w, h, 5);
+            nvgFillColor(ctx, Color(255, 255, 255, pushed() ? 24 : 13));
+            nvgFill(ctx);
+        }
+        nvgFillColor(ctx, enabled() ? hdrspaceInk(240) : hdrspaceMutedInk(140));
+        nvgTextAlign(ctx, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+        if (icon()) {
+            const auto glyph = nanogui::utf8(icon());
+            nvgFontFace(ctx, "icons");
+            nvgFontSize(ctx, 13);
+            nvgText(ctx, x + (caption().empty() ? w / 2 : 16), y + h / 2, glyph.data(), nullptr);
+        }
+        if (!caption().empty()) {
+            nvgFontFace(ctx, "sans");
+            nvgFontSize(ctx, 13);
+            nvgText(ctx, x + w / 2 + (icon() ? 11 : 0), y + h / 2, caption().data(), caption().data() + caption().size());
+        }
         nvgRestore(ctx);
     }
 };
 
 class HdrspaceRailButton final : public nanogui::Button {
 public:
-    HdrspaceRailButton(Widget* parent, const std::string& text, int icon, std::string detail)
-        : Button(parent, text, icon), detail_(std::move(detail)) {
+    HdrspaceRailButton(Widget* parent, const std::string& text, int icon) : Button(parent, text, icon) {
         set_flags(0);
-        set_font_size(14);
-        set_fixed_height(30);
+        set_font_size(12);
     }
     void setSelected(bool selected) { selected_ = selected; }
     bool selected() const { return selected_; }
     void setCompact(bool compact) { compact_ = compact; }
     void setUnavailable(bool unavailable) { unavailable_ = unavailable; }
+    void setDivider(bool divider) { divider_ = divider; }
     void draw(NVGcontext* ctx) override {
         const float x = m_pos.x(), y = m_pos.y(), w = m_size.x(), h = m_size.y();
         nvgSave(ctx);
+        if (divider_) {
+            nvgBeginPath(ctx);
+            nvgRect(ctx, x + 8, y - 9, w - 16, 1);
+            nvgFillColor(ctx, Color(255, 255, 255, 26));
+            nvgFill(ctx);
+        }
         if (selected_ || m_mouse_focus) {
             nvgBeginPath(ctx);
-            nvgRoundedRect(ctx, x, y, w, h, 4.0f);
-            nvgFillColor(ctx, selected_ ? Color(255, 255, 255, 16) : Color(255, 255, 255, 8));
+            nvgRect(ctx, x, y, w, h);
+            nvgFillColor(ctx, Color(255,255,255,selected_ ? 10 : 7));
             nvgFill(ctx);
-        }
-        if (selected_) {
             nvgBeginPath(ctx);
-            nvgRect(ctx, x, y + 6.0f, 2.0f, std::max(2.0f, h - 12.0f));
-            nvgFillColor(ctx, hdrspaceAccent());
+            nvgRect(ctx, x, y + 6, 2, h - 12);
+            nvgFillColor(ctx, selected_ ? hdrspaceAccent() : Color(255,255,255,0));
             nvgFill(ctx);
         }
-        const float lineY = y + h * 0.5f;
-        if (icon() != 0) {
-            const auto glyph = nanogui::utf8(icon());
-            nvgFontFace(ctx, "icons");
-            nvgFontSize(ctx, 14.0f);
-            nvgTextAlign(ctx, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-            nvgFillColor(ctx, selected_ ? hdrspaceAccent() : hdrspaceMutedInk(unavailable_ ? 90 : 255));
-            nvgText(ctx, compact_ ? x + w * 0.5f : x + 20.0f, lineY, glyph.data(), nullptr);
-        }
+        const bool dim = !enabled() || unavailable_;
+        const Color ink = selected_ ? hdrspaceAccent() : hdrspaceInk(dim ? 122 : 221);
+        drawToolIcon(ctx, icon(), compact_ ? x + w * .5f : x + 25, y + h * .5f,
+                     selected_ ? ink : hdrspaceMutedInk(dim ? 106 : 197));
         if (!compact_) {
-            nvgFontFace(ctx, "sans");
-            nvgFontSize(ctx, static_cast<float>(font_size()));
+            nvgFontFace(ctx, selected_ ? "sans-bold" : "sans");
+            nvgFontSize(ctx, font_size());
             nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
-            nvgFillColor(ctx, enabled() && !unavailable_ ? (selected_ ? hdrspaceInk() : Color(214, 217, 220, 255))
-                                                         : Color(140, 144, 149, unavailable_ && !selected_ ? 150 : 255));
-            const auto name = caption();
-            const float nameEnd = nvgText(ctx, x + 38.0f, lineY, name.data(), name.data() + name.size());
-            if (!detail_.empty()) {
-                nvgFontSize(ctx, 12.0f);
-                nvgFillColor(ctx, Color(150, 154, 159, unavailable_ ? 130 : 255));
-                const float detailX = nameEnd + 8.0f;
-                nvgScissor(ctx, detailX, y, std::max(0.0f, x + w - 8.0f - detailX), h);
-                nvgText(ctx, detailX, lineY, detail_.c_str(), nullptr);
-                nvgResetScissor(ctx);
-            }
+            nvgFillColor(ctx, ink);
+            nvgText(ctx, x + 50, y + h * .5f, caption().data(), caption().data() + caption().size());
         }
         nvgRestore(ctx);
     }
-
 private:
-    std::string detail_;
-    bool selected_ = false;
-    bool compact_ = false;
-    bool unavailable_ = false;
+    bool selected_ = false, compact_ = false, unavailable_ = false, divider_ = false;
 };
+
 
 class PanelToggleButton final : public nanogui::Button {
 public:
@@ -1659,17 +1763,18 @@ private:
 };
 
 constexpr int kInspectorRowHeight = 28;
-constexpr int kInspectorRowLabelWidth = 104;
+constexpr int kInspectorRowGap = 5;
+constexpr int kInspectorRowLabelWidth = 120;
 constexpr int kInspectorTightRowLabelWidth = kInspectorRowLabelWidth + 2;
-constexpr int kInspectorActionBarHeight = 48;
-constexpr int kInspectorActionButtonHeight = 30;
+constexpr int kInspectorActionBarHeight = 50;
+constexpr int kInspectorActionButtonHeight = 31;
 constexpr int kInspectorScrollBottomPadding = 12;
 constexpr int kInspectorScrollInset = 8;
 constexpr int kInspectorScrollWidthInset = 8;
 constexpr int kInspectorChromeHeight = 72;
 
-inline Color inspectorFieldFill(bool hot = false) { return Color(255, 255, 255, hot ? 22 : 13); }
-inline Color inspectorFieldBorder() { return Color(255, 255, 255, 28); }
+inline Color inspectorFieldFill(bool hot = false) { return hot ? Color(46, 49, 52, 255) : Color(15, 17, 19, 190); }
+inline Color inspectorFieldBorder() { return Color(255, 255, 255, 7); }
 inline Color inspectorDivider() { return Color(255, 255, 255, 22); }
 
 class InspectorSectionHeader final : public nanogui::Widget {
@@ -1678,11 +1783,10 @@ public:
         : Widget(parent), divider_(divider) { setTitle(title); }
     void setTitle(const std::string& title) {
         title_ = title;
-        for (auto& c : title_) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     }
     void setDetail(const std::string& detail) { detail_ = detail; }
     Vector2i preferred_size_impl(NVGcontext*) const override {
-        return {std::max(1, fixed_width()), divider_ ? 34 : 18};
+        return {std::max(1, fixed_width()), divider_ ? 29 : 18};
     }
     void draw(NVGcontext* ctx) override {
         const float x = m_pos.x(), y = m_pos.y(), w = m_size.x(), h = m_size.y();
@@ -1696,15 +1800,15 @@ public:
             nvgStroke(ctx);
         }
         nvgFontFace(ctx, "sans-bold");
-        nvgFontSize(ctx, 11.0f);
-        nvgTextLetterSpacing(ctx, 0.8f);
+        nvgFontSize(ctx, 13.0f);
+        nvgTextLetterSpacing(ctx, 0.0f);
         nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_BOTTOM);
-        nvgFillColor(ctx, hdrspaceMutedInk(210));
+        nvgFillColor(ctx, hdrspaceInk(245));
         nvgText(ctx, x, y + h - 2.0f, title_.c_str(), nullptr);
         nvgTextLetterSpacing(ctx, 0.0f);
         if (!detail_.empty()) {
             nvgFontFace(ctx, "sans");
-            nvgFontSize(ctx, 12.0f);
+            nvgFontSize(ctx, 11.0f);
             nvgTextAlign(ctx, NVG_ALIGN_RIGHT | NVG_ALIGN_BOTTOM);
             nvgFillColor(ctx, hdrspaceMutedInk(170));
             nvgText(ctx, x + w, y + h - 2.0f, detail_.c_str(), nullptr);
@@ -1718,12 +1822,33 @@ private:
     bool divider_ = true;
 };
 
+void requestInspectorLayout(nanogui::Widget* child) {
+    for (auto* widget = child; widget; widget = widget->parent()) {
+        widget->preferred_size_changed();
+        if (auto* panel = dynamic_cast<DesktopPanelWindow*>(widget)) {
+            panel->requestLayout();
+            break;
+        }
+    }
+}
+
+// An idle inspector has no status row. Progress, warnings and failures use the same slot.
+void setInspectorStatus(nanogui::Label* label, std::string_view text) {
+    if (label->caption() == text) return;
+    label->parent()->set_visible(!text.empty());
+    label->set_caption(text);
+    requestInspectorLayout(label);
+}
+
 class InspectorStatusDot final : public nanogui::Widget {
 public:
     InspectorStatusDot(Widget* parent, nanogui::Label* source) : Widget(parent), source_(source) {
         set_fixed_size({8, 16});
     }
-    void setSource(nanogui::Label* source) { source_ = source; }
+    void setSource(nanogui::Label* source) {
+        source_ = source;
+        parent()->set_visible(source && !source->caption().empty());
+    }
     void draw(NVGcontext* ctx) override {
         std::string text = source_ ? std::string(source_->caption()) : std::string();
         for (auto& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -1775,7 +1900,7 @@ public:
         if (!bare_) {
             nvgBeginPath(ctx);
             nvgRoundedRect(ctx, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, 4.0f);
-            nvgFillColor(ctx, inspectorFieldFill(m_pushed || m_mouse_focus));
+            nvgFillColor(ctx, Color(255,255,255,(m_pushed || m_mouse_focus) ? 25 : 12));
             nvgFill(ctx);
             nvgStrokeColor(ctx, inspectorFieldBorder());
             nvgStrokeWidth(ctx, 1.0f);
@@ -1783,10 +1908,11 @@ public:
         }
         const float pad = bare_ ? 0.0f : 8.0f;
         const float chevronW = bare_ ? 10.0f : 14.0f;
-        nvgFontFace(ctx, "sans");
+        const bool primary = bare_ && font_size() == 13;
+        nvgFontFace(ctx, primary ? "sans-bold" : "sans");
         nvgFontSize(ctx, static_cast<float>(font_size()));
         nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
-        nvgFillColor(ctx, m_enabled ? (bare_ ? hdrspaceMutedInk(220) : hdrspaceInk(235)) : hdrspaceMutedInk(120));
+        nvgFillColor(ctx, m_enabled ? (bare_ && !primary ? hdrspaceMutedInk(220) : hdrspaceInk(235)) : hdrspaceMutedInk(120));
         nvgScissor(ctx, x + pad, y, std::max(0.0f, w - 2 * pad - chevronW), h);
         const auto text = caption();
         const float textEnd = nvgText(ctx, x + pad, y + h * 0.5f, text.data(), text.data() + text.size());
@@ -1811,10 +1937,10 @@ private:
 
 class InspectorTile final : public nanogui::Button {
 public:
-    InspectorTile(Widget* parent, const std::string& name, std::string detail)
-        : Button(parent, name), detail_(std::move(detail)) {
+    InspectorTile(Widget* parent, const std::string& name)
+        : Button(parent, name) {
         set_flags(0);
-        set_fixed_height(44);
+        set_fixed_height(kInspectorRowHeight);
     }
     void setSelected(bool selected) { selected_ = selected; }
     bool selected() const { return selected_; }
@@ -1823,27 +1949,23 @@ public:
         nvgSave(ctx);
         nvgBeginPath(ctx);
         nvgRoundedRect(ctx, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, 4.0f);
-        nvgFillColor(ctx, Color(255, 255, 255, selected_ ? 18 : (m_mouse_focus && m_enabled ? 14 : 8)));
+        nvgFillColor(ctx, selected_ ? hdrspaceAccent(24) : Color(255, 255, 255, m_mouse_focus && m_enabled ? 14 : 1));
         nvgFill(ctx);
-        nvgStrokeColor(ctx, selected_ ? hdrspaceAccent(230) : inspectorFieldBorder());
+        nvgStrokeColor(ctx, Color(255, 255, 255, 0));
         nvgStrokeWidth(ctx, 1.0f);
         nvgStroke(ctx);
         nvgScissor(ctx, x + 8.0f, y, std::max(0.0f, w - 16.0f), h);
-        nvgFontFace(ctx, "sans");
-        nvgFontSize(ctx, 13.0f);
+        nvgFontFace(ctx, selected_ ? "sans-bold" : "sans");
+        nvgFontSize(ctx, 12.0f);
         nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
         nvgFillColor(ctx, !m_enabled ? hdrspaceMutedInk(120) : selected_ ? hdrspaceAccent() : hdrspaceInk(235));
         const auto name = caption();
-        nvgText(ctx, x + 10.0f, y + 16.0f, name.data(), name.data() + name.size());
-        nvgFontSize(ctx, 11.0f);
-        nvgFillColor(ctx, hdrspaceMutedInk(m_enabled ? 190 : 110));
-        nvgText(ctx, x + 10.0f, y + 31.0f, detail_.c_str(), nullptr);
+        nvgText(ctx, x + 10.0f, y + h * 0.5f, name.data(), name.data() + name.size());
         nvgResetScissor(ctx);
         nvgRestore(ctx);
     }
 
 private:
-    std::string detail_;
     bool selected_ = false;
 };
 
@@ -1858,23 +1980,20 @@ public:
         const float x = m_pos.x(), y = m_pos.y(), w = m_size.x(), h = m_size.y();
         const bool selected_ = this->selected_ || ((m_flags & ToggleButton) && m_pushed);
         nvgSave(ctx);
-        nvgBeginPath(ctx);
-        nvgRoundedRect(ctx, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, 4.0f);
-        nvgFillColor(ctx, inspectorFieldFill(selected_ || (m_mouse_focus && m_enabled)));
-        nvgFill(ctx);
-        nvgStrokeColor(ctx, inspectorFieldBorder());
-        nvgStrokeWidth(ctx, 1.0f);
-        nvgStroke(ctx);
-        if (selected_) {
+        if (m_mouse_focus && m_enabled) {
             nvgBeginPath(ctx);
-            nvgRect(ctx, x + 6.0f, y + h - 3.0f, w - 12.0f, 2.0f);
-            nvgFillColor(ctx, hdrspaceAccent());
+            nvgRect(ctx,x,y,w,h);
+            nvgFillColor(ctx,Color(255,255,255,14));
             nvgFill(ctx);
         }
-        nvgFontFace(ctx, "sans");
-        nvgFontSize(ctx, 13.0f);
+        nvgBeginPath(ctx);
+        nvgRect(ctx, x, y+h-1, w, 1);
+        nvgFillColor(ctx, selected_ && m_enabled ? hdrspaceAccent(230) : inspectorDivider());
+        nvgFill(ctx);
+        nvgFontFace(ctx, selected_ ? "sans-bold" : "sans");
+        nvgFontSize(ctx, 12.0f);
         nvgTextAlign(ctx, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-        nvgFillColor(ctx, !m_enabled ? hdrspaceMutedInk(100) : selected_ ? hdrspaceAccent() : hdrspaceMutedInk(230));
+        nvgFillColor(ctx, !m_enabled ? hdrspaceMutedInk(100) : selected_ ? hdrspaceAccent() : hdrspaceMutedInk(240));
         const auto text = caption();
         nvgText(ctx, x + w * 0.5f, y + h * 0.5f, text.data(), text.data() + text.size());
         nvgRestore(ctx);
@@ -1884,28 +2003,150 @@ private:
     bool selected_ = false;
 };
 
+        // A compact read-only view of the existing profile. No image resampling or statistics here.
+class ProfileStrip final : public Widget {
+public:
+    using Result = native::ImageStatisticsResult;
+    using Guide = std::function<void(const Result*, bool, int)>;
+    ProfileStrip(Widget* parent, size_t slot, Guide guide, std::function<void()> expand)
+        : Widget(parent), slot_(slot), guide_(std::move(guide)), expand_(std::move(expand)) {
+        set_fixed_size({344, 72});
+        set_visible(false);
+        set_cursor(Cursor::Hand);
+        set_tooltip("Move across the profile to locate a sample. Click for full graphs.");
+    }
+
+    void bind(const Result* result) {
+        clearHover();
+        result_ = nullptr;
+        set_visible(false);
+        if (!result || !result->ok || !result->selectionBounds || result->graphs.size() <= slot_) return;
+        const auto& graph = result->graphs[slot_];
+        rows_ = graph.xLabel == "Row (px)";
+        if ((!rows_ && graph.xLabel != "Column (px)") || graph.series.size() != 1) return;
+        const auto& series = graph.series.front();
+        if (series.x.empty() || series.x.size() != series.y.size()) return;
+        const auto limits = std::minmax_element(series.y.begin(), series.y.end());
+        low_ = *limits.first;
+        high_ = *limits.second;
+        peak_ = size_t(limits.second-series.y.begin());
+        origin_ = rows_ ? result->selectionBounds->min.y() : result->selectionBounds->min.x();
+        result_ = result;
+        set_visible(true);
+    }
+
+    void clearHover() {
+        if (hover_) guide_(nullptr, false, 0);
+        hover_.reset();
+    }
+    bool mouse_enter_event(const Vector2i& p, bool enter) override {
+        if (!enter) clearHover();
+        return Widget::mouse_enter_event(p, enter);
+    }
+    bool mouse_button_event(const Vector2i&, int button, bool down, int) override {
+        if (button != 0) return false;
+        if (down) { clearHover(); expand_(); }
+        return true;
+    }
+    bool mouse_motion_event(const Vector2i& p, const Vector2i&, int, int) override {
+        if (!result_) return false;
+        const auto& xs = result_->graphs[slot_].series.front().x;
+        float t = std::clamp(float(p.x()-m_pos.x()-2)/std::max(1, width()-4), 0.f, 1.f);
+        float x = xs.front() + t*(xs.back()-xs.front());
+        auto it = std::lower_bound(xs.begin(), xs.end(), x);
+        if (it == xs.end() || (it != xs.begin() && x-*(it-1) < *it-x)) --it;
+        hover_ = size_t(it-xs.begin());
+        guide_(result_, rows_, origin_+int(std::lround(*it)));
+        return true;
+    }
+    void draw(NVGcontext* ctx) override {
+        if (!result_) return;
+        const auto& graph = result_->graphs[slot_];
+        const auto& line = graph.series.front();
+        const size_t i = hover_.value_or(peak_);
+        const float x = m_pos.x()+2, y = m_pos.y(), w = width()-4, h = height()-6;
+        const auto ink = rows_ ? hdrspaceAccent() : Color(141,199,247,255);
+        const auto px = [&](size_t k) { return line.x.back() == line.x.front() ? x+w/2 :
+            x+w*(line.x[k]-line.x.front())/(line.x.back()-line.x.front()); };
+        const auto py = [&](size_t k) { return y+h-(h-25)*(high_ == low_ ? 0.5f : (line.y[k]-low_)/(high_-low_)); };
+        nvgSave(ctx);
+        nvgIntersectScissor(ctx, m_pos.x(), y, width(), height());
+        nvgFontFace(ctx, "sans");
+        nvgFontSize(ctx, 12);
+        nvgTextAlign(ctx, NVG_ALIGN_LEFT|NVG_ALIGN_MIDDLE);
+        nvgFillColor(ctx, ink);
+        const auto name = std::format("{} {}", rows_ ? "Row" : "Column", origin_+int(std::lround(line.x[i])));
+        nvgText(ctx, x, y+11, name.c_str(), nullptr);
+        nvgFillColor(ctx, hdrspaceInk(235));
+        nvgTextAlign(ctx, NVG_ALIGN_RIGHT|NVG_ALIGN_MIDDLE);
+        const auto value = std::format("{:.2f} {}", line.y[i], graph.yLabel);
+        nvgText(ctx, x+w, y+11, value.c_str(), nullptr);
+        nvgBeginPath(ctx);
+        nvgMoveTo(ctx,x,y+h); nvgLineTo(ctx,x+w,y+h);
+        nvgMoveTo(ctx,px(i),py(i)); nvgLineTo(ctx,px(i),y+h);
+        nvgStrokeWidth(ctx,1); nvgStrokeColor(ctx,Color(165,175,185,70)); nvgStroke(ctx);
+        nvgBeginPath(ctx);
+        nvgMoveTo(ctx,px(0),py(0));
+        for (size_t j=1;j<line.x.size();++j) nvgLineTo(ctx,px(j),py(j));
+        nvgStrokeColor(ctx,hdrspaceInk(211)); nvgStrokeWidth(ctx,1.15f); nvgStroke(ctx);
+        nvgBeginPath(ctx); nvgCircle(ctx,px(i),py(i),3.4f);
+        nvgFillColor(ctx,ink); nvgFill(ctx);
+        nvgStrokeWidth(ctx,1.3f); nvgStrokeColor(ctx,Color(24,25,27,255)); nvgStroke(ctx);
+        nvgRestore(ctx);
+    }
+private:
+    size_t slot_, peak_ = 0;
+    Guide guide_;
+    std::function<void()> expand_;
+    std::optional<size_t> hover_;
+    const Result* result_ = nullptr;
+    int origin_ = 0;
+    float low_ = 0, high_ = 0;
+    bool rows_ = false;
+};
+
+
 class InspectorDisclosureButton final : public nanogui::Button {
 public:
     InspectorDisclosureButton(Widget* parent, const std::string& caption) : Button(parent, caption) {
         set_flags(Button::ToggleButton);
-        set_fixed_height(22);
+        set_fixed_height(29);
     }
+    void setPicker() { picker_ = true; }
     void draw(NVGcontext* ctx) override {
         const float x = m_pos.x(), y = m_pos.y(), h = m_size.y();
         nvgSave(ctx);
-        const auto glyph = nanogui::utf8(m_pushed ? FA_CARET_DOWN : FA_CARET_RIGHT);
-        const Color ink = m_mouse_focus ? hdrspaceInk(230) : hdrspaceMutedInk(210);
-        nvgFontFace(ctx, "icons");
-        nvgFontSize(ctx, 11.0f);
+        const float w = m_size.x();
+        const Color ink = (m_mouse_focus || m_pushed) ? hdrspaceInk(250) : hdrspaceInk(203);
+        if (m_mouse_focus || picker_) {
+            nvgBeginPath(ctx);
+            nvgRect(ctx, x, y, w, h);
+            nvgFillColor(ctx, Color(255,255,255, m_mouse_focus ? 17 : 9));
+            nvgFill(ctx);
+        }
+        nvgBeginPath(ctx);
+        nvgRect(ctx,x,y+h-1,w,1);
+        nvgFillColor(ctx,m_pushed ? hdrspaceAccent(105) : Color(255,255,255,15));
+        nvgFill(ctx);
+        nvgBeginPath(ctx);
+        const float cx = x+w-11, cy = y+h/2;
+        nvgMoveTo(ctx, cx-(m_pushed ? 4 : 2), cy-(m_pushed ? 2 : 4));
+        nvgLineTo(ctx, cx+(m_pushed ? 0 : 2), cy+(m_pushed ? 2 : 0));
+        nvgLineTo(ctx, cx+(m_pushed ? 4 : -2), cy+(m_pushed ? -2 : 4));
+        nvgStrokeWidth(ctx, 1.2f);
+        nvgStrokeColor(ctx, m_pushed ? hdrspaceAccent() : hdrspaceMutedInk(210));
+        nvgStroke(ctx);
+        nvgFontFace(ctx, (m_pushed || picker_) ? "sans-bold" : "sans");
+        nvgFontSize(ctx, 12);
         nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
         nvgFillColor(ctx, ink);
-        nvgText(ctx, x + 1.0f, y + h * 0.5f, glyph.data(), nullptr);
-        nvgFontFace(ctx, "sans");
-        nvgFontSize(ctx, 12.0f);
+        nvgIntersectScissor(ctx, x, y, std::max(1.f,w-22), h);
         const auto text = caption();
-        nvgText(ctx, x + 13.0f, y + h * 0.5f, text.data(), text.data() + text.size());
+        nvgText(ctx, x + (picker_ ? 9 : 1), cy, text.data(), text.data()+text.size());
         nvgRestore(ctx);
     }
+private:
+    bool picker_ = false;
 };
 
 class InspectorCheckBox final : public nanogui::CheckBox {
@@ -1973,26 +2214,48 @@ public:
     }
 };
 
+class MetricValue final : public nanogui::Label {
+public:
+    using Label::Label;
+    void draw(NVGcontext* ctx) override {
+        nvgSave(ctx);
+        nvgFontFace(ctx, font() == "sans-bold" ? "sans-bold" : "sans");
+        nvgFontSize(ctx, font_size());
+        nvgTextAlign(ctx, NVG_ALIGN_RIGHT | NVG_ALIGN_MIDDLE);
+        nvgFillColor(ctx, hdrspaceInk(font() == "sans-bold" ? 255 : 224));
+        const auto text = caption();
+        nvgText(ctx, m_pos.x() + m_size.x() - 3, m_pos.y() + m_size.y() / 2.f, text.data(), text.data() + text.size());
+        nvgRestore(ctx);
+    }
+};
+
 class InspectorTableRow final : public nanogui::Button {
 public:
     InspectorTableRow(Widget* parent, Color dot, std::vector<std::string> cells, std::string wideCaption = {})
         : Button(parent, ""), dot_(dot), cells_(std::move(cells)), wide_(std::move(wideCaption)) {
         set_flags(0);
-        set_fixed_height(22);
+        set_fixed_height(26);
     }
+    void setContribution(float fraction) { contribution_ = std::clamp(fraction,0.f,1.f); }
     void draw(NVGcontext* ctx) override {
         const float x = m_pos.x(), y = m_pos.y(), w = m_size.x(), h = m_size.y();
         nvgSave(ctx);
         nvgBeginPath(ctx);
         nvgRoundedRect(ctx, x, y, w, h, 3.0f);
         if (m_pushed) {
-            nvgFillColor(ctx, Color(dot_.r(), dot_.g(), dot_.b(), 0.24f));
+            nvgFillColor(ctx, hdrspaceAccent(25));
         } else {
-            nvgFillColor(ctx, Color(255, 255, 255, m_mouse_focus ? 14 : 7));
+            nvgFillColor(ctx, Color(255, 255, 255, m_mouse_focus ? 14 : 0));
         }
         nvgFill(ctx);
+        if (contribution_ > 0) {
+            nvgBeginPath(ctx);
+            nvgRect(ctx,x+16,y+h-2,(w-22)*contribution_,1.5f);
+            nvgFillColor(ctx,m_pushed ? hdrspaceAccent(208) : hdrspaceMutedInk(148));
+            nvgFill(ctx);
+        }
         if (m_pushed) {
-            nvgStrokeColor(ctx, Color(dot_.r(), dot_.g(), dot_.b(), 0.8f));
+            nvgStrokeColor(ctx, hdrspaceAccent(32));
             nvgStrokeWidth(ctx, 1.0f);
             nvgStroke(ctx);
         }
@@ -2000,9 +2263,9 @@ public:
         nvgCircle(ctx, x + 8.0f, y + h * 0.5f, 3.0f);
         nvgFillColor(ctx, dot_);
         nvgFill(ctx);
-        nvgFontFace(ctx, "sans");
+        nvgFontFace(ctx, m_pushed ? "sans-bold" : "sans");
         nvgFontSize(ctx, 12.0f);
-        nvgFillColor(ctx, hdrspaceInk(m_pushed ? 255 : 225));
+        nvgFillColor(ctx, m_pushed ? hdrspaceAccent() : hdrspaceInk(238));
         if (!wide_.empty() || cells_.empty()) {
             nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
             nvgScissor(ctx, x + 16.0f, y, std::max(0.0f, w - 20.0f), h);
@@ -2012,18 +2275,23 @@ public:
             nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
             nvgText(ctx, x + 16.0f, y + h * 0.5f, cells_[0].c_str(), nullptr);
             const size_t columns = cells_.size() - 1;
-            const float firstColumn = 46.0f;
+            const float firstColumn = 50.0f;
             const float columnWidth = columns > 0 ? (w - firstColumn - 6.0f) / static_cast<float>(columns) : 0.0f;
             nvgTextAlign(ctx, NVG_ALIGN_RIGHT | NVG_ALIGN_MIDDLE);
             for (size_t i = 0; i < columns; ++i) {
                 const float right = x + firstColumn + columnWidth * static_cast<float>(i + 1);
-                nvgText(ctx, right, y + h * 0.5f, cells_[i + 1].c_str(), nullptr);
+                const auto& text = cells_[i + 1];
+                nvgFontSize(ctx, 12.f);
+                const float span = nvgTextBounds(ctx, 0, 0, text.c_str(), nullptr, nullptr);
+                if (span > columnWidth - 3) nvgFontSize(ctx, 12.f * (columnWidth - 3) / span);
+                nvgText(ctx, right, y + h * 0.5f, text.c_str(), nullptr);
             }
         }
         nvgRestore(ctx);
     }
 
 private:
+    float contribution_ = 0;
     Color dot_;
     std::vector<std::string> cells_;
     std::string wide_;
@@ -2039,12 +2307,12 @@ public:
         const float x = m_pos.x(), y = m_pos.y(), w = m_size.x(), h = m_size.y();
         nvgSave(ctx);
         nvgFontFace(ctx, "sans");
-        nvgFontSize(ctx, 11.0f);
+        nvgFontSize(ctx, 12.0f);
         nvgFillColor(ctx, hdrspaceMutedInk(190));
         nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
         nvgText(ctx, x + 16.0f, y + h * 0.5f, cells_[0].c_str(), nullptr);
         const size_t columns = cells_.size() - 1;
-        const float firstColumn = 46.0f;
+        const float firstColumn = 50.0f;
         const float columnWidth = columns > 0 ? (w - firstColumn - 6.0f) / static_cast<float>(columns) : 0.0f;
         nvgTextAlign(ctx, NVG_ALIGN_RIGHT | NVG_ALIGN_MIDDLE);
         for (size_t i = 0; i < columns; ++i) {
@@ -2070,7 +2338,7 @@ public:
         h += static_cast<int>(parsed.rows.size()) * 24;
         if (!parsed.notes.empty()) {
             nvgFontFace(ctx, "sans");
-            nvgFontSize(ctx, 12.0f);
+            nvgFontSize(ctx, 11.0f);
             float bounds[4];
             const float w = static_cast<float>(m_fixed_size.x() > 0 ? m_fixed_size.x() : 240);
             nvgTextBoxBounds(ctx, 0, 0, w, parsed.notes.c_str(), nullptr, bounds);
@@ -2089,7 +2357,7 @@ public:
             for (size_t i = 0; i < parsed.headline.size(); ++i) {
                 const float cx = x + colW * static_cast<float>(i);
                 nvgFontFace(ctx, "sans-bold");
-                nvgFontSize(ctx, 20.0f);
+                nvgFontSize(ctx, 15.0f);
                 nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
                 nvgFillColor(ctx, hdrspaceInk(245));
                 nvgText(ctx, cx, y + 2.0f, parsed.headline[i].second.c_str(), nullptr);
@@ -2102,7 +2370,7 @@ public:
         }
         for (const auto& [key, value] : parsed.rows) {
             nvgFontFace(ctx, "sans");
-            nvgFontSize(ctx, 13.0f);
+            nvgFontSize(ctx, 12.0f);
             nvgFillColor(ctx, hdrspaceMutedInk(200));
             nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
             const float keyWidth = nvgText(ctx, x, y + 12.0f, key.c_str(), nullptr) - x;
@@ -2120,7 +2388,7 @@ public:
         }
         if (!parsed.notes.empty()) {
             nvgFontFace(ctx, "sans");
-            nvgFontSize(ctx, 12.0f);
+            nvgFontSize(ctx, 11.0f);
             nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
             nvgFillColor(ctx, notesMuted_ ? hdrspaceMutedInk(190) : Color(240, 140, 128, 255));
             nvgTextBox(ctx, x, y + 8.0f, w, parsed.notes.c_str(), nullptr);
@@ -2210,7 +2478,7 @@ public:
         const float x = m_pos.x(), y = m_pos.y(), w = m_size.x();
         nvgSave(ctx);
         nvgFontFace(ctx, "sans");
-        nvgFontSize(ctx, 13.0f);
+        nvgFontSize(ctx, 12.0f);
         nvgFillColor(ctx, hdrspaceMutedInk(200));
         nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
         const float keyEnd = nvgText(ctx, x, y + 12.0f, key_.c_str(), nullptr);
@@ -2357,7 +2625,7 @@ public:
     void setSubtitle(std::string subtitle) { subtitle_ = std::move(subtitle); }
     nanogui::Vector2i preferred_size_impl(NVGcontext* ctx) const override {
         nvgFontFace(ctx, "sans-bold");
-        nvgFontSize(ctx, 15.0f);
+        nvgFontSize(ctx, 14.0f);
         float tw = nvgTextBounds(ctx, 0, 0, title_.c_str(), nullptr, nullptr);
         nvgFontFace(ctx, "sans");
         nvgFontSize(ctx, 11.0f);
@@ -2369,7 +2637,7 @@ public:
         nvgSave(ctx);
         nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
         nvgFontFace(ctx, "sans-bold");
-        nvgFontSize(ctx, 15.0f);
+        nvgFontSize(ctx, 14.0f);
         nvgFillColor(ctx, hdrspaceInk(245));
         nvgText(ctx, x, y + 1.0f, title_.c_str(), nullptr);
         if (!subtitle_.empty()) {
@@ -2399,7 +2667,7 @@ public:
                 const float cx = x + 18.0f + colW * static_cast<float>(i);
                 nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
                 nvgFontFace(ctx, "sans-bold");
-                nvgFontSize(ctx, 20.0f);
+                nvgFontSize(ctx, 15.0f);
                 nvgFillColor(ctx, hdrspaceInk(245));
                 nvgText(ctx, cx, y + 11.0f, metrics_[i].second.c_str(), nullptr);
                 nvgFontFace(ctx, "sans");
@@ -2860,6 +3128,27 @@ private:
 class GraphPreviewPanelWindow final : public DesktopPanelWindow {
 public:
     using DesktopPanelWindow::DesktopPanelWindow;
+
+    void draw(NVGcontext* ctx) override {
+        nvgSave(ctx);
+        if (parent()) {
+            // NanoGUI clips child drawing to the panel. Shade the rest of the workspace too.
+            nvgResetScissor(ctx);
+            nvgBeginPath(ctx);
+            nvgRect(ctx, 0, 0, parent()->width(), parent()->height());
+            nvgFillColor(ctx, Color(4, 6, 8, 182));
+            nvgFill(ctx);
+        }
+        nvgRestore(ctx);
+        DesktopPanelWindow::draw(ctx);
+        nvgSave(ctx);
+        nvgBeginPath(ctx);
+        nvgRect(ctx, m_pos.x()+.5f,m_pos.y()+.5f,width()-1,height()-1);
+        nvgStrokeWidth(ctx, 1);
+        nvgStrokeColor(ctx, Color(186,195,205,70));
+        nvgStroke(ctx);
+        nvgRestore(ctx);
+    }
 
     void setPrimaryGraphHost(GraphPreviewInteractiveHost* host, tev::ProfileGraph* graph) {
         primaryHost_ = host;
@@ -3617,7 +3906,7 @@ public:
                 nvgFontSize(ctx, 12.0f);
                 nvgFillColor(ctx, hdrspaceMutedInk(170));
                 nvgTextAlign(ctx, NVG_ALIGN_CENTER | NVG_ALIGN_TOP);
-                nvgText(ctx, x + w * 0.5f, y + h * 0.5f + 3.0f, "Choose a room (.rad) and a view (.vf) in the inspector", nullptr);
+
             } else {
                 nvgFontFace(ctx, "sans");
                 nvgFontSize(ctx, 12.0f);
@@ -5308,7 +5597,7 @@ public:
         nvgSave(ctx);
         nvgBeginPath(ctx);
         nvgRoundedRect(ctx, content.x, content.y, content.w, content.h, 4.0f);
-        nvgFillColor(ctx, Color(29, 31, 33, 255));
+        nvgFillColor(ctx, Color(28, 29, 31, 255));
         nvgFill(ctx);
         nvgBeginPath(ctx);
         nvgRoundedRect(ctx, content.x + 0.5f, content.y + 0.5f, content.w - 1.0f, content.h - 1.0f, 4.0f);
@@ -6011,7 +6300,7 @@ public:
         std::string yAxisLabelOverride;
         bool yLogScale = false;
         bool transparentBackground = false;
-        nanogui::Color backgroundColor = nanogui::Color(19, 23, 31, 238);
+        nanogui::Color backgroundColor = nanogui::Color(26, 28, 30, 255);
         std::map<std::string, nanogui::Color> seriesColors;
     };
 
@@ -6095,7 +6384,7 @@ private:
     static constexpr int kGlareBandSelection = -2;
     static constexpr int kGlareZone1Selection = -3;
     static constexpr int kGlareZone2Selection = -4;
-    static constexpr int kInspectorContentWidth = 280;
+    static constexpr int kInspectorContentWidth = 344;
     static constexpr int kInspectorFieldGap = 8;
     static constexpr int kInspectorHalfWidth = (kInspectorContentWidth - kInspectorFieldGap) / 2;
     static constexpr int kInspectorFieldWidth = kInspectorHalfWidth - 4;
@@ -6561,6 +6850,17 @@ private:
             runOnUiThreadSync([this, &options]() {
                 if (viewer_->glfw_window()) {
                     glfwRestoreWindow(viewer_->glfw_window());
+                    if (std::getenv("HDRSPACE_GUI_TEST_PASSIVE")) {
+                        // Ignore physical input throughout the scripted run, including Space (playback).
+                        glfwSetKeyCallback(viewer_->glfw_window(), nullptr);
+                        glfwSetCharCallback(viewer_->glfw_window(), nullptr);
+                        glfwSetScrollCallback(viewer_->glfw_window(), nullptr);
+                        glfwSetCursorPosCallback(viewer_->glfw_window(), nullptr);
+                        viewer_->setPlayingBack(false);
+                        glfwSetMouseButtonCallback(viewer_->glfw_window(), nullptr);
+                        const auto sz = options.windowSize;
+                        glfwSetWindowSizeLimits(viewer_->glfw_window(), sz.x(), sz.y(), sz.x(), sz.y());
+                    }
                     glfwSetWindowSize(viewer_->glfw_window(), options.windowSize.x(), options.windowSize.y());
                 }
                 viewer_->set_visible(true);
@@ -6571,6 +6871,9 @@ private:
                 waitForUiCondition([this]() { return viewer_->currentImage() != nullptr; }, 30s);
             }
             std::this_thread::sleep_for(1500ms);
+            runOnUiThreadSync([this] {
+                if (viewer_->currentImage()) workspaceFit_->callback()();
+            });
 
             auto slug = [](const std::string& text) {
                 std::string out;
@@ -6596,7 +6899,26 @@ private:
             });
             for (size_t i = 0; i < names.size(); ++i) {
                 steps.push_back({slug(names[i]), [this, i]() { activateRailItem(i); }});
-                if (names[i] == "Viewer") {
+                if (names[i] == "Tonemapping") {
+                    if (std::getenv("HDRSPACE_GUI_TEST_FOCUS")) {
+                        steps.push_back({"operator-picker", [this, i] {
+                            activateRailItem(i);
+                            operatorPicker_->set_pushed(true);
+                            operatorPicker_->change_callback()(true);
+                            for (auto& [key, tile] : toneMappingTiles_) requireGuiTest(tile->visible_recursive(), "Operator hidden");
+                        }});
+                        steps.push_back({"operator-advanced", [this] {
+                            closeSelector(operatorPicker_);
+                            toneMappingAdvancedButton_->set_pushed(true);
+                            toneMappingAdvancedButton_->change_callback()(true);
+                            requireGuiTest(toneMappingAdvancedBody_->visible_recursive(), "Parameters hidden");
+                        }});
+                        steps.push_back({"operator-close", [this] {
+                            toneMappingAdvancedButton_->set_pushed(false);
+                            toneMappingAdvancedButton_->change_callback()(false);
+                        }});
+                    }
+                } else if (names[i] == "Viewer") {
                     steps.push_back({"viewer-lower", [this, i]() {
                         activateRailItem(i);
                         viewer_->scrollSidebarTo(1.0f);
@@ -6605,6 +6927,14 @@ private:
                     steps.push_back({"calibrate-shutter", [this]() { setActiveSection(LeftSection::Shutter); refreshHdrspaceNavigation(); }});
                     steps.push_back({"calibrate-aperture", [this]() { setActiveSection(LeftSection::Aperture); refreshHdrspaceNavigation(); }});
                 } else if (names[i] == "Perceptual maps") {
+                    if (std::getenv("HDRSPACE_GUI_TEST_FOCUS")) {
+                        steps.push_back({"map-picker", [this] {
+                            mapPicker_->set_pushed(true);
+                            mapPicker_->change_callback()(true);
+                            for (auto* tile : perceptualTiles_) requireGuiTest(tile->visible_recursive(), "Map hidden");
+                        }});
+                        steps.push_back({"map-close", [this] { closeSelector(mapPicker_); }});
+                    }
                     steps.push_back({"perceptual-map", [this]() { computePerceptualMap(); }, [this]() {
                         std::lock_guard<std::mutex> lock{perceptualTask_.mutex};
                         return !perceptualTask_.active && perceptualStats_.has_value();
@@ -6647,6 +6977,8 @@ private:
                     }});
                 }
             }
+            // Finish the source tests before a visibility result replaces the current image.
+            addGuiTestRunSteps(steps, names, options, results);
             if (const char* pairText = std::getenv("HDRSPACE_GUI_TEST_VIEW_VISIBILITY")) {
                 std::vector<std::string> parts;
                 std::stringstream pairStream{std::string(pairText)};
@@ -6669,7 +7001,88 @@ private:
                     }, [this, &results, &options]() { recordViewVisibility(results, options.outputDir); }});
                 }
             }
-            addGuiTestRunSteps(steps, names, options, results);
+            if (std::getenv("HDRSPACE_GUI_TEST_LAYOUT")) {
+                auto tool = [&names](const std::string& name) {
+                    const auto it = std::find(names.begin(), names.end(), name);
+                    requireGuiTest(it != names.end(), "Missing tool: " + name);
+                    return static_cast<size_t>(it - names.begin());
+                };
+                steps.push_back({"expert", [this, i = tool("Merge HDR")] {
+                    activateRailItem(i);
+                    setMergeExpertMode(true);
+                    requireGuiTest(mergeExpertMode_, "Expert controls inaccessible");
+                }});
+                steps.push_back({"graph-preview", [this, i = tool("Statistics")] {
+                    setMergeExpertMode(false);
+                    activateRailItem(i);
+                    runImageStatistics();
+                    requireGuiTest(imageStatsResult_ && imageStatsResult_->ok && !imageStatsResult_->graphs.empty(),
+                                   "No graph data after opening Statistics");
+                    openGraphPreviewWindow(GraphPreviewSource::ImageStatistics);
+                    requireGuiTest(graphPreviewWindow_ && graphPreviewWindow_->visible(), "Graph preview failed");
+                    requireGuiTest(graphPreviewGraphA_->visible_recursive(), "Primary graph unavailable");
+                }});
+                if (std::getenv("HDRSPACE_GUI_TEST_FOCUS")) {
+                    steps.push_back({"graph-format", [this] {
+                        requireGuiTest(graphPreviewWindow_->position().y()+graphPreviewWindow_->height() <= viewer_->height(), "Graph window exceeds canvas");
+                        graphFormatButton_->set_pushed(true);
+                        graphFormatButton_->change_callback()(true);
+                    }});
+                    steps.push_back({"graph-clean", [this] {
+                        requireGuiTest(graphPreviewControlsScroll_->visible_recursive(), "Graph tools unavailable");
+                        graphFormatButton_->set_pushed(false);
+                        graphFormatButton_->change_callback()(false);
+                    }});
+                }
+                steps.push_back({"human-vision", [this, i = tool("Blur")] {
+                    graphPreviewWindow_->set_visible(false);
+                    activateRailItem(i);
+                    blurModeCombo_->set_selected_index(1);
+                    if (blurModeCombo_->callback()) blurModeCombo_->callback()(1);
+                }});
+                steps.push_back({"ai-pick", [this, i = tool("AI Segmentation")] {
+                    blurModeCombo_->set_selected_index(0);
+                    if (blurModeCombo_->callback()) blurModeCombo_->callback()(0);
+                    activateRailItem(i);
+                    glareAiPickPositiveButton_->change_callback()(true);
+                }});
+                steps.push_back({"filmstrip", [this, i = tool("Viewer")] {
+                    glareAiPickPositiveButton_->change_callback()(false);
+                    activateRailItem(i);
+                    filmstripOverride_ = true;
+                }});
+                steps.push_back({"focus", [this] {
+                    filmstripOverride_.reset();
+                    toggleFocusMode();
+                    requireGuiTest(focusMode_, "Focus failed");
+                }});
+                steps.push_back({"tools-collapsed", [this] {
+                    toggleFocusMode();
+                    if (!compactTools()) toggleToolRail();
+                    requireGuiTest(compactTools() && !focusMode_, "Tool toggle failed");
+                }});
+                steps.push_back({"tools-restored", [this] { toggleToolRail(); }});
+            }
+            if (const char* scene = std::getenv("HDRSPACE_GUI_TEST_SCENE")) {
+                const auto i = static_cast<size_t>(std::find(names.begin(), names.end(), "Create View") - names.begin());
+                steps.push_back({"room", [this, i, dir = fs::path(scene)] {
+                    activateRailItem(i);
+                    createViewCanvasTab_ = 0;
+                    createViewRoomBox_->set_value((dir / "room.rad").string());
+                    createViewViewBox_->set_value((dir / "view.vf").string());
+                    createViewEnvironmentBox_->set_value((dir / "environment.hdr").string());
+                    refreshCreateViewAnalysis();
+                    requireGuiTest(createViewRoomInfo_.hasBounds && createViewViewInfo_.valid &&
+                                   createViewEnvironmentInfo_.valid, "Invalid room, view or environment");
+                }});
+                steps.push_back({"room-plan", [this] { workspaceCreateViewButtons_[1]->callback()(); }});
+                steps.push_back({"room-preview", [this] { startCreateViewQuickPreview(); }, [this] {
+                    std::lock_guard<std::mutex> lock{createViewQuickPreviewState_.mutex};
+                    return !createViewQuickPreviewState_.active && createViewCanvasRenderPreview_ &&
+                           createViewCanvasRenderPreview_->hasPreviewImage();
+                }});
+            }
+
             steps.push_back({"settings", [this]() {
                 if (workspaceSettings_ && workspaceSettings_->callback()) {
                     workspaceSettings_->callback()();
@@ -6677,9 +7090,161 @@ private:
             }});
             steps.push_back({"help", [this]() { viewer_->toggleHelpWindow(); }});
 
+            if (std::getenv("HDRSPACE_GUI_TEST_MAP")) {
+                steps.clear();
+                for (size_t i=0;i<names.size();++i) {
+                    steps.push_back({"map-"+slug(names[i]), [this,i] {
+                        activateRailItem(i);
+                        if (!i) viewer_->toggleHelpWindow();
+                        requireGuiTest(workflow_ && workflow_->visible() &&
+                            currentWorkflow().tool==hdrspaceRail_[i].name,"Workflow did not follow rail");
+                    }});
+                }
+                addWorkflowTestSteps(steps);
+            }
+            if (std::getenv("HDRSPACE_GUI_TEST_OPERATORS")) {
+                steps.clear();
+                const auto item = std::find(names.begin(), names.end(), "Tonemapping");
+                requireGuiTest(item != names.end(), "Missing Tonemapping");
+                const auto source = callOnUiThreadSync([this] { return currentToneMappingPfsInputPath(); });
+                requireGuiTest(!source.empty(), "Missing source");
+                steps.push_back({"original", [this, i = size_t(item - names.begin())] { activateRailItem(i); }});
+                auto press = [this](Button* target) {
+                    requireGuiTest(target && target->visible_recursive() && target->enabled(), "Operator unreachable");
+                    const auto p = target->absolute_position() + target->size()/2;
+                    viewer_->mouse_button_event(p, GLFW_MOUSE_BUTTON_LEFT, true, 0);
+                    viewer_->mouse_button_event(p, GLFW_MOUSE_BUTTON_LEFT, false, 0);
+                };
+                const auto tiles = callOnUiThreadSync([this] { return toneMappingTiles_; });
+                for (size_t i = 1; i <= tiles.size(); ++i) {
+                    const auto [provider, tile] = tiles.at(i%tiles.size());
+                    const auto key = slug(std::string(tile->caption()));
+                    steps.push_back({"picker-" + key, [this, press] { press(operatorPicker_); }});
+                    steps.push_back({"operator-" + key, [this, provider, tile, press] {
+                        press(tile);
+                        requireGuiTest(selectedToneMappingProvider() == provider && !operatorPicker_->pushed(), "Operator selection failed");
+                    }, [this, source, provider] {
+                        if (toneMappingPfsRunActive() || !viewer_->currentImage()) return false;
+                        const auto path = viewer_->currentImage()->path();
+                        if (provider == native::EPfsToneMappingProvider::NativeInteractive)
+                            return fs::equivalent(source, path) && toneMappingResult_ && toneMappingResult_->ok;
+                        const auto& spec = native::pfsToneMappingProviderSpec(provider);
+                        requireGuiTest(toneMappingPfsOutputPath_.stem().string().starts_with(source.stem().string()+"-"+spec.slug+"-"),
+                                       "Wrong preview for selected operator");
+                        return fs::equivalent(path, toneMappingPfsOutputPath_);
+                    }, [this, key, source, &results] {
+                        requireGuiTest(fs::equivalent(source,currentToneMappingPfsInputPath()), "Tone preview used a different HDR");
+                        results << key << "  " << viewer_->currentImage()->path().filename().string() << "  " << viewer_->exposure() << " EV\n";
+                    }});
+                }
+            }
+
+
+            if (std::getenv("HDRSPACE_GUI_TEST_SCALE_UI")) {
+                steps.resize(1);
+                auto locate = [this](std::string name) {
+                    Button* found = nullptr;
+                    std::function<void(Widget*)> find = [&](Widget* node) {
+                        if (!node->visible()) return;
+                        if (auto b = dynamic_cast<Button*>(node); b && b->caption() == name) found = b;
+                        for (auto child : node->children()) find(child);
+                    };
+                    find(viewer_);
+                    requireGuiTest(found != nullptr, "Missing control " + name);
+                    return found;
+                };
+                auto press = [this](Widget* widget) {
+                    const auto p = widget->absolute_position()+widget->size()/2;
+                    viewer_->mouse_button_event(p, GLFW_MOUSE_BUTTON_LEFT, true, 0);
+                    viewer_->mouse_button_event(p, GLFW_MOUSE_BUTTON_LEFT, false, 0);
+                };
+                auto click = [=](std::string name) { press(locate(name)); };
+                auto type = [this, locate, press](int index, std::string text) {
+                    auto* panel = locate("Linear")->parent()->parent();
+                    std::vector<TextBox*> fields;
+                    for (auto* line : panel->children()) for (auto* cell : line->children())
+                        if (auto* box = dynamic_cast<TextBox*>(cell)) fields.push_back(box);
+                    auto* field = fields.at(index);
+                    press(field);
+                    requireGuiTest(field->focused(), "Range field unreachable");
+                    field->select_all();
+                    for (char c : text) field->keyboard_character_event(c);
+                    field->keyboard_event(GLFW_KEY_ENTER,0,GLFW_PRESS,0);
+                };
+                steps.push_back({"false", [=,this] {
+                    click("False");
+                    requireGuiTest(viewer_->tonemap()==tev::ETonemap::FalseColor, "False failed");
+                }});
+                steps.push_back({"legend", [click] { click("Legend"); }});
+                steps.push_back({"limits", [=,this] {
+                    type(0,"0.1");
+                    type(2,"1000");
+                    requireGuiTest(viewer_->imageCanvas()->falseColorRange()==Vector2f{.1f,1000.f}, "Limits rejected");
+                }});
+                steps.push_back({"pivot", [=,this] {
+                    type(1,"1");
+                    requireGuiTest(std::abs(viewer_->imageCanvas()->falseColorPivot()-.25f)<1e-5f, "Log midpoint");
+                }});
+                steps.push_back({"invalid", [=,this] {
+                    type(0,"0");
+                    requireGuiTest(viewer_->imageCanvas()->falseColorRange().x()==.1f, "Invalid log range accepted");
+                }});
+                steps.push_back({"auto", [=,this] {
+                    click("Mid · Reset");
+                    requireGuiTest(viewer_->imageCanvas()->falseColorPivot()==0.f, "Reset failed");
+                }});
+                steps.push_back({"linear", [=,this] {
+                    click("Linear");
+                    type(0,"0");
+                    requireGuiTest(viewer_->imageCanvas()->falseColorScaleMode()==tev::EFalseColorScaleMode::Linear,"Linear failed");
+                }});
+                steps.push_back({"linear-mid", [=,this] {
+                    type(1,"25");
+                    requireGuiTest(std::abs(viewer_->imageCanvas()->falseColorPivot()-.025f)<1e-6f,"Linear midpoint");
+                }});
+                steps.push_back({"log", [=,this] {
+                    click("Log");
+                    requireGuiTest(viewer_->imageCanvas()->falseColorRange().x()>0.f,"Log zero");
+                }});
+                steps.push_back({"palette", [click] { click("Turbo"); }});
+                steps.push_back({"viridis", [click] { click("Viridis"); }});
+                steps.push_back({"ticks", [click] { click("5 labels"); }});
+                steps.push_back({"ten", [click] { click("10 labels"); }});
+                steps.push_back({"three", [click] { click("10 labels"); }});
+                steps.push_back({"sparse", [click] { click("3 labels"); }});
+                steps.push_back({"manual-menu", [click] { click("3 labels"); }});
+                steps.push_back({"manual", [click] { click("Manual"); }});
+                steps.push_back({"custom", [=,this] {
+                    type(3,"0.01, 1, 25, 100, 1000");
+                    requireGuiTest(viewer_->imageCanvas()->falseColorMap()==tev::EFalseColorMap::Viridis,"Palette failed");
+                }});
+                steps.push_back({"collapsed", [=,this] {
+                    click("Legend");
+                    requireGuiTest(viewer_->tonemap()==tev::ETonemap::FalseColor && !locate("Legend")->pushed(),"Legend collapse");
+                }});
+                steps.push_back({"srgb", [=,this] {
+                    click("sRGB");
+                    requireGuiTest(viewer_->tonemap()==tev::ETonemap::SRGB,"sRGB failed");
+                }});
+                steps.push_back({"direct", [=,this] {
+                    click("Legend");
+                    requireGuiTest(viewer_->tonemap()==tev::ETonemap::FalseColor && locate("Legend")->pushed(),"Direct legend");
+                }});
+                steps.push_back({"gamma", [=,this] {
+                    click("Gamma");
+                    requireGuiTest(viewer_->tonemap()==tev::ETonemap::Gamma,"Gamma failed");
+                }});
+            }
+
+
             for (size_t s = 0; s < steps.size(); ++s) {
                 const std::string file = std::format("{:02}-{}.png", s + 1, steps[s].name);
                 runOnUiThreadSync([this, &steps, s]() {
+                    if (std::getenv("HDRSPACE_GUI_TEST_MAP_OPEN")) {
+                        if (s==0) viewer_->toggleHelpWindow();
+                        if (steps[s].name=="split-compare") workflow_->setCompact(true);
+                        if (steps[s].name=="split-original") workflow_->setCompact(false);
+                    }
                     steps[s].action();
                     viewer_->cursor_pos_callback_event(-1000.0, -1000.0);
                     relayoutDesktopPanelsPreserveViewerUi();
@@ -6908,6 +7473,26 @@ private:
             };
             steps.push_back({"glare-brightest", [checkSource] { checkSource(false); }});
             steps.push_back({"glare-most-lux", [checkSource] { checkSource(true); }});
+            if (std::getenv("HDRSPACE_GUI_TEST_FOCUS")) {
+                steps.push_back({"profile-guide", [this] {
+                    requireGuiTest(sourceStrips_[0]->visible_recursive(), "Source profile hidden");
+                    auto* strip = sourceStrips_[0];
+                    strip->mouse_motion_event(strip->position()+Vector2i{120,30}, Vector2i{0,0},0,0);
+                }});
+                steps.push_back({"next-sources", [this] {
+                    sourceStrips_[0]->clearHover();
+                    if (glareOrder_.size() > kSourcesPerPage) {
+                        glareNext_->callback()();
+                        requireGuiTest(glarePage_ == 1 && glareSourceButtons_[glareOrder_[kSourcesPerPage]]->visible_recursive(), "Paging failed");
+                        glareSourceButtons_[glareOrder_[kSourcesPerPage]]->callback()();
+                        requireGuiTest(glareSelectedSource_ == int(glareOrder_[kSourcesPerPage]), "Source ID changed");
+                    }
+                }});
+                steps.push_back({"first-sources", [this] {
+                    if (glarePage_) glarePrev_->callback()();
+                    requireGuiTest(!glarePage_ && !glarePrev_->enabled(), "First page failed");
+                }});
+            }
             steps.push_back({"glare-return", [this] {
                 if (glareAllSourcesButton_) glareAllSourcesButton_->callback()();
                 glareLuminanceButton_->callback()();
@@ -6918,6 +7503,13 @@ private:
             activateRailItem(i);
             runImageStatistics();
         }, {}, [this, &out, dir]() { recordImageStatistics(out, dir); }});
+        if (std::getenv("HDRSPACE_GUI_TEST_FOCUS")) {
+            steps.push_back({"stats-guide", [this] {
+                requireGuiTest(statsStrips_[0]->visible_recursive(), "Statistics strip missing");
+                auto* strip = statsStrips_[0];
+                strip->mouse_motion_event(strip->position()+Vector2i{106,30}, Vector2i{0,0},0,0);
+            }});
+        }
         steps.push_back({"blur-run", [this, i = rail("Blur"), dir]() {
             activateRailItem(i);
             blurMmPerPixelBox_->set_value("0.598");
@@ -6929,7 +7521,9 @@ private:
             std::lock_guard<std::mutex> lock{blurOperationState_.mutex};
             return !blurOperationState_.active;
         }, [this, &out, dir]() { recordBlur(out, dir); }});
-        steps.push_back({"tonemapping-gaze", [this, i = rail("Tonemapping")]() {
+        steps.push_back({"tonemapping-gaze", [this, dir, i = rail("Tonemapping")]() {
+            requireGuiTest(!viewer_->playingBack() && viewer_->currentImage() &&
+                           fs::equivalent(viewer_->currentImage()->path(), dir / "blur.hdr"), "Wrong source for gaze test");
             activateRailItem(i);
             selectToneMappingOperator(native::EPfsToneMappingProvider::NativeInteractive);
             computeToneMappingLuminanceDistribution();
@@ -7014,6 +7608,7 @@ private:
                 outputFormatCombo_->set_selected_index(0);
                 syncMergeColorspaceChoicesToFormat();
                 if (inputSummaryLabel_) {
+                    inputSummaryLabel_->set_visible(!inputFiles_.empty());
                     inputSummaryLabel_->set_caption(summarizeSelectedFiles(inputFiles_));
                 }
 
@@ -7182,7 +7777,7 @@ private:
     Widget* createPanelHeader(Widget* toolbar, std::string_view sectionTitle) {
         auto* titlePanel = new Widget(toolbar);
         titlePanel->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 2, 0});
-        auto* title = new Label(titlePanel, std::string(sectionTitle), "sans-bold", 18);
+        auto* title = new Label(titlePanel, std::string(sectionTitle), "sans-bold", 15);
         title->set_color(hdrspaceInk());
         if (sectionTitle == "Merge HDR") mergePanelHeader_ = title;
         if (sectionTitle == "AI Segmentation") aiSegPanelHeader_ = title;
@@ -7197,7 +7792,7 @@ private:
         button->set_text_color(Color(24, 25, 27, 255));
         button->set_padding(compact ? Vector2i{12, 6} : Vector2i{14, 8});
         button->set_icon_position(Button::IconPosition::LeftCentered);
-        button->set_font_size(compact ? 13 : 14);
+        button->set_font_size(12);
         button->set_fixed_height(compact ? kInspectorRowHeight : 34);
     }
 
@@ -7209,7 +7804,7 @@ private:
         button->set_text_color(hdrspaceInk(240));
         button->set_padding(compact ? Vector2i{11, 6} : Vector2i{13, 8});
         button->set_icon_position(Button::IconPosition::LeftCentered);
-        button->set_font_size(compact ? 13 : 14);
+        button->set_font_size(12);
         button->set_fixed_height(compact ? kInspectorRowHeight : 34);
     }
 
@@ -7221,7 +7816,7 @@ private:
         button->set_text_color(hdrspaceMutedInk(compact ? 236 : 244));
         button->set_padding(compact ? Vector2i{11, 6} : Vector2i{12, 7});
         button->set_icon_position(Button::IconPosition::LeftCentered);
-        button->set_font_size(compact ? 13 : 14);
+        button->set_font_size(13);
         button->set_fixed_height(compact ? kInspectorRowHeight : 32);
     }
 
@@ -7266,7 +7861,7 @@ private:
         styleActionButton(imageStatsRefreshButton_, "Compute", 0, true, true);
         styleActionButton(graphPreviewSaveButton_, "Save", 0, true, true);
 
-        styleActionButton(glareSaveButton_, "Save", 0, false, true);
+        styleActionButton(glareSaveButton_, "Save report", 0, false, true);
         styleActionButton(aiSegSavePreviewButton_, "Export HDR", 0, false, true);
         styleActionButton(imageVosInstallButton_, "Install DA3 Metric", 0, false, true);
         styleActionButton(imageVosAnalyzeButton_, "Calculate Image VOS", 0, true, true);
@@ -7328,7 +7923,7 @@ private:
         switch (viewer_->tonemap()) {
         case tev::ETonemap::SRGB: return "sRGB Display";
         case tev::ETonemap::Gamma: return "Gamma";
-        case tev::ETonemap::FalseColor: return "Falsecolor";
+        case tev::ETonemap::FalseColor: return viewer_->imageCanvas()->falseColorScaleMode() == tev::EFalseColorScaleMode::Linear ? "False · Linear" : "False · Log";
         case tev::ETonemap::PositiveNegative: return "+/-";
         case tev::ETonemap::Reinhard: return "Reinhard";
         default: return "sRGB Display";
@@ -7435,6 +8030,25 @@ private:
         }
     }
 
+    static std::string operatorCaption(const native::PfsToneMappingProviderSpec& spec) {
+        using Provider = native::EPfsToneMappingProvider;
+        switch (spec.provider) {
+            case Provider::NativeInteractive: return "Gaze-based";
+            case Provider::Reinhard02: return "Reinhard (2002)";
+            case Provider::Reinhard05: return "Reinhard (2005)";
+            case Provider::Mantiuk06: return "Mantiuk (2006)";
+            case Provider::Mantiuk08: return "Mantiuk (2008)";
+            case Provider::Drago03: return "Drago (2003)";
+            case Provider::Durand02: return "Durand (2002)";
+            case Provider::Fattal02: return "Fattal (2002)";
+            case Provider::Pattanaik00: return "Pattanaik (2000)";
+            case Provider::Ferradans11: return "Ferradans (2011)";
+            case Provider::Mai11: return "Mai (2011)";
+            case Provider::Ward97: return "Ward (1997)";
+        }
+        return spec.shortName;
+    }
+
     void updateToneMappingProviderStrip(bool compact, const auto& setCard) {
         const auto& spec =
             native::pfsToneMappingProviderSpec(selectedToneMappingProvider());
@@ -7443,7 +8057,7 @@ private:
             contextStripCardATitleLabel_,
             contextStripCardAValueLabel_,
             "Provider",
-            compact ? spec.shortName : spec.label, spec.label
+            operatorCaption(spec), spec.label
         );
         setCard(
             contextStripCardBTitleLabel_,
@@ -7473,7 +8087,7 @@ private:
             contextStripCardETitleLabel_,
             contextStripCardEValueLabel_,
             "Preset",
-            presetKind == ToneMappingPresetKind::Example ? (compact ? "Example" : "Man-page example")
+            presetKind == ToneMappingPresetKind::Example ? "Example"
                 : presetKind == ToneMappingPresetKind::Default ? "Default" : "Custom"
         );
     }
@@ -7484,13 +8098,18 @@ private:
         }
 
         const bool compact = contextStripWindow_->width() < 760;
-        auto setCard = [](Label* title, Label* value, std::string_view label, std::string caption, std::string detail = {}) {
-            if (title) {
-                title->set_caption(std::string(label));
-            }
+        auto setCard = [this](Label* title, Label* value, std::string_view label, std::string caption, std::string detail = {}) {
             if (value) {
-                value->set_caption(caption.empty() ? "--" : caption);
-                value->set_tooltip(detail);
+                const auto text = caption.empty() ? std::string("--") : caption;
+                const int width = value->parent()->fixed_width();
+                const std::string shown = width > 10 ? fitTextMiddle(text, "sans-bold", 14, width - 6) : text;
+                if (value->caption() != shown) value->set_caption(shown);
+                value->set_tooltip(detail.empty() && shown != text ? text : detail);
+                if (title) {
+                    const auto key = width > 10 ? fitTextMiddle(std::string(label), "sans", 12, width - 6) : std::string(label);
+                    if (title->caption() != key) title->set_caption(key);
+                    title->set_tooltip(key == label ? "" : std::string(label));
+                }
             }
         };
         auto compactFileLabel = [](const TextBox* box) -> std::string {
@@ -7507,7 +8126,7 @@ private:
         switch (activeRightPlane_) {
         case RightPlane::ImageViewer: {
             setCard(contextStripCardATitleLabel_, contextStripCardAValueLabel_, "Color", inspectionPresetLabelForContext());
-            setCard(contextStripCardBTitleLabel_, contextStripCardBValueLabel_, "Tonemapping", tonemapLabel());
+            setCard(contextStripCardBTitleLabel_, contextStripCardBValueLabel_, "Display", tonemapLabel());
             setCard(contextStripCardCTitleLabel_, contextStripCardCValueLabel_, "Exposure", viewer_ ? std::format("{:.1f} EV", viewer_->exposure()) : "--");
             setCard(contextStripCardDTitleLabel_, contextStripCardDValueLabel_, "Projection", viewer_ ? viewer_->currentProjectionLabel() : "--");
             setCard(contextStripCardETitleLabel_, contextStripCardEValueLabel_, "FoV", viewer_ ? viewer_->currentFieldOfViewLabel() : "--");
@@ -7622,6 +8241,15 @@ private:
             }
             break;
         case RightPlane::AiSegmentation:
+            if (aiSegPanelHeader_ && aiSegPanelHeader_->caption() == "View Volume") {
+                setCard(contextStripCardATitleLabel_, contextStripCardAValueLabel_, "Exterior", compactFileLabel(imageVosExteriorReferenceBox_));
+                const auto distance = imageVosWindowDistanceBox_ ? trim(imageVosWindowDistanceBox_->value()) : std::string{};
+                setCard(contextStripCardBTitleLabel_, contextStripCardBValueLabel_, "Window", distance.empty() ? "—" : distance + " m");
+                setCard(contextStripCardCTitleLabel_, contextStripCardCValueLabel_, "R", "Building");
+                setCard(contextStripCardDTitleLabel_, contextStripCardDValueLabel_, "G", "Greenery");
+                setCard(contextStripCardETitleLabel_, contextStripCardEValueLabel_, "B", "Depth (m)");
+                break;
+            }
             setCard(contextStripCardATitleLabel_, contextStripCardAValueLabel_, "Points", aiSegPointsValueLabel_ ? std::string(aiSegPointsValueLabel_->caption()) : "--");
             setCard(contextStripCardBTitleLabel_, contextStripCardBValueLabel_, "Candidates", aiSegCandidatesValueLabel_ ? std::string(aiSegCandidatesValueLabel_->caption()) : "--");
             setCard(contextStripCardCTitleLabel_, contextStripCardCValueLabel_, "Selected", aiSegSelectedValueLabel_ ? std::string(aiSegSelectedValueLabel_->caption()) : "--");
@@ -7983,8 +8611,8 @@ private:
         calibrationTabsRow_->set_layout(new GridLayout{Orientation::Horizontal, 3, Alignment::Fill, 0, 0});
         for (const LeftSection section : {LeftSection::Color, LeftSection::Shutter, LeftSection::Aperture}) {
             auto* tab = new HdrspaceTabButton(calibrationTabsRow_, mergeSectionLabel(section));
-            tab->set_font_size(14);
-            tab->set_fixed_size({kInspectorContentWidth / 3, 32});
+            tab->set_font_size(13);
+            tab->set_fixed_size({kInspectorContentWidth / 3, kInspectorRowHeight});
             tab->set_tooltip(mergeSectionLabel(section) + " calibration");
             tab->set_change_callback([this, section](bool pushed) {
                 if (pushed) {
@@ -7999,27 +8627,27 @@ private:
         leftPagesHost_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 0});
 
         auto* mergeTab = new Widget(leftPagesHost_);
-        mergeTab->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        mergeTab->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         buildMergeTab(mergeTab);
         leftPages_.emplace_back(LeftSection::Merge, mergeTab);
 
         auto* colorTab = new Widget(leftPagesHost_);
-        colorTab->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        colorTab->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         buildColorTab(colorTab);
         leftPages_.emplace_back(LeftSection::Color, colorTab);
 
         auto* shutterTab = new Widget(leftPagesHost_);
-        shutterTab->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        shutterTab->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         buildShutterTab(shutterTab);
         leftPages_.emplace_back(LeftSection::Shutter, shutterTab);
 
         auto* apertureTab = new Widget(leftPagesHost_);
-        apertureTab->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        apertureTab->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         buildApertureTab(apertureTab);
         leftPages_.emplace_back(LeftSection::Aperture, apertureTab);
 
         auto* settingsTab = new Widget(leftPagesHost_);
-        settingsTab->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        settingsTab->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         buildSettingsTab(settingsTab);
         leftPages_.emplace_back(LeftSection::Settings, settingsTab);
 
@@ -8032,7 +8660,7 @@ private:
 
     void setViewVisibilityStatusCaption(const std::string& message) {
         if (viewVisibilityStatusLabel_) {
-            viewVisibilityStatusLabel_->set_caption(message);
+            setInspectorStatus(viewVisibilityStatusLabel_, message);
         }
         updateContextStripUi();
     }
@@ -8069,11 +8697,7 @@ private:
         viewer_->setAutoFitToScreen(true);
         viewer_->focusWindow();
 
-        setViewVisibilityStatusCaption(std::format(
-            "Comparing {} against {} on the canvas.",
-            test->shortName(),
-            reference->shortName()
-        ));
+        setViewVisibilityStatusCaption("");
 
         pendingViewVisibilityPair_.reset();
         viewer_->redraw();
@@ -8116,7 +8740,7 @@ private:
         tryActivatePendingViewVisibilityPair();
     }
 
-    void previewViewVisibilityImage(const fs::path& path, std::string_view roleLabel, bool preserveResult = false) {
+    void previewViewVisibilityImage(const fs::path& path, bool preserveResult = false) {
         if (!viewer_) {
             return;
         }
@@ -8126,7 +8750,7 @@ private:
         viewer_->setMetric(selectedViewVisibilityMetric());
         if (!preserveResult) resetViewVisibilityResult();
         loadImageIntoViewer(path);
-        setViewVisibilityStatusCaption(std::format("{} preview loaded on the canvas.", roleLabel));
+        setViewVisibilityStatusCaption("");
     }
 
     void clearViewVisibilityCompare() {
@@ -8136,7 +8760,7 @@ private:
         pendingViewVisibilityPair_.reset();
         viewer_->selectReference(nullptr);
         resetViewVisibilityResult();
-        setViewVisibilityStatusCaption("Reference cleared. Canvas is showing a single image again.");
+        setViewVisibilityStatusCaption("");
         viewer_->redraw();
     }
 
@@ -8349,7 +8973,7 @@ private:
             canvas->setChannelMask(selectedViewVisibilityChannelMask());
         }
         if (updateStatus) {
-            setViewVisibilityStatusCaption("View visibility result loaded on the canvas");
+            setViewVisibilityStatusCaption("");
         }
         viewer_->redraw();
         updateContextStripUi();
@@ -8483,7 +9107,26 @@ private:
 
     void setViewVisibilitySummaryCaption(const std::string& message) {
         if (viewVisibilitySummaryLabel_) {
-            viewVisibilitySummaryLabel_->set_caption(message);
+            if (!vvHead_ || !vvDetailsButton_) return;
+            const bool hasResult = viewVisibilityResult_.has_value();
+            const bool error = message.find("Error:") != std::string::npos;
+            std::string metrics, details;
+            std::istringstream lines(message);
+            for (std::string line; std::getline(lines, line);) {
+                bool key = line.starts_with("Visibility ratio:") || line.starts_with("Quality:") || line.starts_with("ColorVideoVDP:");
+                (key ? metrics : details) += line + "\n";
+            }
+            vvHead_->setHeadlineKeys(message.find("ColorVideoVDP:") == std::string::npos
+                ? std::vector<std::string>{"Visibility ratio", "Quality"}
+                : std::vector<std::string>{"Visibility ratio", "Quality", "ColorVideoVDP"});
+            vvHead_->set_caption(metrics);
+            vvHead_->set_visible(hasResult);
+            vvDetailsButton_->set_visible(hasResult || error);
+            viewVisibilitySummaryLabel_->set_caption(details);
+            if (error || !hasResult) {
+                vvDetailsButton_->set_pushed(error);
+                viewVisibilitySummaryLabel_->parent()->set_visible(error);
+            }
         }
     }
 
@@ -8664,9 +9307,7 @@ private:
             }
             viewVisibilityResult_ = result;
 
-            setViewVisibilityStatusCaption(
-                "View visibility result is ready. The final HDR map was written to cache and loaded on the canvas."
-            );
+            setViewVisibilityStatusCaption("");
             std::string summary = std::format(
                 "View size: {:L}\nReference baseline: {:.6f}\nVisibility ratio: {:.6f}\nQuality: {:.3f}\nDetail: {}\nInput color: {}",
                 viewVisibilityResult_->viewSize,
@@ -8717,17 +9358,13 @@ private:
         viewVisibilityScroll_->set_fixed_size({256, 850});
         viewVisibilityScroll_->set_size({256, 850});
         auto* content = new Widget(viewVisibilityScroll_);
-        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
 
-        auto heading = [&](const std::string& title) {
-            auto* header = new InspectorSectionHeader(content, title);
-            header->set_fixed_width(kInspectorContentWidth);
-        };
         auto* vvStatusRow = new Widget(content);
         vvStatusRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Minimum, 0, 6});
         vvStatusRow->set_fixed_width(kInspectorContentWidth);
         auto* vvStatusDot = new InspectorStatusDot(vvStatusRow, nullptr);
-        viewVisibilityStatusLabel_ = new Label(vvStatusRow, "Choose a reference and test image, then load the pair", "sans", 12);
+        viewVisibilityStatusLabel_ = new Label(vvStatusRow, "", "sans", 12);
         viewVisibilityStatusLabel_->set_fixed_width(kInspectorContentWidth - 14);
         viewVisibilityStatusLabel_->set_color(hdrspaceMutedInk(220));
         vvStatusDot->setSource(viewVisibilityStatusLabel_);
@@ -8760,11 +9397,24 @@ private:
                 if (!paths.empty()) {
                     box->set_value(paths.front());
                     resetViewVisibilityResult();
-                    setViewVisibilityStatusCaption(title + " ready.");
+                    setViewVisibilityStatusCaption("");
                 }
             });
         };
-        heading("Images");
+        vvHead_ = new InspectorKeyValueSummary(content, "");
+        vvHead_->set_fixed_width(kInspectorContentWidth);
+        vvHead_->set_visible(false);
+        auto* details = inspectorFold(content, "Metrics", &vvDetailsButton_);
+        auto* vvRows = new InspectorKeyValueSummary(details, "");
+        vvRows->setHeadlineKeys({});
+        viewVisibilitySummaryLabel_ = vvRows;
+        vvDetailsButton_->set_visible(false);
+        viewVisibilitySummaryLabel_->set_fixed_width(kInspectorContentWidth);
+        auto* detailTable = new InspectorKeyValueSummary(details, "");
+        detailTable->setHeadlineKeys({});
+        detailTable->set_fixed_width(kInspectorContentWidth);
+        detailTable->set_visible(false);
+        viewVisibilityDetailTableLabel_ = detailTable;
         input("Reference", viewVisibilityReferenceBox_, "Reference HDR");
         input("Test", viewVisibilityTestBox_, "Test HDR");
         input("White mask", viewVisibilityMaskBox_, "white.hdr (required)");
@@ -8781,7 +9431,8 @@ private:
         styleSecondaryButton(viewVisibilityClearPairButton_, true);
         viewVisibilityClearPairButton_->set_callback([this] { clearViewVisibilityCompare(); });
 
-        heading("Viewing conditions");
+        auto* visibilityPanel = content;
+        content = inspectorFold(visibilityPanel, "Viewing conditions");
         auto combo = [&](const std::string& title, const std::vector<std::string>& choices, int selected) {
             auto* box = new InspectorComboBox(row(title), choices);
             box->set_selected_index(selected);
@@ -8840,12 +9491,13 @@ private:
             resetViewVisibilityResult();
             setViewVisibilityStatusCaption("Colour metrics changed");
         });
+        content = visibilityPanel;
         viewVisibilityResultMapCombo_ = combo("Show map", {"RGB", "Visibility", "Test contrast", "Reference contrast",
             "Colour visibility", "Colour test contrast", "Colour reference contrast"}, 1);
         viewVisibilityResultMapCombo_->set_callback([this](int) {
             if (viewVisibilityResult_) applyViewVisibilityResultDisplay(false);
         });
-        auto* spectrumButton = new InspectorDisclosureButton(content, "Advanced (spectrum, colour)");
+        auto* spectrumButton = new InspectorDisclosureButton(content, "Spectrum & colour");
         spectrumButton->set_fixed_width(kInspectorContentWidth);
         auto* spectrumBody = new Widget(content);
         spectrumBody->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 6});
@@ -8895,21 +9547,12 @@ private:
             setViewVisibilityStatusCaption("XYZ to RGB changed");
         });
 
-        heading("Result");
         viewVisibilityActionBar_ = new InspectorActionBar(viewVisibilityWindow_);
         viewVisibilityActionBar_->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 8, 8});
         viewVisibilityComputeButton_ = new Button(viewVisibilityActionBar_, "Compute visibility");
         viewVisibilityComputeButton_->set_fixed_width(kInspectorContentWidth);
         stylePrimaryButton(viewVisibilityComputeButton_, true);
         viewVisibilityComputeButton_->set_callback([this] { computeViewVisibilitySummary(); });
-        viewVisibilitySummaryLabel_ = new InspectorKeyValueSummary(content,
-            "View size: --\nReference baseline: --\nVisibility ratio: --\nQuality: --\nInput color: --");
-        viewVisibilitySummaryLabel_->set_fixed_width(kInspectorContentWidth);
-        auto* detailTable = new InspectorKeyValueSummary(content, "");
-        detailTable->setHeadlineKeys({});
-        detailTable->set_fixed_width(kInspectorContentWidth);
-        detailTable->set_visible(false);
-        viewVisibilityDetailTableLabel_ = detailTable;
         auto* exports = new Widget(content);
         exports->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
         auto* saveResult = new Button(exports, "Export HDR");
@@ -8955,13 +9598,27 @@ private:
         sourcesHeader->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 0});
         sourcesHeader->set_fixed_width(kGlareFullRowWidth);
         glareSourcesToggleButton_ = new InspectorDisclosureButton(sourcesHeader, "Glare sources");
-        glareSourcesToggleButton_->set_fixed_width(kGlareFullRowWidth);
+        glareSourcesToggleButton_->set_fixed_width(kGlareFullRowWidth - 68);
+        auto pager = [this, sourcesHeader](bool forward) {
+            auto* button = new Button(sourcesHeader, "", forward ? FA_CHEVRON_RIGHT : FA_CHEVRON_LEFT);
+            button->set_fixed_size({34, 26});
+            button->set_tooltip(forward ? "Next sources" : "Previous sources");
+            styleUtilityButton(button);
+            button->set_callback([this, forward] {
+                if (forward && (glarePage_+1)*kSourcesPerPage < glareOrder_.size()) ++glarePage_;
+                if (!forward && glarePage_) --glarePage_;
+                updateGlareSourcesVisibility();
+            });
+            return button;
+        };
+        glarePrev_ = pager(false);
+        glareNext_ = pager(true);
         glareSourcesToggleButton_->set_pushed(true);
         glareSourcesToggleButton_->set_change_callback([this](bool expanded) {
             glareSourcesCollapsed_ = !expanded;
             updateGlareSourcesVisibility();
         });
-        auto* sourcesHint = new Label(metricsCard, "Hide", "sans", 12);
+        auto* sourcesHint = new Label(metricsCard, "Hide", "sans", 11);
         sourcesHint->set_visible(false);
         sourcesHint->set_color(Color(214, 217, 220, 160));
         glareSourcesHintLabel_ = sourcesHint;
@@ -8991,7 +9648,7 @@ private:
         glareScroll_->set_fixed_size({256, 850});
         glareScroll_->set_size({256, 850});
         auto* content = new Widget(glareScroll_);
-        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
 
         constexpr int kGlareRowSpacing = 6;
         constexpr int kGlareFullRowWidth = kInspectorContentWidth;
@@ -9022,7 +9679,7 @@ private:
 
             return body;
         };
-        auto makeSectionHeading = [&](Widget* host, const std::string& title, const std::string& note = {}) {
+        [[maybe_unused]] auto makeSectionHeading = [&](Widget* host, const std::string& title, const std::string& note = {}) {
             auto* header = new InspectorSectionHeader(host, title);
             header->set_fixed_width(kGlareFullRowWidth);
             if (!note.empty()) {
@@ -9036,16 +9693,28 @@ private:
         glareStatusRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Minimum, 0, 6});
         glareStatusRow->set_fixed_width(kGlareFullRowWidth);
         auto* glareStatusDot = new InspectorStatusDot(glareStatusRow, nullptr);
-        glareStatusLabel_ = new Label(glareStatusRow, "Ready", "sans", 12);
+        glareStatusLabel_ = new Label(glareStatusRow, "", "sans", 12);
         glareStatusLabel_->set_fixed_width(kGlareFullRowWidth - 14);
         glareStatusLabel_->set_color(hdrspaceMutedInk(220));
         glareStatusDot->setSource(glareStatusLabel_);
 
-        makeSectionHeading(content, "Thresholds", "");
+        auto* metricsCard = new Widget(content);
+        metricsCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
+        metricsCard->set_fixed_width(kGlareFullRowWidth);
+        auto* setupToggle = new InspectorDisclosureButton(content, "Analysis settings");
+        glareMetrics_ = metricsCard;
+        glareSetupToggle_ = setupToggle;
+        setupToggle->set_fixed_width(kGlareFullRowWidth);
+        setupToggle->set_pushed(true);
         auto* setupCard = new Widget(content);
-        setupCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        setupCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         setupCard->set_fixed_width(kGlareFullRowWidth);
 
+        glareSetupPanel_ = setupCard;
+        setupToggle->set_change_callback([this, setupCard](bool open) {
+            setupCard->set_visible(open);
+            relayoutDesktopPanelsPreserveViewerUi();
+        });
         auto* thresholdSection = new Widget(setupCard);
         thresholdSection->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 0});
         thresholdSection->set_fixed_width(kGlareFullRowWidth);
@@ -9104,7 +9773,7 @@ private:
             relayoutDesktopPanelsPreserveViewerUi();
         });
 
-        auto* advancedPanel = makeAccordion(setupCard, "Advanced (radius, zones, masks, task, flags)", false);
+        auto* advancedPanel = makeAccordion(setupCard, "Advanced", false);
 
         auto makeAngleField = [&](Widget* host,
                                   const Vector2i& position,
@@ -9118,7 +9787,7 @@ private:
             column->set_fixed_width(kGlareHalfRowWidth);
             column->set_fixed_height(45);
 
-            auto* label = new Label(column, title, "sans", 14);
+            auto* label = new Label(column, title, "sans", 13);
             label->set_color(Color(210, 255));
 
             auto* row = new Widget(column);
@@ -9148,7 +9817,7 @@ private:
             column->set_fixed_width(kGlareHalfRowWidth);
             column->set_fixed_height(45);
 
-            auto* label = new Label(column, title, "sans", 14);
+            auto* label = new Label(column, title, "sans", 13);
             label->set_color(Color(210, 255));
 
             auto* row = new Widget(column);
@@ -9176,7 +9845,7 @@ private:
             column->set_fixed_width(kGlareHalfRowWidth);
             column->set_fixed_height(45);
 
-            auto* label = new Label(column, title, "sans", 14);
+            auto* label = new Label(column, title, "sans", 13);
             label->set_color(Color(210, 255));
 
             auto* row = new Widget(column);
@@ -9205,7 +9874,7 @@ private:
         makeAngleField(zoneAngleSection, {0, 0}, "Zone 1 (-l)", "optional", "", glareZone1Box_);
         makeAngleField(zoneAngleSection, {kGlareHalfRowWidth + kGlareRowSpacing - kGlareBandShiftLeft, 0}, "Zone 2 (-L)", "optional", "", glareZone2Box_);
 
-        auto* maskLabel = new Label(advancedPanel, "Mask (-A)", "sans", 14);
+        auto* maskLabel = new Label(advancedPanel, "Mask (-A)", "sans", 13);
         maskLabel->set_color(Color(210, 255));
 
         auto* maskRow = new Widget(advancedPanel);
@@ -9214,7 +9883,7 @@ private:
         glareMaskBox_ = smallTextBox(maskRow, "optional mask.hdr");
         glareMaskBox_->set_fixed_width(kGlareFullRowWidth - 48 - 44 - 8);
         auto* chooseMaskButton = new Button(maskRow, "Pick");
-        chooseMaskButton->set_font_size(14);
+        chooseMaskButton->set_font_size(13);
         chooseMaskButton->set_fixed_width(48);
         chooseMaskButton->set_callback([this] {
             auto paths = file_dialog(viewer_, FileDialogType::Open);
@@ -9223,7 +9892,7 @@ private:
             }
         });
         auto* viewMaskButton = new Button(maskRow, "View");
-        viewMaskButton->set_font_size(14);
+        viewMaskButton->set_font_size(13);
         viewMaskButton->set_fixed_width(44);
         viewMaskButton->set_callback([this] {
             const std::string maskPath = normalizedTextBoxValue(glareMaskBox_ ? glareMaskBox_->value() : "");
@@ -9235,7 +9904,7 @@ private:
         constexpr int kMaskQuarterWidth = (kGlareFullRowWidth - 3 * 4) / 4;
         constexpr int kMaskThirdWidth = (kGlareFullRowWidth - 2 * 4) / 3;
 
-        auto* rectMaskLabel = new Label(advancedPanel, "Rect mask", "sans", 14);
+        auto* rectMaskLabel = new Label(advancedPanel, "Rect mask", "sans", 13);
         rectMaskLabel->set_color(Color(210, 255));
 
         auto* rectMaskRow = new Widget(advancedPanel);
@@ -9262,7 +9931,7 @@ private:
                     glareMaskBox_->set_value(outputPath.string());
                 }
                 if (glareStatusLabel_) {
-                    glareStatusLabel_->set_caption("Mask saved: " + outputPath.filename().string());
+                    setInspectorStatus(glareStatusLabel_, "Mask saved: " + outputPath.filename().string());
                 }
                 showMessage("Mask saved:\n" + outputPath.string());
                 refreshGlareUi();
@@ -9271,7 +9940,7 @@ private:
             }
         });
 
-        auto* circleMaskLabel = new Label(advancedPanel, "Circle mask", "sans", 14);
+        auto* circleMaskLabel = new Label(advancedPanel, "Circle mask", "sans", 13);
         circleMaskLabel->set_color(Color(210, 255));
 
         auto* circleMaskRow = new Widget(advancedPanel);
@@ -9296,7 +9965,7 @@ private:
                     glareMaskBox_->set_value(outputPath.string());
                 }
                 if (glareStatusLabel_) {
-                    glareStatusLabel_->set_caption("Mask saved: " + outputPath.filename().string());
+                    setInspectorStatus(glareStatusLabel_, "Mask saved: " + outputPath.filename().string());
                 }
                 showMessage("Mask saved:\n" + outputPath.string());
                 refreshGlareUi();
@@ -9326,7 +9995,7 @@ private:
         glareDisableSplitCheck_->set_tooltip("Disable split-source analysis.");
         glareDisableSplitCheck_->set_fixed_width(kGlareHalfRowWidth);
         glareDisableSplitCheck_->set_fixed_height(kInspectorRowHeight);
-        glareDisableSplitCheck_->set_font_size(14);
+        glareDisableSplitCheck_->set_font_size(13);
 
         auto* glareFlagsRow = new Widget(advancedPanel);
         glareFlagsRow->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 6, 0});
@@ -9335,27 +10004,27 @@ private:
         glareForceCheck_->set_tooltip("Force (-f)");
         glareForceCheck_->set_fixed_width(kGlareHalfRowWidth);
         glareForceCheck_->set_fixed_height(kInspectorRowHeight);
-        glareForceCheck_->set_font_size(14);
+        glareForceCheck_->set_font_size(13);
         glareTaskColorCheck_ = new InspectorCheckBox(glareFlagsRow, "Task color");
         glareTaskColorCheck_->set_tooltip("Task color (-T)");
         glareTaskColorCheck_->set_fixed_width(kGlareHalfRowWidth);
         glareTaskColorCheck_->set_fixed_height(kInspectorRowHeight);
-        glareTaskColorCheck_->set_font_size(14);
+        glareTaskColorCheck_->set_font_size(13);
         glareLocalOnlyCheck_ = new InspectorCheckBox(glareFlagsRow, "Local only");
         glareLocalOnlyCheck_->set_tooltip("Local only (-lf)");
         glareLocalOnlyCheck_->set_fixed_width(kGlareHalfRowWidth);
         glareLocalOnlyCheck_->set_fixed_height(kInspectorRowHeight);
-        glareLocalOnlyCheck_->set_font_size(14);
+        glareLocalOnlyCheck_->set_font_size(13);
         glareEqvLuminanceCheck_ = new InspectorCheckBox(glareFlagsRow, "Eqv_Luminance");
         glareEqvLuminanceCheck_->set_tooltip("Replace ordinary luminance with Eqv_Luminance (--equivlum).");
         glareEqvLuminanceCheck_->set_fixed_width(kGlareHalfRowWidth);
         glareEqvLuminanceCheck_->set_fixed_height(kInspectorRowHeight);
-        glareEqvLuminanceCheck_->set_font_size(14);
+        glareEqvLuminanceCheck_->set_font_size(13);
 
         auto* glareCutViewRow = new Widget(advancedPanel);
         glareCutViewRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 4, 0});
         glareCutViewRow->set_fixed_width(kGlareFullRowWidth);
-        auto* cutViewLabel = new Label(glareCutViewRow, "View cut (-G)", "sans", 14);
+        auto* cutViewLabel = new Label(glareCutViewRow, "View cut (-G)", "sans", 13);
         cutViewLabel->set_color(Color(210, 255));
         cutViewLabel->set_fixed_width(kInspectorRowLabelWidth);
         glareCutViewCombo_ = new InspectorComboBox(glareCutViewRow, {"Off", "G1", "G2", "G3"}, {"Off", "G1", "G2", "G3"});
@@ -9363,7 +10032,7 @@ private:
             "Cut the field of view (-G). G1: total field of view. G2: field seen by both eyes. "
             "G3: G2 with luminance weighted by the position index (experimental, not for glare ratings).");
         glareCutViewCombo_->set_fixed_width(kGlareFullRowWidth - kInspectorRowLabelWidth - 4);
-        glareCutViewCombo_->set_font_size(14);
+        glareCutViewCombo_->set_font_size(13);
         glareCutViewCombo_->set_chevron_icon(0);
         glareCutViewCombo_->set_selected_index(0);
         glareCutViewCombo_->set_side(Popup::Side::Left);
@@ -9371,45 +10040,42 @@ private:
         auto* modeRow = new Widget(advancedPanel);
         modeRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 4, 0});
         modeRow->set_fixed_width(kGlareFullRowWidth);
-        auto* modeLabel = new Label(modeRow, "Output", "sans", 14);
+        auto* modeLabel = new Label(modeRow, "Output", "sans", 13);
         modeLabel->set_color(Color(210, 255));
         modeLabel->set_fixed_width(kInspectorRowLabelWidth);
         glareModeCombo_ = new InspectorComboBox(modeRow, {"Simple (-ds)", "Full (-d)"}, {"Simple (-ds)", "Full (-d)"});
         glareModeCombo_->set_fixed_width(kGlareFullRowWidth - kInspectorRowLabelWidth - 4);
-        glareModeCombo_->set_font_size(14);
+        glareModeCombo_->set_font_size(13);
         glareModeCombo_->set_chevron_icon(0);
         glareModeCombo_->set_selected_index(0);
         glareModeCombo_->set_side(Popup::Side::Left);
 
         glareActionBar_ = new InspectorActionBar(glareWindow_);
         glareActionBar_->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 8, 8});
-        glareRunButton_ = new Button(glareActionBar_, "Analyze");
-        glareRunButton_->set_fixed_width(164);
-        stylePrimaryButton(glareRunButton_, true);
-        glareRunButton_->set_callback([this] { startGlareEvaluation(); });
-
-        glareSaveButton_ = new Button(glareActionBar_, "Save");
-        glareSaveButton_->set_fixed_width(108);
+        glareSaveButton_ = new Button(glareActionBar_, "Save report");
+        glareSaveButton_->set_fixed_width(kInspectorHalfWidth);
         styleSecondaryButton(glareSaveButton_, true);
         glareSaveButton_->set_callback([this] { maybeOfferGlareSave(); });
         glareSaveButton_->set_enabled(false);
+        glareRunButton_ = new Button(glareActionBar_, "Analyze");
+        glareRunButton_->set_fixed_width(kInspectorHalfWidth);
+        stylePrimaryButton(glareRunButton_, true);
+        glareRunButton_->set_callback([this] { startGlareEvaluation(); });
 
-        makeSectionHeading(content, "Result", "");
-        auto* metricsCard = new Widget(content);
-        metricsCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
-        metricsCard->set_fixed_width(kGlareFullRowWidth);
 
         auto* glareHeadlineRow = new Widget(metricsCard);
-        glareHeadlineRow->set_layout(new GridLayout{Orientation::Horizontal, 3, Alignment::Fill, 4, 0});
+        glareHeadlineRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 4});
         glareHeadlineRow->set_fixed_width(kGlareFullRowWidth);
-        const int glareHeadlineWidth = (kGlareFullRowWidth - 2 * 4) / 3;
+        const int glareHeadlineWidth = kGlareFullRowWidth;
         std::array<Widget*, 3> glareHeadlineCards{};
         int glareHeadlineCardIndex = 0;
         auto makeGlareHeadlineCard = [&](Widget* host, const std::string& title, Label*& outTitle, Label*& outValue) {
             auto* card = new Widget(host);
-            card->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Minimum, 0, 2});
+            card->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 10});
             card->set_fixed_width(glareHeadlineWidth);
-            outValue = new Label(card, "--", "sans-bold", 20);
+            const bool primary = glareHeadlineCardIndex == 0;
+            outValue = new MetricValue(card, "--", primary ? "sans-bold" : "sans", primary ? 19 : 13);
+            outValue->set_fixed_width(134);
             outValue->set_color(hdrspaceInk());
             outTitle = new Label(card, title, "sans", 11);
             outTitle->set_color(hdrspaceMutedInk(200));
@@ -9425,7 +10091,12 @@ private:
             Widget* card = glareHeadlineCards[static_cast<size_t>(glareMetricCardIndex++)];
             auto* metricSelector = new InspectorComboBox(card, items);
             metricSelector->setBare(true);
-            metricSelector->set_fixed_width(glareHeadlineWidth);
+            metricSelector->set_fixed_width(glareHeadlineWidth - 144);
+            metricSelector->set_font_size(glareMetricCardIndex == 1 ? 13 : 12);
+            metricSelector->set_fixed_height(28);
+            nanogui::ref<InspectorComboBox> keepAlive = metricSelector;
+            card->remove_child(metricSelector);
+            card->add_child(0, metricSelector);
             metricSelector->set_selected_index(0);
             metricSelector->set_callback(std::forward<decltype(callback)>(callback));
             metricSelector->set_tooltip("Choose the metric shown here.");
@@ -9458,15 +10129,15 @@ private:
         glareBackgroundCombo_->set_side(Popup::Side::Left);
 
         buildGlareSourceControls(metricsCard);
+        makeStrips(metricsCard, sourceStrips_, GraphPreviewSource::EvaluateGlare);
 
-        makeSectionHeading(content, "Report", "");
-        auto* reportCard = new Widget(content);
-        reportCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        auto* reportCard = inspectorFold(content, "Report");
+        reportCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         reportCard->set_fixed_width(kGlareFullRowWidth);
         auto* reportRow = new Widget(reportCard);
         reportRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 0});
         reportRow->set_fixed_width(kGlareFullRowWidth);
-        glareReportButton_ = new tev::ImageButton(reportRow, "No report yet", false);
+        glareReportButton_ = new tev::ImageButton(reportRow, "—", false);
         glareReportButton_->set_fixed_size({kGlareFullRowWidth, 22});
         glareReportButton_->set_font_size(13);
         glareReportButton_->setId(0);
@@ -9480,9 +10151,8 @@ private:
             openGlareReportWindow();
         });
 
-        makeSectionHeading(content, "Profile", "");
-        auto* profilesCard = new Widget(content);
-        profilesCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        auto* profilesCard = inspectorFold(content, "Source profiles");
+        profilesCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         profilesCard->set_fixed_width(kGlareFullRowWidth);
 
         constexpr int kGlareProfileLabelWidth = kInspectorRowLabelWidth;
@@ -9524,7 +10194,7 @@ private:
 
         glareProfileSummaryLabel_ = new Label(profilesCard, "Profile: all glare sources", "sans", 12);
         glareProfileSummaryLabel_->set_color(Color(214, 217, 220, 220));
-        glareProfileStatusLabel_ = new Label(profilesCard, "Run Evaluate Glare or select a source", "sans", 12);
+        glareProfileStatusLabel_ = new Label(profilesCard, "", "sans", 12);
         glareProfileStatusLabel_->set_color(Color(170, 174, 179, 210));
 
         glareProfileGraphA_ = new tev::ProfileGraph(profilesCard, "Average of Rows");
@@ -9568,7 +10238,7 @@ private:
         aiSegScroll_->set_fixed_size({256, 850});
         aiSegScroll_->set_size({256, 850});
         auto* content = new Widget(aiSegScroll_);
-        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
 
         constexpr int kFullRowWidth = kInspectorContentWidth;
         constexpr int kFieldWidth = kFullRowWidth - kInspectorRowLabelWidth - 8;
@@ -9576,7 +10246,7 @@ private:
         constexpr int kThirdWidth = (kFullRowWidth - 2 * 6) / 3;
         constexpr int kQuarterWidth = (kFullRowWidth - 3 * 6) / 4;
 
-        auto heading = [&](const std::string& title, const std::string& tooltip) -> InspectorSectionHeader* {
+        [[maybe_unused]] auto heading = [&](const std::string& title, const std::string& tooltip) -> InspectorSectionHeader* {
             auto* header = new InspectorSectionHeader(content, title);
             header->set_fixed_width(kFullRowWidth);
             header->set_tooltip(tooltip);
@@ -9615,16 +10285,15 @@ private:
 
         Widget* const scrollContent = content;
         aiSegSectionHost_ = new Widget(scrollContent);
-        aiSegSectionHost_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        aiSegSectionHost_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         content = aiSegSectionHost_;
 
 #if defined(_WIN32)
         statusLine(aiSegStatusLabel_, "Not available in the Windows version (the AI models run on macOS only)");
 #else
-        statusLine(aiSegStatusLabel_, "Ready");
+        statusLine(aiSegStatusLabel_, "");
 #endif
 
-        heading("Generate", "Use a prompt, click points, or both. Generate first, then trim the result in Review.");
         glareAiPromptBox_ = smallTextBox(row("Prompt"), "window, bright window");
         glareAiPromptBox_->set_fixed_size({kFieldWidth, kInspectorRowHeight});
         glareAiPromptBox_->set_font_size(13);
@@ -9634,11 +10303,13 @@ private:
             clearAiCandidateMasks();
             rebuildAiCandidateList();
             updateAiCandidatePreviewOverlay();
-            setAiStatusCaption("Prompt updated. Click AI Generate.");
+            setAiStatusCaption("");
             updateAiMaskPointUi();
             return true;
         });
 
+        auto* generationPanel = content;
+        content = inspectorFold(generationPanel, "Generation");
         makeCombo("Mask fit", {"Tight", "Normal", "Loose"}, glareAiFitCombo_);
         makeCombo("AI detail", {"Fast", "Detail", "HQ"}, glareAiQualityCombo_);
         glareAiFitCombo_->set_selected_index(0);
@@ -9653,7 +10324,9 @@ private:
         aiSegOverlayModeCombo_->set_selected_index(1);
         aiSegOverlayModeCombo_->set_callback([this](int) { updateAiCandidatePreviewOverlay(); });
 
+        content = generationPanel;
         auto* aiClickRow = buttonRow(6);
+        pickFallback_ = aiClickRow;
         glareAiPickPositiveButton_ = new Button(aiClickRow, "Pick +");
         glareAiPickPositiveButton_->set_font_size(13);
         glareAiPickPositiveButton_->set_fixed_width(kQuarterWidth + (kFullRowWidth - 3 * 6) % 4 / 2);
@@ -9673,9 +10346,7 @@ private:
                 glareAiPickNegativeButton_->set_pushed(false);
             }
             updateAiMaskPointUi();
-            setAiStatusCaption(nextMode == tev::ImageViewer::EAiMaskPickMode::Positive
-                ? "Pick + active: click the image"
-                : "Pick mode off");
+            setAiStatusCaption("");
         });
 
         glareAiPickNegativeButton_ = new Button(aiClickRow, "Pick -");
@@ -9697,9 +10368,7 @@ private:
                 glareAiPickPositiveButton_->set_pushed(false);
             }
             updateAiMaskPointUi();
-            setAiStatusCaption(nextMode == tev::ImageViewer::EAiMaskPickMode::Negative
-                ? "Pick - active: click the image"
-                : "Pick mode off");
+            setAiStatusCaption("");
         });
 
         glareAiPointUndoButton_ = new Button(aiClickRow, "Undo");
@@ -9712,7 +10381,6 @@ private:
         glareAiPointClearButton_->set_fixed_width(kQuarterWidth);
         glareAiPointClearButton_->set_callback([this] { clearAiMaskPoints(); });
 
-        heading("Review", "Keep only the candidates you want to carry forward into the final mask.");
         auto* aiSummaryRow = buttonRow(6);
         auto makeAiSummaryCard = [&](const std::string& title, Label*& outValue) {
             auto* card = new Widget(aiSummaryRow);
@@ -9751,18 +10419,17 @@ private:
             updateAiMaskPointUi();
         });
 
-        glareAiCandidatesHintLabel_ = new Label(content, "", "sans", 12);
-        glareAiCandidatesHintLabel_->set_fixed_width(kFullRowWidth);
-        glareAiCandidatesHintLabel_->set_color(hdrspaceMutedInk(200));
-        glareAiCandidatesHintLabel_->set_visible(false);
 
         glareAiCandidatesScroll_ = new DesktopScrollPanel(content);
         glareAiCandidatesScroll_->set_fixed_width(kFullRowWidth);
         glareAiCandidatesScroll_->set_fixed_height(292);
+        glareAiCandidatesScroll_->set_visible(false);
+        aiSelectionRow->set_visible(false);
         glareAiCandidatesPanel_ = new Widget(glareAiCandidatesScroll_);
         glareAiCandidatesPanel_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 4, 0});
 
-        heading("Apply", "Apply the chosen masks back to glare. Export HDR + CSV when you want a reusable standalone result.");
+        auto* applicationPanel = content;
+        content = inspectorFold(applicationPanel, "Apply to Glare & export");
         auto* aiButtonsRow = buttonRow(6);
         glareAiReplaceButton_ = new Button(aiButtonsRow, "Replace");
         glareAiReplaceButton_->set_fixed_width(kThirdWidth);
@@ -9783,18 +10450,19 @@ private:
         aiSegSavePreviewButton_->set_fixed_width(kFullRowWidth);
         aiSegSavePreviewButton_->set_callback([this] { saveSelectedAiSegmentationPreview(); });
 
+        content = applicationPanel;
         imageVosSectionHost_ = new Widget(scrollContent);
-        imageVosSectionHost_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        imageVosSectionHost_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         imageVosSectionHost_->set_visible(false);
         content = imageVosSectionHost_;
 #if defined(_WIN32)
         statusLine(imageVosStatusLabel_, "Not available in the Windows version (Depth Anything 3 runs on macOS only)");
 #else
-        statusLine(imageVosStatusLabel_, "DA3 Metric runtime not checked");
+        statusLine(imageVosStatusLabel_, "");
 #endif
         auto* vosHeader = heading(
             "Image VOS",
-            "SAM3 separates buildings and greenery; HDR VIEW metadata selects equidistant tiling or direct perspective DA3Metric."
+            "R · Building VOS\nG · Greenery VOS\nB · Radial depth (m)"
         );
         vosHeader->setDetail("Experimental");
         imageVosSectionAnchor_ = vosHeader;
@@ -9811,7 +10479,7 @@ private:
             auto paths = file_dialog(viewer_, FileDialogType::Open);
             if (!paths.empty() && imageVosExteriorReferenceBox_) {
                 imageVosExteriorReferenceBox_->set_value(paths.front());
-                setImageVosStatusCaption("Exterior reference ready for paired Image VOS");
+                setImageVosStatusCaption("");
             }
         });
         imageVosClearExteriorButton_ = new Button(exteriorRow, "", FA_TIMES);
@@ -9821,7 +10489,7 @@ private:
             if (imageVosExteriorReferenceBox_) {
                 imageVosExteriorReferenceBox_->set_value("");
             }
-            setImageVosStatusCaption("Single-view Image VOS selected");
+            setImageVosStatusCaption("");
         });
 
         imageVosWindowDistanceBox_ = smallTextBox(row("Window distance"), "optional");
@@ -9830,17 +10498,20 @@ private:
         imageVosWindowDistanceBox_->set_units("m");
         imageVosWindowDistanceBox_->set_tooltip("Observer-to-window distance in metres (optional)");
 
+        auto* volumePanel = content;
+        content = inspectorFold(volumePanel, "Depth model");
         imageVosInstallButton_ = new Button(content, "Install DA3 Metric");
         imageVosInstallButton_->set_fixed_width(kFullRowWidth);
         imageVosInstallButton_->set_tooltip("Install the isolated Apple-Silicon MPS runtime and official DA3Metric-Large weights.");
         imageVosInstallButton_->set_callback([this] { startDa3MpsInstall(); });
 
-        imageVosSummaryLabel_ = new Label(
-            content,
-            "Output: R exterior-building VOS, G exterior-greenery VOS, B radial depth (m).",
-            "sans",
-            12
-        );
+        auto* channels = inspectorFold(volumePanel, "Output channels");
+        for (const auto& line : {"R    Exterior building", "G    Exterior greenery", "B    Radial depth (m)"}) {
+            auto* label = new Label(channels, line, "sans", 12);
+            label->set_color(hdrspaceInk(218));
+        }
+        content = volumePanel;
+        imageVosSummaryLabel_ = new Label(content, "", "sans", 12);
         imageVosSummaryLabel_->set_fixed_width(kFullRowWidth);
         imageVosSummaryLabel_->set_color(hdrspaceMutedInk(200));
 
@@ -9881,17 +10552,13 @@ private:
         imageStatsScroll_->set_fixed_size({256, 850});
         imageStatsScroll_->set_size({256, 850});
         auto* content = new Widget(imageStatsScroll_);
-        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
 
         constexpr int kFullRowWidth = kInspectorContentWidth;
         constexpr int kHalfButtonWidth = (kFullRowWidth - 8) / 2;
         constexpr int kThirdWidth = (kFullRowWidth - 2 * 6) / 3;
         constexpr int kFieldWidth = kFullRowWidth - kInspectorRowLabelWidth - 8;
 
-        auto heading = [&](const std::string& title) {
-            auto* header = new InspectorSectionHeader(content, title);
-            header->set_fixed_width(kFullRowWidth);
-        };
         auto row = [&](Widget* host, const std::string& title) -> Widget* {
             auto* line = new Widget(host);
             line->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
@@ -9911,12 +10578,11 @@ private:
         statusRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Minimum, 0, 6});
         statusRow->set_fixed_width(kFullRowWidth);
         auto* statusDot = new InspectorStatusDot(statusRow, nullptr);
-        imageStatsStatusLabel_ = new Label(statusRow, "Ready", "sans", 12);
+        imageStatsStatusLabel_ = new Label(statusRow, "", "sans", 12);
         imageStatsStatusLabel_->set_fixed_width(kFullRowWidth - 14);
         imageStatsStatusLabel_->set_color(hdrspaceMutedInk(220));
         statusDot->setSource(imageStatsStatusLabel_);
 
-        heading("Region");
         makeCombo("Region", {"Rectangle ROI", "Circle"}, imageStatsRegionTypeCombo_);
         imageStatsRegionTypeCombo_->set_tooltip("Rectangle uses the current ROI or crop. Circle uses a picked center and opening angle.");
         imageStatsRegionTypeCombo_->set_selected_index(0);
@@ -9926,20 +10592,20 @@ private:
         });
 
         imageStatsCircleControlsPanel_ = new Widget(content);
-        imageStatsCircleControlsPanel_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        imageStatsCircleControlsPanel_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         imageStatsCircleControlsPanel_->set_fixed_width(kFullRowWidth);
         {
             auto* centerRow = row(imageStatsCircleControlsPanel_, "Center X / Y");
             imageStatsCircleXBox_ = smallTextBox(centerRow, "X");
             imageStatsCircleXBox_->set_fixed_size({(kFieldWidth - 8) / 2, kInspectorRowHeight});
-            imageStatsCircleXBox_->set_font_size(13);
+            imageStatsCircleXBox_->set_font_size(12);
             imageStatsCircleYBox_ = smallTextBox(centerRow, "Y");
             imageStatsCircleYBox_->set_fixed_size({(kFieldWidth - 8) / 2, kInspectorRowHeight});
-            imageStatsCircleYBox_->set_font_size(13);
+            imageStatsCircleYBox_->set_font_size(12);
             auto* radiusRow = row(imageStatsCircleControlsPanel_, "Radius");
             imageStatsCircleRadiusBox_ = smallTextBox(radiusRow, "R°");
             imageStatsCircleRadiusBox_->set_fixed_size({kFieldWidth, kInspectorRowHeight});
-            imageStatsCircleRadiusBox_->set_font_size(13);
+            imageStatsCircleRadiusBox_->set_font_size(12);
             imageStatsCircleRadiusBox_->set_units("°");
             imageStatsCircleRadiusBox_->set_value("15");
         }
@@ -9984,8 +10650,8 @@ private:
         styleUtilityButton(imageStatsReloadButton_);
         imageStatsReloadButton_->set_callback([this] { refreshImageStatisticsUi(); });
 
-        heading("Profile");
-        makeCombo("Mode", {"Rows + Columns", "Average of Rows", "Average of Columns", "Ranked"}, imageStatsModeCombo_);
+        makeStrips(content, statsStrips_, GraphPreviewSource::ImageStatistics);
+        makeCombo("Profile", {"Rows + Columns", "Average of Rows", "Average of Columns", "Ranked"}, imageStatsModeCombo_);
         imageStatsModeCombo_->set_selected_index(0);
         imageStatsModeCombo_->set_callback([this](int) { refreshImageStatisticsUi(); });
 
@@ -9999,6 +10665,8 @@ private:
             }
         });
 
+        auto* statisticsPanel = content;
+        content = inspectorFold(statisticsPanel, "Graph settings");
         makeCombo("Axis", {"Pixels", "Angle (deg)"}, imageStatsAxisModeCombo_);
         imageStatsAxisModeCombo_->set_selected_index(0);
         imageStatsAxisModeCombo_->set_callback([this](int) {
@@ -10018,15 +10686,16 @@ private:
         imageStatsGraphModeCombo_->set_selected_index(0);
         imageStatsGraphModeCombo_->set_callback([this](int) { refreshImageStatisticsUi(); });
 
-        heading("Result");
-        imageStatsGraphA_ = new tev::ProfileGraph(content, "Average of Rows");
+        content = statisticsPanel;
+        statsGraphsHost_ = inspectorFold(content, "Full graphs", &statsGraphsToggle_);
+        imageStatsGraphA_ = new tev::ProfileGraph(statsGraphsHost_, "Average of Rows");
         imageStatsGraphA_->set_fixed_height(176);
         imageStatsGraphA_->setExpandOnMouseDown(true);
         imageStatsGraphA_->set_cursor(Cursor::Hand);
         imageStatsGraphA_->setClickCallback([this] { openGraphPreviewWindow(GraphPreviewSource::ImageStatistics); });
         imageStatsGraphA_->set_tooltip("Click to expand. Scroll to zoom, drag to pan, right-click to reset.");
 
-        imageStatsGraphBHost_ = new Widget(content);
+        imageStatsGraphBHost_ = new Widget(statsGraphsHost_);
         imageStatsGraphBHost_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 0});
         imageStatsGraphB_ = new tev::ProfileGraph(imageStatsGraphBHost_, "Average of Columns");
         imageStatsGraphB_->set_fixed_height(176);
@@ -10144,23 +10813,16 @@ private:
         for (auto& [tileProvider, tile] : toneMappingTiles_) {
             if (tile) {
                 tile->setSelected(tileProvider == provider);
+                if (tileProvider == provider && operatorPicker_) operatorPicker_->set_caption(tile->caption());
             }
         }
 
         if (nativeMode) {
-            if (toneMappingProviderInfoLabel_) {
-                toneMappingProviderInfoLabel_->set_caption(
-                    kNativeToneDescription
-                );
-            }
             return;
         }
 
         const auto& spec = native::pfsToneMappingProviderSpec(provider);
         auto& values = ensureToneMappingPfsValues(provider);
-        if (toneMappingProviderInfoLabel_) {
-            toneMappingProviderInfoLabel_->set_caption(spec.description);
-        }
 
         for (size_t slot = 0; slot < kMaxPfsToneMappingParameters; ++slot) {
             if (toneMappingPfsBasicRowSlots_[slot]) toneMappingPfsBasicRowSlots_[slot]->set_visible(false);
@@ -10279,17 +10941,7 @@ private:
         if (toneMappingPresetExampleButton_) {
             toneMappingPresetExampleButton_->setSelected(kind == ToneMappingPresetKind::Example);
             toneMappingPresetExampleButton_->set_enabled(hasExample && !toneMappingPfsRunActive());
-        }
-        if (toneMappingPresetNoteLabel_) {
-            std::string note;
-            if (kind == ToneMappingPresetKind::Example) {
-                note = "Man page: " + spec.exampleCommand;
-            } else if (kind == ToneMappingPresetKind::Default) {
-                note = hasExample ? "Source-code defaults" : "Source-code defaults. The man page has no other example.";
-            } else {
-                note = "Custom values.";
-            }
-            toneMappingPresetNoteLabel_->set_caption(note);
+            toneMappingPresetExampleButton_->set_tooltip(hasExample ? "Man-page example · " + spec.exampleCommand : "No man-page example");
         }
     }
 
@@ -10336,7 +10988,7 @@ private:
             }
             break;
         }
-        startToneMappingPfsRender(false);
+        if (viewer_ && viewer_->currentImage()) startToneMappingPfsRender(false);
     }
 
     std::optional<fs::path> toneMappingPfsPreviewSource(const fs::path& path) const {
@@ -10491,9 +11143,7 @@ private:
         toneMappingPfsLastCommand_ = command.displayCommand;
 
         if (fs::exists(outputPath) && fs::file_size(outputPath, ec) > 0 && !ec) {
-            setToneMappingStatusCaption(
-                spec.label + " loaded from the hdrspace preview cache."
-            );
+            setToneMappingStatusCaption("");
             if (toneMappingPfsProgressBar_) {
                 toneMappingPfsProgressBar_->set_value(1.0f);
             }
@@ -10512,9 +11162,7 @@ private:
             request.previewWidth.empty() || previewWidthLower == "full"
             ? "full resolution"
             : request.previewWidth + " px";
-        setToneMappingStatusCaption(
-            spec.label + " is rendering at " + resolutionLabel + "..."
-        );
+        setToneMappingStatusCaption("Rendering " + resolutionLabel + "...");
         if (toneMappingPfsProgressBar_) {
             toneMappingPfsProgressBar_->set_value(0.12f);
         }
@@ -10525,7 +11173,6 @@ private:
             inputPath,
             outputPath,
             temporaryPath,
-            provider,
             command
         ] {
             ProcessResult process;
@@ -10587,7 +11234,6 @@ private:
                 this,
                 inputPath,
                 outputPath,
-                provider,
                 success,
                 providerWarning = std::move(providerWarning),
                 errorText = std::move(errorText)
@@ -10609,15 +11255,7 @@ private:
                 if (toneMappingPfsProgressBar_) {
                     toneMappingPfsProgressBar_->set_value(1.0f);
                 }
-                setToneMappingStatusCaption(
-                    native::pfsToneMappingProviderSpec(provider).label +
-                    (providerWarning.empty()
-                        ? " preview ready: "
-                        : " preview ready with provider warning: ") +
-                    (providerWarning.empty()
-                        ? outputPath.filename().string()
-                        : providerWarning)
-                );
+                setToneMappingStatusCaption(providerWarning);
                 showToneMappingPfsPreview(inputPath, outputPath);
                 refreshToneMappingUi();
             });
@@ -10635,9 +11273,7 @@ private:
             viewer_->setTonemap(tev::ETonemap::SRGB);
         }
         loadImageIntoViewer(toneMappingPfsInputPath_);
-        setToneMappingStatusCaption(
-            "Restored source HDR: " + toneMappingPfsInputPath_.filename().string()
-        );
+        setToneMappingStatusCaption("");
         configureToneMappingProviderUi();
         refreshToneMappingUi();
     }
@@ -10652,7 +11288,7 @@ private:
 
     void setToneMappingStatusCaption(const std::string& caption) {
         if (toneMappingStatusLabel_) {
-            toneMappingStatusLabel_->set_caption(caption);
+            setInspectorStatus(toneMappingStatusLabel_, caption);
         }
     }
 
@@ -11028,10 +11664,8 @@ private:
             }
             if (toneMappingDistributionSummaryLabel_) {
                 toneMappingDistributionSummaryLabel_->set_caption(
-                    hasImage
-                        ? "Compute uses the original linear HDR. A 2:1 dual fisheye is "
-                          "automatically cropped to its left 180° eye."
-                        : "Open a linear HDR image first"
+                    hasImage && viewer_->currentImage()->size().x() == 2 * viewer_->currentImage()->size().y()
+                        ? "Dual fisheye · left 180° eye only" : ""
                 );
             }
             return;
@@ -11054,7 +11688,7 @@ private:
                 "{} | {:L} px | max {:.6g} {}\n"
                 "P98 {:.5g} | P99 {:.5g} | P99.9 {:.5g}\n"
                 "≥100: {:.4g}% | ≥500: {:.4g}% | ≥10,000: {:.4g}%\n"
-                "Top 0.1% carries {:.4g}% of summed luminance.",
+                "Top 0.1% · {:.4g}% of total luminance",
                 result.croppedLeftEye ? "Left 180° eye" : "Current image",
                 result.pixelCount,
                 result.maximumLuminance,
@@ -11092,7 +11726,7 @@ private:
         toneMappingDistributionImageId_ = viewer_->currentImage()->id();
         toneMappingDistributionDirty_ = false;
 
-        setToneMappingStatusCaption(toneMappingDistributionResult_->statusMessage);
+        setToneMappingStatusCaption(toneMappingDistributionResult_->ok ? "" : toneMappingDistributionResult_->statusMessage);
         refreshToneMappingLuminanceDistributionUi();
         refreshToneMappingUi();
         if (viewer_) {
@@ -11117,7 +11751,6 @@ private:
 
     void saveToneMappingLuminanceDistributionPng() {
         if (!viewer_ || !viewer_->currentImage()) {
-            showMessage("Open a linear HDR image first.");
             return;
         }
         if (toneMappingDistributionDirty_ ||
@@ -11222,6 +11855,7 @@ private:
             if (tile) {
                 tile->set_enabled(!pfsActive);
                 tile->setSelected(tileProvider == selectedToneMappingProvider());
+                if (tileProvider == selectedToneMappingProvider() && operatorPicker_) operatorPicker_->set_caption(tile->caption());
             }
         }
         if (toneMappingPresetDefaultButton_) {
@@ -11410,7 +12044,7 @@ private:
         }
         if (!viewer_ || !viewer_->currentImage()) {
             toneMappingResult_.reset();
-            setToneMappingStatusCaption("Open a linear HDR image first");
+            setToneMappingStatusCaption("");
             refreshToneMappingUi();
             return;
         }
@@ -11465,6 +12099,15 @@ private:
         );
         toneMappingLastTickTime_ = glfwGetTime();
         applyToneMappingDisplayMode();
+        // Explicitly selecting Gaze-based previews the computed exposure once.
+        // Loading the source after a pfstools preview is asynchronous.
+        if (gazePreviewSource_ && viewer_->currentImage() && *gazePreviewSource_ == viewer_->currentImage()->path()) {
+            gazePreviewSource_.reset();
+            if (!toneMappingEnabled_) {
+                viewer_->setOffset(0.f);
+                applyToneMappingExposure(toneMappingTargetExposureEv_);
+            }
+        }
         if (toneMappingEnabled_) {
             if (!toneMappingTemporal_ || forceImmediate) {
                 applyToneMappingExposure(toneMappingTargetExposureEv_);
@@ -11474,13 +12117,7 @@ private:
             }
         }
 
-        setToneMappingStatusCaption(std::format(
-            "{} adaptation from {:L} cached HDR samples. {} | {}",
-            native::gazeMeteringModeLabel(options.meteringMode),
-            toneMappingResult_->sampleCount,
-            toneMappingResult_->projection.source,
-            toneMappingResult_->luminance.description
-        ));
+        setToneMappingStatusCaption("");
         updateToneMappingMarker();
         refreshToneMappingUi();
     }
@@ -11583,7 +12220,7 @@ private:
             viewer_->setExposure(0.0f);
             viewer_->setTonemap(tev::ETonemap::SRGB);
         }
-        setToneMappingStatusCaption("Display reset. The HDR pixels were not changed.");
+        setToneMappingStatusCaption("");
         refreshToneMappingUi();
         updateContextStripUi();
     }
@@ -11600,11 +12237,7 @@ private:
                 }
                 if (!isPreview && !currentPath.empty() && fs::exists(currentPath)) {
                     toneMappingPfsInputPath_ = currentPath;
-                    setToneMappingStatusCaption(
-                        "Source ready for " +
-                        native::pfsToneMappingProviderSpec(selectedToneMappingProvider()).label +
-                        ": " + currentPath.filename().string()
-                    );
+                    setToneMappingStatusCaption("");
                 }
             }
             updateToneMappingMarker();
@@ -11623,7 +12256,7 @@ private:
             recomputeToneMapping();
         } else {
             toneMappingGazePoint_.reset();
-            setToneMappingStatusCaption("Open a linear HDR image first");
+            setToneMappingStatusCaption("");
         }
         updateToneMappingMarker();
         refreshToneMappingUi();
@@ -11650,13 +12283,13 @@ private:
         toneMappingScroll_->set_fixed_size({256, 850});
         toneMappingScroll_->set_size({256, 850});
         auto* scrollContent = new Widget(toneMappingScroll_);
-        scrollContent->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        scrollContent->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
 
         auto* toneStatusRow = new Widget(scrollContent);
         toneStatusRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Minimum, 0, 6});
         toneStatusRow->set_fixed_width(kInspectorContentWidth);
         auto* toneStatusDot = new InspectorStatusDot(toneStatusRow, nullptr);
-        toneMappingStatusLabel_ = new Label(toneStatusRow, "Open a linear HDR image first", "sans", 12);
+        toneMappingStatusLabel_ = new Label(toneStatusRow, "", "sans", 12);
         toneMappingStatusLabel_->set_fixed_width(kInspectorContentWidth - 14);
         toneMappingStatusLabel_->set_color(hdrspaceMutedInk(220));
         toneStatusDot->setSource(toneMappingStatusLabel_);
@@ -11669,7 +12302,7 @@ private:
         std::vector<std::string> providerLabels;
         providerLabels.reserve(native::pfsToneMappingProviderSpecs().size());
         for (const auto& provider : native::pfsToneMappingProviderSpecs()) {
-            providerLabels.push_back(provider.label);
+            providerLabels.push_back(operatorCaption(provider));
         }
         toneMappingProviderCombo_ = new ComboBox(
             scrollContent,
@@ -11699,9 +12332,7 @@ private:
                 if (!inputPath.empty() && fs::exists(inputPath)) {
                     toneMappingPfsInputPath_ = inputPath;
                 }
-                setToneMappingStatusCaption(
-                    "Set the original pfstools parameters, then render a provider preview."
-                );
+                setToneMappingStatusCaption("");
             }
 
             configureToneMappingProviderUi();
@@ -11729,14 +12360,7 @@ private:
 
         toneMappingProviderCombo_->set_visible(false);
 
-        auto* operatorHeader = new InspectorSectionHeader(scrollContent, "Operator");
-        operatorHeader->set_fixed_width(kInspectorContentWidth);
-#if defined(_WIN32)
-        operatorHeader->setDetail("Radiance");
-#else
-        operatorHeader->setDetail("pfstools · Radiance");
-#endif
-        auto* tileGrid = new Widget(scrollContent);
+        auto* tileGrid = inspectorFold(scrollContent, "Operator", &operatorPicker_);
         tileGrid->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 0, 6});
         tileGrid->set_fixed_width(kInspectorContentWidth);
         toneMappingTiles_.clear();
@@ -11746,25 +12370,30 @@ private:
                 continue;
             }
 #endif
-            auto* tile = new InspectorTile(tileGrid, spec.shortName, spec.detail);
+            auto* tile = new InspectorTile(tileGrid, operatorCaption(spec));
             tile->set_fixed_width((kInspectorContentWidth - 6) / 2);
-            tile->set_tooltip(spec.label);
+            const std::string detail = spec.provider == native::EPfsToneMappingProvider::NativeInteractive
+                ? kNativeToneDescription : spec.description;
+            tile->set_tooltip(detail);
             const auto provider = spec.provider;
-            tile->set_callback([this, provider] { selectToneMappingOperator(provider); });
+            tile->set_callback([this, provider] {
+                closeSelector(operatorPicker_);
+                gazePreviewSource_.reset();
+                if (provider == native::EPfsToneMappingProvider::NativeInteractive && viewer_ && viewer_->currentImage())
+                    gazePreviewSource_ = currentToneMappingPfsInputPath();
+                const bool same = selectedToneMappingProvider() == provider;
+                selectToneMappingOperator(provider);
+                if (same && gazePreviewSource_) recomputeToneMapping();
+            });
             toneMappingTiles_.emplace_back(provider, tile);
         }
 
-        toneMappingProviderInfoLabel_ = new Label(scrollContent, "", "sans", 12);
-        toneMappingProviderInfoLabel_->set_fixed_width(kInspectorContentWidth);
-        toneMappingProviderInfoLabel_->set_color(hdrspaceMutedInk(185));
 
         toneMappingPfsPanel_ = new Widget(scrollContent);
-        toneMappingPfsPanel_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        toneMappingPfsPanel_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         toneMappingPfsPanel_->set_fixed_width(kInspectorContentWidth);
         toneMappingPfsPanel_->set_visible(false);
 
-        auto* presetHeader = new InspectorSectionHeader(toneMappingPfsPanel_, "Preset");
-        presetHeader->set_fixed_width(kInspectorContentWidth);
         auto* presetRow = new Widget(toneMappingPfsPanel_);
         presetRow->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 0, 6});
         presetRow->set_fixed_width(kInspectorContentWidth);
@@ -11772,32 +12401,26 @@ private:
         toneMappingPresetDefaultButton_->set_fixed_width((kInspectorContentWidth - 6) / 2);
         toneMappingPresetDefaultButton_->set_tooltip("Defaults from the operator's source code (what pfstools uses without options).");
         toneMappingPresetDefaultButton_->set_callback([this] { applyToneMappingPreset(false); });
-        toneMappingPresetExampleButton_ = new InspectorSegmentButton(presetRow, "Man-page example");
+        toneMappingPresetExampleButton_ = new InspectorSegmentButton(presetRow, "Example");
         toneMappingPresetExampleButton_->set_fixed_width((kInspectorContentWidth - 6) / 2);
-        toneMappingPresetExampleButton_->set_tooltip("Values from the EXAMPLES section of the operator's pfstools man page.");
         toneMappingPresetExampleButton_->set_callback([this] { applyToneMappingPreset(true); });
-        toneMappingPresetNoteLabel_ = new Label(toneMappingPfsPanel_, "", "sans", 12);
-        toneMappingPresetNoteLabel_->set_fixed_width(kInspectorContentWidth);
-        toneMappingPresetNoteLabel_->set_color(hdrspaceMutedInk(185));
 
-        auto* parameterHeader = new InspectorSectionHeader(toneMappingPfsPanel_, "Parameters");
-        parameterHeader->set_fixed_width(kInspectorContentWidth);
         const auto makeParameterSlot = [this](Widget* host, Widget*& outRow, Label*& outLabel, TextBox*& outBox) {
             auto* row = new Widget(host);
             row->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
             row->set_fixed_width(kInspectorContentWidth);
             row->set_visible(false);
-            auto* label = new Label(row, "Parameter", "sans", 13);
+            auto* label = new Label(row, "Parameter", "sans", 12);
             label->set_fixed_width(kInspectorRowLabelWidth);
             label->set_color(hdrspaceMutedInk(215));
             auto* box = smallTextBox(row, "");
             box->set_fixed_width(kInspectorContentWidth - kInspectorRowLabelWidth - 8);
             box->set_fixed_height(kInspectorRowHeight);
-            box->set_font_size(13);
+            box->set_font_size(12);
             box->set_callback([this](std::string_view) {
                 saveToneMappingPfsValues(selectedToneMappingProvider());
                 toneMappingPfsLastCommand_.clear();
-                setToneMappingStatusCaption("Parameters changed. Click the operator or Render full size to update.");
+                setToneMappingStatusCaption("Preview out of date");
                 refreshToneMappingUi();
                 return true;
             });
@@ -11809,12 +12432,12 @@ private:
             auto* check = new InspectorCheckBox(host, "Option");
             check->set_fixed_width(kInspectorContentWidth);
             check->set_fixed_height(kInspectorRowHeight);
-            check->set_font_size(13);
+            check->set_font_size(12);
             check->set_visible(false);
             check->set_callback([this](bool) {
                 saveToneMappingPfsValues(selectedToneMappingProvider());
                 toneMappingPfsLastCommand_.clear();
-                setToneMappingStatusCaption("Options changed. Click the operator or Render full size to update.");
+                setToneMappingStatusCaption("Preview out of date");
                 refreshToneMappingUi();
             });
             return check;
@@ -11829,7 +12452,7 @@ private:
         toneMappingAdvancedButton_ = new InspectorDisclosureButton(toneMappingPfsPanel_, "Advanced");
         toneMappingAdvancedButton_->set_fixed_width(kInspectorContentWidth);
         toneMappingAdvancedBody_ = new Widget(toneMappingPfsPanel_);
-        toneMappingAdvancedBody_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        toneMappingAdvancedBody_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         toneMappingAdvancedBody_->set_fixed_width(kInspectorContentWidth);
         toneMappingAdvancedBody_->set_visible(false);
         toneMappingAdvancedButton_->set_change_callback([this](bool open) {
@@ -11854,18 +12477,17 @@ private:
             toneMappingPfsToggleChecks_[index] = toneMappingPfsBasicToggleSlots_[index];
         }
 
-        auto* outputHeader = new InspectorSectionHeader(toneMappingPfsPanel_, "Output");
-        outputHeader->set_fixed_width(kInspectorContentWidth);
-        auto* previewRow = new Widget(toneMappingPfsPanel_);
+        auto* previewSettings = inspectorFold(toneMappingPfsPanel_, "Preview");
+        auto* previewRow = new Widget(previewSettings);
         previewRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
         previewRow->set_fixed_width(kInspectorContentWidth);
-        auto* previewLabel = new Label(previewRow, "Preview width", "sans", 13);
+        auto* previewLabel = new Label(previewRow, "Preview width", "sans", 12);
         previewLabel->set_fixed_width(kInspectorRowLabelWidth);
         previewLabel->set_color(hdrspaceMutedInk(215));
         toneMappingPfsPreviewWidthBox_ = smallTextBox(previewRow, "Full");
         toneMappingPfsPreviewWidthBox_->set_fixed_width(kInspectorContentWidth - kInspectorRowLabelWidth - 8);
         toneMappingPfsPreviewWidthBox_->set_fixed_height(kInspectorRowHeight);
-        toneMappingPfsPreviewWidthBox_->set_font_size(13);
+        toneMappingPfsPreviewWidthBox_->set_font_size(12);
         toneMappingPfsPreviewWidthBox_->set_units("px");
         toneMappingPfsPreviewWidthBox_->set_value("1024");
         toneMappingPfsPreviewWidthBox_->set_tooltip(
@@ -11878,11 +12500,11 @@ private:
             return true;
         });
 
-        toneMappingPfsRadianceAbsoluteCheck_ = new InspectorCheckBox(toneMappingPfsPanel_, "Radiance input in cd/m² (× 179)");
+        toneMappingPfsRadianceAbsoluteCheck_ = new InspectorCheckBox(previewSettings, "Radiance input in cd/m² (× 179)");
         toneMappingPfsRadianceAbsoluteCheck_->set_checked(true);
         toneMappingPfsRadianceAbsoluteCheck_->set_fixed_width(kInspectorContentWidth);
         toneMappingPfsRadianceAbsoluteCheck_->set_fixed_height(kInspectorRowHeight);
-        toneMappingPfsRadianceAbsoluteCheck_->set_font_size(13);
+        toneMappingPfsRadianceAbsoluteCheck_->set_font_size(12);
         toneMappingPfsRadianceAbsoluteCheck_->set_tooltip(
             "Passes --radiance to pfsin. Keep this on for calibrated Radiance RGBE files whose "
             "stored RGB values are radiometric and require WHITE_EFFICACY=179 for luminance."
@@ -11892,10 +12514,10 @@ private:
             refreshToneMappingUi();
         });
 
-        auto* commandButton = new InspectorDisclosureButton(toneMappingPfsPanel_, "pfstools folder & command");
+        auto* commandButton = new InspectorDisclosureButton(toneMappingPfsPanel_, "Input & command");
         commandButton->set_fixed_width(kInspectorContentWidth);
         auto* commandBody = new Widget(toneMappingPfsPanel_);
-        commandBody->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        commandBody->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         commandBody->set_fixed_width(kInspectorContentWidth);
         commandBody->set_visible(false);
         commandButton->set_change_callback([this, commandBody](bool open) {
@@ -11905,7 +12527,7 @@ private:
         toneMappingPfsToolsBox_ = smallTextBox(commandBody, "pfstools bin directory");
         toneMappingPfsToolsBox_->set_fixed_width(kInspectorContentWidth);
         toneMappingPfsToolsBox_->set_fixed_height(kInspectorRowHeight);
-        toneMappingPfsToolsBox_->set_font_size(13);
+        toneMappingPfsToolsBox_->set_font_size(12);
         toneMappingPfsToolsBox_->set_value(native::detectPfsToolsDirectory().string());
         toneMappingPfsToolsBox_->set_tooltip(
             "Directory containing pfsin, pfsout, pfsgamma, and the pfstmo_* executables. "
@@ -11924,35 +12546,27 @@ private:
         toneMappingPfsCopyCommandButton_->set_fixed_width(kInspectorContentWidth);
         styleSecondaryButton(toneMappingPfsCopyCommandButton_, true);
         toneMappingPfsCopyCommandButton_->set_callback([this] { copyToneMappingPfsCommand(); });
-        auto* pfsMethodLabel = new Label(
-            commandBody,
-            "Previews are rendered by the original pfstools (or Radiance pcond) command and opened "
-            "as a display-referred PNG. The source HDR is never overwritten.",
-            "sans",
-            12
-        );
-        pfsMethodLabel->set_fixed_width(kInspectorContentWidth);
-        pfsMethodLabel->set_color(hdrspaceMutedInk(170));
 
         toneMappingActionBar_ = new InspectorActionBar(toneMappingWindow_);
         toneMappingActionBar_->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 8, 8});
-        toneMappingPfsRenderButton_ = new Button(toneMappingActionBar_, "Render full size");
-        stylePrimaryButton(toneMappingPfsRenderButton_, true);
-        toneMappingPfsRenderButton_->set_fixed_width(156);
-        toneMappingPfsRenderButton_->set_callback([this] { startToneMappingPfsRender(true); });
         toneMappingPfsRestoreButton_ = new Button(toneMappingActionBar_, "Restore HDR");
         styleSecondaryButton(toneMappingPfsRestoreButton_, true);
-        toneMappingPfsRestoreButton_->set_fixed_width(116);
+        toneMappingPfsRestoreButton_->set_fixed_width(kInspectorHalfWidth);
         toneMappingPfsRestoreButton_->set_callback([this] { restoreToneMappingPfsInput(); });
+        toneMappingPfsRenderButton_ = new Button(toneMappingActionBar_, "Render full size");
+        stylePrimaryButton(toneMappingPfsRenderButton_, true);
+        toneMappingPfsRenderButton_->set_fixed_width(kInspectorHalfWidth);
+        toneMappingPfsRenderButton_->set_tooltip("Renders a display-referred PNG. The source HDR is unchanged.");
+        toneMappingPfsRenderButton_->set_callback([this] { startToneMappingPfsRender(true); });
 
         toneMappingNativePanel_ = new Widget(scrollContent);
         toneMappingNativePanel_->set_layout(
-            new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 9}
+            new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap}
         );
         toneMappingNativePanel_->set_fixed_width(kInspectorContentWidth);
         auto* content = toneMappingNativePanel_;
 
-        panelFieldLabel(content, "Input interpretation");
+        content = inspectorFold(toneMappingNativePanel_, "Input interpretation");
         toneMappingInputCombo_ = new ComboBox(
             content,
             {
@@ -11974,7 +12588,8 @@ private:
                 "Luminance Y"
             }
         );
-        toneMappingInputCombo_->set_fixed_width(kInspectorContentWidth);
+        toneMappingInputCombo_->set_font_size(12);
+        toneMappingInputCombo_->set_fixed_size({kInspectorContentWidth, kInspectorRowHeight});
         toneMappingInputCombo_->set_selected_index(0);
         toneMappingInputCombo_->set_chevron_icon(0);
         toneMappingInputCombo_->set_side(Popup::Side::Left);
@@ -12019,7 +12634,7 @@ private:
         toneMappingInputInfoLabel_->set_fixed_width(kInspectorContentWidth);
         toneMappingInputInfoLabel_->set_color(hdrspaceMutedInk(170));
 
-        panelFieldLabel(content, "Source luminance distribution");
+        content = inspectorFold(toneMappingNativePanel_, "Luminance distribution");
         toneMappingDistributionGraph_ = new tev::ProfileGraph(
             content,
             "Left-eye luminance quantile"
@@ -12069,8 +12684,7 @@ private:
 
         toneMappingDistributionSummaryLabel_ = new Label(
             content,
-            "Compute uses the original linear HDR. A 2:1 dual fisheye is "
-            "automatically cropped to its left 180° eye.",
+            "",
             "sans",
             10
         );
@@ -12081,13 +12695,15 @@ private:
             hdrspaceMutedInk(170)
         );
 
-        panelFieldLabel(content, "Adaptation metering");
+        content = toneMappingNativePanel_;
+        panelFieldLabel(content, "Metering");
         toneMappingModeCombo_ = new ComboBox(
             content,
             {"Uniform average", "Center-weighted", "Gaussian gaze spot"},
             {"Uniform average", "Center-weighted", "Gaussian gaze spot"}
         );
-        toneMappingModeCombo_->set_fixed_width(kInspectorContentWidth);
+        toneMappingModeCombo_->set_font_size(12);
+        toneMappingModeCombo_->set_fixed_size({kInspectorContentWidth, kInspectorRowHeight});
         toneMappingModeCombo_->set_selected_index(2);
         toneMappingModeCombo_->set_chevron_icon(0);
         toneMappingModeCombo_->set_side(Popup::Side::Left);
@@ -12130,7 +12746,7 @@ private:
                     toneMappingModeCombo_->set_selected_index(2);
                 }
                 viewer_->setAiMaskPickMode(tev::ImageViewer::EAiMaskPickMode::ToneMappingGaze);
-                setToneMappingStatusCaption("Click anywhere in the HDR view to move the adaptation point");
+                setToneMappingStatusCaption("Pick gaze point");
             } else if (viewer_->aiMaskPickMode() == tev::ImageViewer::EAiMaskPickMode::ToneMappingGaze) {
                 viewer_->setAiMaskPickMode(tev::ImageViewer::EAiMaskPickMode::None);
             }
@@ -12149,7 +12765,7 @@ private:
         toneMappingProtectHighlightsCheck_->set_checked(true);
         toneMappingProtectHighlightsCheck_->set_fixed_width(kInspectorContentWidth);
         toneMappingProtectHighlightsCheck_->set_fixed_height(kInspectorRowHeight);
-        toneMappingProtectHighlightsCheck_->set_font_size(14);
+        toneMappingProtectHighlightsCheck_->set_font_size(12);
         toneMappingProtectHighlightsCheck_->set_tooltip(
             "Measures the maximum sampled linear RGB value inside 3σ of the gaze point "
             "and caps exposure before the selected Viewer tone map can clip it."
@@ -12162,7 +12778,7 @@ private:
         auto* highlightRow = new Widget(content);
         highlightRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 8, 0});
         highlightRow->set_fixed_width(kInspectorContentWidth);
-        auto* highlightLabel = new Label(highlightRow, "Highlight headroom", "sans", 14);
+        auto* highlightLabel = new Label(highlightRow, "Highlight headroom", "sans", 12);
         highlightLabel->set_fixed_width(kInspectorHalfWidth);
         highlightLabel->set_color(hdrspaceMutedInk(220));
         toneMappingHighlightHeadroomBox_ = smallTextBox(highlightRow, "0.95");
@@ -12176,13 +12792,14 @@ private:
             return true;
         });
 
-        panelFieldLabel(content, "Projection");
+        content = inspectorFold(toneMappingNativePanel_, "Projection");
         toneMappingProjectionCombo_ = new ComboBox(
             content,
             {"Auto from HDR", "Angular (-vta)", "Hemispherical (-vth)", "Perspective / flat"},
             {"Auto from HDR", "Angular (-vta)", "Hemispherical (-vth)", "Perspective / flat"}
         );
-        toneMappingProjectionCombo_->set_fixed_width(kInspectorContentWidth);
+        toneMappingProjectionCombo_->set_font_size(12);
+        toneMappingProjectionCombo_->set_fixed_size({kInspectorContentWidth, kInspectorRowHeight});
         toneMappingProjectionCombo_->set_selected_index(0);
         toneMappingProjectionCombo_->set_chevron_icon(0);
         toneMappingProjectionCombo_->set_side(Popup::Side::Left);
@@ -12192,7 +12809,7 @@ private:
             recomputeToneMapping();
         });
 
-        panelFieldLabel(content, "Display / viewing profile");
+        content = inspectorFold(toneMappingNativePanel_, "Display profile");
         toneMappingDisplayProfileCombo_ = new ComboBox(
             content,
             {
@@ -12208,7 +12825,8 @@ private:
                 "Custom"
             }
         );
-        toneMappingDisplayProfileCombo_->set_fixed_width(kInspectorContentWidth);
+        toneMappingDisplayProfileCombo_->set_font_size(12);
+        toneMappingDisplayProfileCombo_->set_fixed_size({kInspectorContentWidth, kInspectorRowHeight});
         toneMappingDisplayProfileCombo_->set_selected_index(0);
         toneMappingDisplayProfileCombo_->set_chevron_icon(0);
         toneMappingDisplayProfileCombo_->set_side(Popup::Side::Left);
@@ -12227,7 +12845,7 @@ private:
         toneMappingUseDisplayGeometryCheck_->set_checked(true);
         toneMappingUseDisplayGeometryCheck_->set_fixed_width(kInspectorContentWidth);
         toneMappingUseDisplayGeometryCheck_->set_fixed_height(kInspectorRowHeight);
-        toneMappingUseDisplayGeometryCheck_->set_font_size(14);
+        toneMappingUseDisplayGeometryCheck_->set_font_size(12);
         toneMappingUseDisplayGeometryCheck_->set_tooltip(
             "Fits the HDR image to the profile resolution, then converts pixel distance "
             "to degrees at the stated viewing distance."
@@ -12241,7 +12859,7 @@ private:
             auto* column = new Widget(parent);
             column->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 2, 0});
             column->set_fixed_width(kInspectorHalfWidth);
-            auto* fieldLabel = new Label(column, label, "sans", 14);
+            auto* fieldLabel = new Label(column, label, "sans", 12);
             fieldLabel->set_color(hdrspaceMutedInk(210));
             auto* field = smallTextBox(column, value);
             field->set_value(value);
@@ -12291,7 +12909,7 @@ private:
         toneMappingApplyReferenceWhiteCheck_->set_checked(true);
         toneMappingApplyReferenceWhiteCheck_->set_fixed_width(kInspectorContentWidth);
         toneMappingApplyReferenceWhiteCheck_->set_fixed_height(kInspectorRowHeight);
-        toneMappingApplyReferenceWhiteCheck_->set_font_size(14);
+        toneMappingApplyReferenceWhiteCheck_->set_font_size(12);
         toneMappingApplyReferenceWhiteCheck_->set_tooltip(
             "Requests this reference white through the Viewer HDR pipeline. The nominal peak "
             "describes the profile; exact physical nits still require display calibration."
@@ -12309,7 +12927,7 @@ private:
         toneMappingDisplayProfileInfoLabel_->set_color(hdrspaceMutedInk(170));
         applyToneMappingDisplayProfile(0);
 
-        panelFieldLabel(content, "Display mapping");
+        content = inspectorFold(toneMappingNativePanel_, "Display mapping");
         toneMappingOutputCombo_ = new ComboBox(
             content,
             {
@@ -12325,7 +12943,8 @@ private:
                 "Gamma"
             }
         );
-        toneMappingOutputCombo_->set_fixed_width(kInspectorContentWidth);
+        toneMappingOutputCombo_->set_font_size(12);
+        toneMappingOutputCombo_->set_fixed_size({kInspectorContentWidth, kInspectorRowHeight});
         toneMappingOutputCombo_->set_selected_index(0);
         toneMappingOutputCombo_->set_chevron_icon(0);
         toneMappingOutputCombo_->set_side(Popup::Side::Left);
@@ -12341,7 +12960,7 @@ private:
         auto* greyRow = new Widget(content);
         greyRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 8, 0});
         greyRow->set_fixed_width(kInspectorContentWidth);
-        auto* greyLabel = new Label(greyRow, "Target grey", "sans", 14);
+        auto* greyLabel = new Label(greyRow, "Target grey", "sans", 12);
         greyLabel->set_fixed_width(kInspectorHalfWidth);
         greyLabel->set_color(hdrspaceMutedInk(220));
         toneMappingTargetGreyBox_ = smallTextBox(greyRow, "0.18");
@@ -12353,7 +12972,7 @@ private:
             return true;
         });
 
-        panelFieldLabel(content, "Adaptation timing");
+        content = inspectorFold(toneMappingNativePanel_, "Adaptation timing");
         auto* timingButtons = new Widget(content);
         timingButtons->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 8, 0});
         timingButtons->set_fixed_width(kInspectorContentWidth);
@@ -12372,18 +12991,19 @@ private:
         auto* brightColumn = new Widget(tauRow);
         brightColumn->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 2, 0});
         brightColumn->set_fixed_width(kInspectorHalfWidth);
-        auto* brightLabel = new Label(brightColumn, "Bright τ (s)", "sans", 14);
+        auto* brightLabel = new Label(brightColumn, "Bright τ (s)", "sans", 12);
         brightLabel->set_color(hdrspaceMutedInk(210));
         toneMappingBrightTauBox_ = smallTextBox(brightColumn, "0.4");
         toneMappingBrightTauBox_->set_value("0.4");
         auto* darkColumn = new Widget(tauRow);
         darkColumn->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 2, 0});
         darkColumn->set_fixed_width(kInspectorHalfWidth);
-        auto* darkLabel = new Label(darkColumn, "Dark τ (s)", "sans", 14);
+        auto* darkLabel = new Label(darkColumn, "Dark τ (s)", "sans", 12);
         darkLabel->set_color(hdrspaceMutedInk(210));
         toneMappingDarkTauBox_ = smallTextBox(darkColumn, "4.0");
         toneMappingDarkTauBox_->set_value("4.0");
 
+        content = toneMappingNativePanel_;
         toneMappingEnableButton_ = new Button(content, "Enable live adaptation");
         toneMappingEnableButton_->set_fixed_width(kInspectorContentWidth);
         toneMappingEnableButton_->set_flags(Button::ToggleButton);
@@ -12408,7 +13028,7 @@ private:
         toneMappingResetButton_->set_callback([this] { resetToneMappingDisplay(); });
 
         toneMappingResultLabel_ = new Label(
-            content,
+            inspectorFold(content, "Adaptation details"),
             "Adaptation luminance: --\n"
             "Input interpretation: --\n"
             "Target exposure: --\n"
@@ -12421,45 +13041,138 @@ private:
         toneMappingResultLabel_->set_fixed_width(kInspectorContentWidth);
         toneMappingResultLabel_->set_color(hdrspaceMutedInk(220));
 
-        auto* methodLabel = new Label(
-            content,
-            "The gaze point weights decoded linear luminance with a Gaussian measured at the eye "
-            "from the selected display profile. All finite samples are retained; no percentile clipping is used. "
-            "Optional highlight protection caps the same global exposure from the maximum sampled RGB value inside 3σ. "
-            "Absolute cd/m² is reported only when the header or manual scale defines it.",
-            "sans",
-            11
+        toneMappingResultLabel_->set_tooltip(
+            "Gaussian gaze weighting uses the selected display profile. Highlight protection uses peak RGB within 3σ. "
+            "Absolute cd/m² requires a header or manual scale."
         );
-        methodLabel->set_fixed_width(kInspectorContentWidth);
-        methodLabel->set_color(hdrspaceMutedInk(170));
 
         configureToneMappingProviderUi();
         refreshToneMappingUi();
     }
+
+    // Keep one owner for every operation. These shortcuts delegate to the
+    // inspector or its existing handler, including all availability checks.
+    struct PreviewCommand {
+        HdrspaceTabButton* tab;
+        RightPlane plane;
+        int width;
+        std::function<bool()> available;
+        std::function<bool()> selected;
+    };
+    std::vector<PreviewCommand> previewCommands_;
+
+    void buildPreviewCommands() {
+        auto add = [this](RightPlane plane, const char* name, int width, std::function<void()> callback,
+                           std::function<bool()> available = {}, std::function<bool()> selected = {}) {
+            auto* tab = new HdrspaceTabButton(workspacePreviewBar_, name);
+            tab->set_callback(std::move(callback));
+            tab->set_visible(false);
+            previewCommands_.push_back({tab, plane, width, std::move(available), std::move(selected)});
+        };
+        using P = RightPlane;
+        add(P::ImageViewer, "Display", 76, [this] { viewer_->scrollSidebarTo(0.f); });
+        add(P::ImageViewer, "Crop", 58, [this] { viewer_->focusCropControls(); });
+        add(P::ImageViewer, "Histogram", 92, [this] { viewer_->scrollSidebarTo(1.f); });
+        add(P::ToneMapping, "Operators", 92, [this] {
+            toneMappingScroll_->set_scroll(0.f);
+            if (operatorPicker_ && !operatorPicker_->pushed()) {
+                operatorPicker_->set_pushed(true);
+                operatorPicker_->change_callback()(true);
+            }
+            relayoutDesktopPanelsPreserveViewerUi();
+        });
+        add(P::ToneMapping, "Restore HDR", 110, [this] { toneMappingPfsRestoreButton_->callback()(); },
+            [this] { return toneMappingPfsRestoreButton_ && toneMappingPfsRestoreButton_->visible_recursive() &&
+                           toneMappingPfsRestoreButton_->enabled(); });
+        add(P::MergeHdr, "Basic", 68, [this] { setMergeExpertMode(false); }, {}, [this] { return !mergeExpertMode_; });
+        add(P::MergeHdr, "Expert", 72, [this] { setMergeExpertMode(true); }, {}, [this] { return mergeExpertMode_; });
+        add(P::EvaluateGlare, "Scene + sources", 128, [this] { glareSceneButton_->callback()(); },
+            [this] { return glareResult_ && !viewer_->currentReference(); }, [this] { return glareScene_; });
+        add(P::EvaluateGlare, "Luminance", 97, [this] { glareLuminanceButton_->callback()(); },
+            [this] { return glareResult_.has_value(); }, [this] { return glareResult_ && !glareScene_; });
+        add(P::EvaluateGlare, "Report", 70, [this] { openGlareReportWindow(); },
+            [this] { return glareResult_.has_value(); });
+        add(P::ImageStatistics, "Expand graphs", 128, [this] { openGraphPreviewWindow(GraphPreviewSource::ImageStatistics); },
+            [this] { return imageStatsResult_ && !imageStatsResult_->graphs.empty(); });
+        add(P::Blur, "Source profiles", 132, [this] { openGraphPreviewWindow(GraphPreviewSource::Blur); },
+            [this] { return blurProfileGraphRows_ && blurProfileGraphRows_->visible(); });
+        add(P::PerceptualMaps, "Map", 60, [this] { setPerceptualShowOriginal(false); },
+            [this] { return perceptualShowMapButton_ && perceptualShowMapButton_->enabled(); },
+            [this] { return viewer_->perceptualMapShown() && !perceptualSplit_; });
+        add(P::PerceptualMaps, "Split", 60, [this] { setPerceptualShowOriginal(false, true); },
+            [this] { return perceptualSplitButton_ && perceptualSplitButton_->enabled(); },
+            [this] { return viewer_->perceptualMapShown() && perceptualSplit_; });
+        add(P::PerceptualMaps, "Original", 82, [this] { setPerceptualShowOriginal(true); },
+            [this] { return perceptualShowOriginalButton_ && perceptualShowOriginalButton_->enabled(); },
+            [this] { return !viewer_->perceptualMapShown(); });
+        for (bool positive : {true, false}) {
+            auto target = [this, positive] { return positive ? glareAiPickPositiveButton_ : glareAiPickNegativeButton_; };
+            add(P::AiSegmentation, positive ? "Pick +" : "Pick −", 66, [target] {
+                auto* button = target();
+                button->set_pushed(!button->pushed());
+                button->change_callback()(button->pushed());
+            }, [target] { return target() && target()->enabled(); }, [target] { return target() && target()->pushed(); });
+        }
+        add(P::AiSegmentation, "Undo", 62, [this] { glareAiPointUndoButton_->callback()(); },
+            [this] { return glareAiPointUndoButton_ && glareAiPointUndoButton_->enabled(); });
+        add(P::AiSegmentation, "Clear", 62, [this] { glareAiPointClearButton_->callback()(); },
+            [this] { return glareAiPointClearButton_ && glareAiPointClearButton_->enabled(); });
+    }
+
+    bool layoutPreviewCommands(int availableWidth) {
+        const bool show = !focusMode_ &&
+            (activeRightPlane_ != RightPlane::MergeHdr || activeLeftSection_ == LeftSection::Merge) &&
+            (activeRightPlane_ != RightPlane::AiSegmentation || !aiSegPanelHeader_ || aiSegPanelHeader_->caption() != "View Volume");
+        int x = 8;
+        bool missingCommand = !show;
+        for (const auto& item : previewCommands_) {
+            auto* tab = item.tab;
+            const bool visible = show && item.plane == activeRightPlane_ && x + item.width <= availableWidth;
+            tab->set_visible(visible);
+            if (!visible && item.plane == activeRightPlane_) missingCommand = true;
+            if (!visible) continue;
+            tab->set_enabled(!item.available || item.available());
+            tab->set_pushed(item.selected && item.selected());
+            tab->set_position({x, 0});
+            tab->set_fixed_size({item.width, kHdrspacePreviewBarHeight});
+            tab->set_size(tab->fixed_size());
+            x += item.width;
+        }
+        Widget* fallback = activeRightPlane_ == RightPlane::AiSegmentation ? pickFallback_ :
+            activeRightPlane_ == RightPlane::PerceptualMaps ? displayFallback_ :
+            activeRightPlane_ == RightPlane::MergeHdr ? mergeFallback_ : nullptr;
+        if (fallback && fallback->visible() != missingCommand) {
+            fallback->set_visible(missingCommand);
+            fallback->parent()->perform_layout(viewer_->nvg_context());
+        }
+        return x != 8;
+    }
+
 
     void buildRightPlaneTabsUi() {
         workspaceHeader_ = new DesktopFooterRailWindow(viewer_, "");
         workspaceHeader_->setMovable(false);
         workspaceHeader_->setBeforeDraw([this] { layoutHdrspaceChrome(); });
         workspaceBrandMark_ = new HdrspaceBrandMark(workspaceHeader_);
-        workspaceBrand_ = new Label(workspaceHeader_, "hdrspace", "sans-bold", 18);
+        workspaceBrand_ = new Label(workspaceHeader_, "hdrspace", "sans-bold", 13);
         workspaceBrand_->set_color(hdrspaceInk());
         workspaceRailToggle_ = new PanelToggleButton(workspaceHeader_, PanelToggleButton::Side::Left);
         workspaceRailToggle_->set_tooltip("Collapse the tool list (Ctrl+Cmd+S)");
         workspaceRailToggle_->set_callback([this] { toggleToolRail(); });
-        workspaceCrumbGroup_ = new Label(workspaceHeader_, "", "sans", 14);
-        workspaceCrumbGroup_->set_color(hdrspaceMutedInk());
-        workspaceCrumbTool_ = new Label(workspaceHeader_, "", "sans-bold", 14);
-        workspaceCrumbTool_->set_color(hdrspaceInk());
-        workspaceOpen_ = new Button(workspaceHeader_, "Open...");
+        workspaceDimensions_ = new Label(workspaceHeader_, "", "sans", 11);
+        workspaceDimensions_->set_color(hdrspaceMutedInk());
+        workspacePreviewBar_ = new DesktopFooterRailWindow(viewer_, "");
+        workspaceToolName_ = new Label(workspacePreviewBar_, "", "sans-bold", 13);
+        workspaceToolName_->set_color(hdrspaceInk());
+        workspaceOpen_ = new WorkspaceCommand(workspaceHeader_, "Open", FA_FOLDER_OPEN);
         styleSecondaryButton(workspaceOpen_, true);
         workspaceOpen_->set_tooltip("Open an image (Cmd+O).");
         workspaceOpen_->set_callback([this] { viewer_->openImageDialog(); });
-        workspaceExport_ = new Button(workspaceHeader_, "Export image");
+        workspaceExport_ = new WorkspaceCommand(workspaceHeader_, "Export", FA_FILE_EXPORT);
         styleSecondaryButton(workspaceExport_, true);
         workspaceExport_->set_tooltip("Save the current image. Each analysis also retains its scientific export controls.");
         workspaceExport_->set_callback([this] { viewer_->saveImageDialog(); });
-        workspaceSettings_ = new Button(workspaceHeader_, "", FA_COG);
+        workspaceSettings_ = new WorkspaceCommand(workspaceHeader_, "", FA_COG);
         styleUtilityButton(workspaceSettings_);
         workspaceSettings_->set_tooltip("Settings and tool locations");
         workspaceSettings_->set_callback([this] {
@@ -12468,9 +13181,10 @@ private:
             setActiveSection(LeftSection::Settings);
             refreshHdrspaceNavigation();
         });
-        workspaceHelp_ = new Button(workspaceHeader_, "", FA_QUESTION);
+        workspaceHelp_ = new WorkspaceCommand(workspaceHeader_, "", FA_QUESTION);
         styleUtilityButton(workspaceHelp_);
-        workspaceHelp_->set_tooltip("Help, keyboard shortcuts and About (?)");
+        workspaceHelp_->set_tooltip("Live workflow, shortcuts and About (?)");
+        viewer_->setWorkflowHelp([this] { toggleWorkflow(); });
         workspaceHelp_->set_callback([this] { viewer_->toggleHelpWindow(); });
         workspaceInspector_ = new PanelToggleButton(workspaceHeader_, PanelToggleButton::Side::Right);
         workspaceInspector_->set_tooltip("Hide inspector (Cmd+B)");
@@ -12478,14 +13192,9 @@ private:
 
         workspaceRail_ = new DesktopFooterRailWindow(viewer_, "");
         workspaceRail_->setMovable(false);
-        auto addHeading = [this](const std::string& group, const std::string& title) {
-            auto* label = new Label(workspaceRail_, title, "sans-bold", 11);
-            label->set_color(hdrspaceMutedInk(200));
-            hdrspaceRailHeadings_.emplace_back(group, label);
-        };
         auto addItem = [this](const std::string& group, const std::string& name, const std::string& detail, int icon,
                               RightPlane plane, LeftSection section, RailFocus focus, int shortcutKey) {
-            auto* button = new HdrspaceRailButton(workspaceRail_, name, icon, detail);
+            auto* button = new HdrspaceRailButton(workspaceRail_, name, icon);
             const std::string label = detail.empty() ? name : name + " (" + detail + ")";
 #if defined(__APPLE__)
             constexpr const char* kToolShortcut = "Opt+Cmd";
@@ -12504,43 +13213,42 @@ private:
             button->set_callback([this, index] { activateRailItem(index); });
             hdrspaceRail_.push_back({group, name, plane, section, focus, shortcutKey, button});
         };
-        addHeading("View", "VIEW");
         addItem("View", "Viewer", "", FA_IMAGE, RightPlane::ImageViewer, LeftSection::Merge, RailFocus::None, GLFW_KEY_1);
         addItem("View", "Tonemapping", "", FA_ADJUST, RightPlane::ToneMapping, LeftSection::Merge, RailFocus::None, GLFW_KEY_2);
-        addHeading("Capture", "CAPTURE");
         addItem("Capture", "Merge HDR", "", FA_LAYER_GROUP, RightPlane::MergeHdr, LeftSection::Merge, RailFocus::None, GLFW_KEY_3);
         addItem("Capture", "Calibrate", "color · shutter · aperture", FA_BULLSEYE, RightPlane::MergeHdr, LeftSection::Color, RailFocus::None, 0);
-        addHeading("Process", "PROCESS");
         addItem("Process", "Crop & Projection", "", FA_CROP_ALT, RightPlane::ImageViewer, LeftSection::Merge, RailFocus::Crop, 0);
         addItem("Process", "Blur", "physical · vision", FA_TINT, RightPlane::Blur, LeftSection::Merge, RailFocus::None, 0);
-        addHeading("Analyze", "ANALYZE");
         addItem("Analyze", "Glare", "", FA_SUN, RightPlane::EvaluateGlare, LeftSection::Merge, RailFocus::None, GLFW_KEY_4);
         addItem("Analyze", "Statistics", "", FA_CHART_BAR, RightPlane::ImageStatistics, LeftSection::Merge, RailFocus::None, 0);
         addItem("Analyze", "View Visibility", "", FA_EYE, RightPlane::ViewVisibility, LeftSection::Merge, RailFocus::None, GLFW_KEY_5);
         addItem("Analyze", "View Volume", "VOS", FA_CUBE, RightPlane::AiSegmentation, LeftSection::Merge, RailFocus::Vos, 0);
         addItem("Analyze", "Perceptual maps", "", FA_BRAIN, RightPlane::PerceptualMaps, LeftSection::Merge, RailFocus::None, 0);
-        addHeading("Masks", "MASKS");
         addItem("Masks", "AI Segmentation", "", FA_OBJECT_GROUP, RightPlane::AiSegmentation, LeftSection::Merge, RailFocus::Top, 0);
-        addHeading("Scene", "SCENE");
         addItem("Scene", "Create View", "", FA_HOME, RightPlane::CreateView, LeftSection::Merge, RailFocus::None, 0);
         viewer_->setAppShortcutHandler([this](int key, int modifiers) { return handleHdrspaceShortcut(key, modifiers); });
 
-        workspacePreviewBar_ = new DesktopFooterRailWindow(viewer_, "");
         workspacePreviewBar_->setMovable(false);
-        workspaceFilename_ = new Label(workspacePreviewBar_, "Open an HDR image to begin", "sans", 13);
-        workspaceFilename_->set_color(hdrspaceMutedInk());
-        workspaceFit_ = new Button(workspacePreviewBar_, "Fit");
+        workspaceFilename_ = new Label(workspaceHeader_, "", "sans-bold", 13);
+        filmstripToggle_ = new WorkspaceCommand(workspacePreviewBar_, "", FA_IMAGES);
+        filmstripToggle_->set_tooltip("Show or hide recent images. Click a thumbnail to open or right-click for reference.");
+        filmstripToggle_->set_callback([this] {
+            filmstripOverride_ = !showFilmstrip();
+            relayoutDesktopPanelsPreserveViewerUi();
+        });
+        workspaceFilename_->set_color(hdrspaceInk());
+        workspaceFit_ = new WorkspaceCommand(workspacePreviewBar_, "Fit");
         styleUtilityButton(workspaceFit_);
         workspaceFit_->set_callback([this] {
             if (auto image = viewer_->currentImage()) viewer_->imageCanvas()->fitImageToScreen(*image);
             viewer_->redraw();
         });
-        workspaceActual_ = new Button(workspacePreviewBar_, "1:1");
+        workspaceActual_ = new WorkspaceCommand(workspacePreviewBar_, "1:1");
         styleUtilityButton(workspaceActual_);
         workspaceActual_->set_callback([this] { viewer_->imageCanvas()->resetTransform(); viewer_->redraw(); });
         workspaceFit_->set_tooltip("Fit the image to the canvas (Cmd+9 or F)");
         workspaceActual_->set_tooltip("Actual size (Cmd+0)");
-        workspaceFocus_ = new Button(workspacePreviewBar_, "", FA_EXPAND_ARROWS_ALT);
+        workspaceFocus_ = new WorkspaceCommand(workspacePreviewBar_, "", FA_EXPAND_ARROWS_ALT);
         styleUtilityButton(workspaceFocus_);
         workspaceFocus_->set_tooltip("Focus on the image: hide tools, inspector and strips (Shift+Cmd+F)");
         workspaceFocus_->set_callback([this] { toggleFocusMode(); });
@@ -12562,7 +13270,7 @@ private:
                     }
                     viewer_->imageCanvas()->setChannelMask(tev::EChannelMask::Red | tev::EChannelMask::Green | tev::EChannelMask::Blue);
                     if (i == 3) loadViewVisibilityPairIntoCanvas(true);
-                    else previewViewVisibilityImage(selected, i == 0 ? "Reference" : i == 1 ? "Test" : "Mask", true);
+                    else previewViewVisibilityImage(selected, true);
                 } else previewViewVisibilityResult();
                 hdrspaceVisibilityPreview_ = static_cast<int>(i);
                 refreshHdrspaceNavigation();
@@ -12587,6 +13295,7 @@ private:
             });
             workspaceCreateViewButtons_[i] = button;
         }
+        buildPreviewCommands();
         workspaceStatus_ = new DesktopFooterRailWindow(viewer_, "");
         workspaceStatus_->setMovable(false);
         workspaceStatusLabel_ = new Label(workspaceStatus_, "hdrspace  |  Native HDR workspace", "sans", 12);
@@ -12629,6 +13338,24 @@ private:
         }
         return -1;
     }
+
+    hdrspace::help::WorkflowMap* workflow_ = nullptr;
+    bool helpSingleProjection_ = false, helpVignette_ = false;
+    void toggleWorkflow() {
+        if (!workflow_) {
+            workflow_ = new hdrspace::help::WorkflowMap(viewer_,
+                [this] { return currentWorkflow(); },
+                [this](int tab) { viewer_->showHelpReference(tab); },
+                [this] { layoutHdrspaceChrome(); });
+        } else {
+            workflow_->set_visible(!workflow_->visible());
+            if (workflow_->visible()) workflow_->setCompact(false);
+        }
+        layoutHdrspaceChrome();
+        viewer_->redraw();
+    }
+
+#include "native/WorkflowState.inl"
 
     void activateRailItem(size_t index) {
         if (index >= hdrspaceRail_.size() || !viewer_) {
@@ -12676,6 +13403,10 @@ private:
     }
 
     bool handleHdrspaceShortcut(int key, int modifiers) {
+        if (key == GLFW_KEY_ESCAPE && workflow_ && workflow_->visible() && !viewer_->referenceOpen()) {
+            toggleWorkflow();
+            return true;
+        }
         const int mods = modifiers & (GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER);
 #if defined(__APPLE__)
         constexpr int kCommand = GLFW_MOD_SUPER;
@@ -12713,7 +13444,8 @@ private:
             focusMode_ = false;
             leftRailCollapsed_ = false;
         } else {
-            leftRailCollapsed_ = !leftRailCollapsed_;
+            leftRailCollapsed_ = !compactTools();
+            railManuallyExpanded_ = !leftRailCollapsed_;
         }
         refreshHdrspaceNavigation();
         relayoutDesktopPanelsPreserveViewerUi();
@@ -12751,11 +13483,20 @@ private:
         if (focusMode_) {
             return 0;
         }
-        return leftRailCollapsed_ ? kHdrspaceRailCollapsedWidth : kHdrspaceRailExpandedWidth;
+        // Preserve canvas space on small screens unless the user expands the tools.
+        return compactTools() ? kHdrspaceRailCollapsedWidth : kHdrspaceRailExpandedWidth;
+    }
+
+    bool compactTools() const {
+        return leftRailCollapsed_ || (!railManuallyExpanded_ && viewer_ && viewer_->size().x() < 1100);
+    }
+
+    bool showFilmstrip() const {
+        return !focusMode_ && !recentHdrEntries_.empty() && filmstripOverride_.value_or(recentHdrEntries_.size() > 1);
     }
 
     int hdrspaceBottomReserve() const {
-        return focusMode_ ? kHdrspaceStatusHeight : kHdrspaceBottomReserve;
+        return focusMode_ ? kHdrspaceStatusHeight : kReadoutHeight + (showFilmstrip() ? kFilmstripHeight : 0);
     }
 
     int hdrspaceRightReserve() const {
@@ -12811,25 +13552,22 @@ private:
         const int active = railItemForActivePlane();
         for (size_t i = 0; i < hdrspaceRail_.size(); ++i) {
             hdrspaceRail_[i].button->setSelected(static_cast<int>(i) == active);
-            hdrspaceRail_[i].button->setCompact(leftRailCollapsed_);
+            hdrspaceRail_[i].button->setCompact(compactTools());
             hdrspaceRail_[i].button->set_pushed(false);
         }
-        std::string group;
         std::string tool;
         if (active >= 0) {
-            group = hdrspaceRail_[static_cast<size_t>(active)].group + "  ›";
             tool = hdrspaceRail_[static_cast<size_t>(active)].name;
         } else {
             tool = activeRightPlane_ == RightPlane::MergeHdr && activeLeftSection_ == LeftSection::Settings
                 ? std::string("Settings") : rightPlaneTitle(activeRightPlane_);
         }
-        if (workspaceCrumbGroup_ && workspaceCrumbGroup_->caption() != group) workspaceCrumbGroup_->set_caption(group);
-        if (workspaceCrumbTool_ && workspaceCrumbTool_->caption() != tool) workspaceCrumbTool_->set_caption(tool);
+        if (workspaceToolName_ && workspaceToolName_->caption() != tool) workspaceToolName_->set_caption(tool);
         const bool railShown = !focusMode_;
         const bool inspectorShown = !rightInspectorCollapsed_;
         if (workspaceRailToggle_) {
-            workspaceRailToggle_->setPanelVisible(railShown && !leftRailCollapsed_);
-            workspaceRailToggle_->set_tooltip(!railShown || leftRailCollapsed_
+            workspaceRailToggle_->setPanelVisible(railShown && !compactTools());
+            workspaceRailToggle_->set_tooltip(!railShown || compactTools()
                 ? "Expand the tool list (Ctrl+Cmd+S)" : "Collapse the tool list (Ctrl+Cmd+S)");
         }
         if (workspaceInspector_) {
@@ -12856,8 +13594,6 @@ private:
                 workspaceCreateViewButtons_[i]->set_enabled(i != 2 || createViewPreviewRequested_);
             }
         }
-        workspaceFilename_->set_visible(activeRightPlane_ != RightPlane::ViewVisibility &&
-                                        activeRightPlane_ != RightPlane::CreateView);
         layoutHdrspaceChrome();
     }
 
@@ -12871,81 +13607,100 @@ private:
         const int headerHeight = kHdrspaceHeaderHeight;
         const int railWidth = hdrspaceRailWidth();
         const int canvasWidth = std::max(320, width - railWidth - hdrspaceRightReserve());
+        if (workflow_ && workflow_->visible()) {
+            const int top = workflow_->isCompact() ? height - (focusMode_ ? kHdrspaceStatusHeight : kReadoutHeight)
+                : headerHeight + (height >= 700 ? kHdrspacePreviewBarHeight : 0);
+            place(workflow_, railWidth, top, canvasWidth, height-top);
+        }
         place(workspaceHeader_, 0, 0, width, headerHeight);
         place(workspaceBrandMark_, 16, 15, 22, 22);
-        place(workspaceBrand_, 45, 14, 82, 24);
-        place(workspaceRailToggle_, 132, 12, 30, 28);
+        place(workspaceBrand_, 45, 16, 98, 24);
+        place(workspaceRailToggle_, 145, 12, 30, 28);
         place(workspaceInspector_, width - 40, 12, 30, 28);
         place(workspaceHelp_, width - 74, 12, 30, 28);
         place(workspaceSettings_, width - 108, 12, 30, 28);
-        place(workspaceExport_, width - 234, 12, 118, 28);
-        place(workspaceOpen_, width - 318, 12, 76, 28);
-        const int crumbX = std::max(176, railWidth + 16);
-        const int crumbLimit = std::max(crumbX + 80, width - 330);
-        const int groupWidth = !workspaceCrumbGroup_ || workspaceCrumbGroup_->caption().empty() ? 0
-            : static_cast<int>(std::ceil(hdrspaceTextWidth(std::string(workspaceCrumbGroup_->caption()), "sans", 14.0f))) + 8;
-        place(workspaceCrumbGroup_, crumbX, 14, std::max(1, groupWidth), 24);
-        place(workspaceCrumbTool_, crumbX + groupWidth, 14, std::max(40, crumbLimit - crumbX - groupWidth), 24);
+        place(workspaceExport_, width - 206, 10, 90, 32);
+        place(workspaceOpen_, width - 294, 10, 82, 32);
+        const auto image = viewer_->currentImage();
+        const std::string name = image ? image->path().filename().string() : "";
+        const std::string dimensions = image ? std::format("{} × {}", image->size().x(), image->size().y()) : "";
+        const int dimWidth = dimensions.empty() ? 0 : static_cast<int>(std::ceil(hdrspaceTextWidth(dimensions, "sans", 11))) + 18;
+        const int filenameWidth = std::max(70, width - 494 - dimWidth);
+        const std::string filenameKey = std::format("{}\n{}", name, filenameWidth);
+        if (filenameKey != hdrspaceFilenameFitKey_) {
+            hdrspaceFilenameFitKey_ = filenameKey;
+            hdrspaceFilenameFitValue_ = fitTextMiddle(name, "sans-bold", 13, filenameWidth - 6);
+            workspaceFilename_->set_caption(hdrspaceFilenameFitValue_);
+            workspaceFilename_->set_tooltip(name);
+        }
+        const int nameWidth = static_cast<int>(std::ceil(hdrspaceTextWidth(hdrspaceFilenameFitValue_, "sans-bold", 13))) + 4;
+        const int docX = std::max(181, std::min((width - nameWidth - dimWidth) / 2, width - 305 - nameWidth - dimWidth));
+        place(workspaceFilename_, docX, 17, nameWidth + 4, 22);
+        if (workspaceDimensions_->caption() != dimensions) workspaceDimensions_->set_caption(dimensions);
+        place(workspaceDimensions_, docX + nameWidth + 13, 18, std::max(1, dimWidth), 22);
 
+        workspaceRailToggle_->setPanelVisible(!focusMode_ && !compactTools());
         workspaceRail_->set_visible(railWidth > 0);
-        place(workspaceRail_, 0, headerHeight, std::max(1, railWidth), std::max(100, height - headerHeight - kHdrspaceStatusHeight));
-        int y = 10;
-        std::string currentGroup;
+        place(workspaceRail_, 0, headerHeight, std::max(1, railWidth), std::max(100, height - headerHeight));
+        const bool compact = compactTools();
+        int y = 16;
+        const int toolCount = std::max(1, static_cast<int>(hdrspaceRail_.size()));
+        const int stride = std::clamp((height - headerHeight - 80) / toolCount, 22, 37);
+        std::string_view previousGroup;
         for (const auto& item : hdrspaceRail_) {
-            if (item.group != currentGroup) {
-                if (!currentGroup.empty()) y += 8;
-                currentGroup = item.group;
-                for (auto& [group, label] : hdrspaceRailHeadings_) {
-                    if (group != currentGroup) continue;
-                    label->set_visible(!leftRailCollapsed_);
-                    if (!leftRailCollapsed_) {
-                        place(label, 18, y, railWidth - 36, 18);
-                        y += 20;
-                    }
-                }
-            }
-            const int itemHeight = leftRailCollapsed_ ? 34 : 30;
-            place(item.button, leftRailCollapsed_ ? 7 : 8, y, railWidth - (leftRailCollapsed_ ? 14 : 16), itemHeight);
-            y += itemHeight + 2;
+            const bool divider = item.group == "Capture" || item.group == "Analyze" || item.group == "Masks";
+            const bool first = previousGroup != item.group;
+            previousGroup = item.group;
+            const bool separate = first && divider;
+            if (separate) y += 14;
+            item.button->setDivider(separate);
+            item.button->setCompact(compact);
+            place(item.button, compact ? 5 : 10, y, railWidth - (compact ? 10 : 20), stride - 2);
+            y += stride;
         }
 
         place(workspacePreviewBar_, railWidth, headerHeight, canvasWidth, kHdrspacePreviewBarHeight);
-        const int filenameWidth = std::max(160, canvasWidth - 194);
-        place(workspaceFilename_, 14, 8, filenameWidth, 22);
+        workspaceToolName_->set_visible(activeRightPlane_ != RightPlane::ViewVisibility &&
+                                         activeRightPlane_ != RightPlane::CreateView);
+        place(workspaceToolName_, 18, 13, canvasWidth - 180, 24);
         const bool visibilityTabs = activeRightPlane_ == RightPlane::ViewVisibility;
         constexpr int kVisibilityTabsWidth = 88 + 65 + 65 + 88 + 65;
         const bool focusButtonFits = !visibilityTabs || canvasWidth >= 8 + kVisibilityTabsWidth + 152;
+        const int quickToolsWidth = activeRightPlane_ == RightPlane::EvaluateGlare ? 501 :
+                                    activeRightPlane_ == RightPlane::AiSegmentation ? 459 : 430;
+        const bool stripButtonFits = canvasWidth >= (visibilityTabs ? 588 :
+            activeRightPlane_ == RightPlane::CreateView ? 503 : quickToolsWidth);
+        filmstripToggle_->set_visible(!focusMode_ && stripButtonFits && !recentHdrEntries_.empty());
+        place(filmstripToggle_, canvasWidth - 186, 6, 34, 30);
         if (workspaceFocus_) workspaceFocus_->set_visible(focusButtonFits);
-        place(workspaceFocus_, canvasWidth - 144, 4, 34, 28);
-        place(workspaceFit_, canvasWidth - 104, 4, 44, 28);
-        place(workspaceActual_, canvasWidth - 56, 4, 46, 28);
+        place(workspaceFocus_, canvasWidth - 48, 6, 34, 30);
+        place(workspaceFit_, canvasWidth - (focusButtonFits ? 146 : 104), 6, 44, 30);
+        place(workspaceActual_, canvasWidth - (focusButtonFits ? 98 : 56), 6, 46, 30);
+        const bool commands = layoutPreviewCommands(canvasWidth - (filmstripToggle_->visible() ? 190 : 150));
+        if (commands) workspaceToolName_->set_visible(false);
         const int tabsLimit = canvasWidth - (focusButtonFits ? 152 : 112) - 8;
         const float tabScale = std::clamp(static_cast<float>(tabsLimit) / static_cast<float>(kVisibilityTabsWidth), 0.72f, 1.0f);
         int previewX = 8;
         for (size_t i = 0; i < workspaceVisibilityButtons_.size(); ++i) {
             const int w = static_cast<int>(std::lround((i == 0 || i == 3 ? 88 : 65) * tabScale));
-            place(workspaceVisibilityButtons_[i], previewX, 0, w, 36); previewX += w;
+            place(workspaceVisibilityButtons_[i], previewX, 0, w, kHdrspacePreviewBarHeight); previewX += w;
         }
         constexpr std::array<int, 4> kCreateViewTabWidths{76, 80, 74, 58};
+        const float createScale = std::min(1.f, (canvasWidth - 160) / 288.f);
         int createViewTabX = 8;
         for (size_t i = 0; i < workspaceCreateViewButtons_.size(); ++i) {
-            place(workspaceCreateViewButtons_[i], createViewTabX, 0, kCreateViewTabWidths[i], 36);
-            createViewTabX += kCreateViewTabWidths[i];
+            const int tabWidth = static_cast<int>(kCreateViewTabWidths[i] * createScale);
+            place(workspaceCreateViewButtons_[i], createViewTabX, 0, tabWidth, kHdrspacePreviewBarHeight);
+            createViewTabX += tabWidth;
         }
         place(workspaceStatus_, 0, height - kHdrspaceStatusHeight, width, kHdrspaceStatusHeight);
         place(workspaceStatusLabel_, 16, 3, width - 32, 20);
-        const auto image = viewer_->currentImage();
-        const std::string name = image ? image->path().filename().string() : "Open an HDR image to begin";
-        const std::string filenameKey = std::format("{}\n{}", name, filenameWidth);
-        if (filenameKey != hdrspaceFilenameFitKey_) {
-            hdrspaceFilenameFitKey_ = filenameKey;
-            hdrspaceFilenameFitValue_ = fitTextMiddle(name, "sans", 13.0f, static_cast<float>(filenameWidth - 6));
-        }
-        if (workspaceFilename_->caption() != hdrspaceFilenameFitValue_) workspaceFilename_->set_caption(hdrspaceFilenameFitValue_);
-        std::string status = "hdrspace  |  Open an image, merge RAW, JPEG or TIFF files, or create a view";
+        workspaceStatus_->set_visible(focusMode_);
+        if (!focusMode_) return;
+        std::string status;
         if (image) {
-            const std::string toolName = workspaceCrumbTool_ && !workspaceCrumbTool_->caption().empty()
-                ? std::string(workspaceCrumbTool_->caption()) : rightPlaneTitle(activeRightPlane_);
+            const std::string toolName = workspaceToolName_ && !workspaceToolName_->caption().empty()
+                ? std::string(workspaceToolName_->caption()) : rightPlaneTitle(activeRightPlane_);
             const std::string suffix = std::format("  |  {} × {}  |  {}", image->size().x(), image->size().y(), toolName);
             const std::string statusKey = std::format("{}\n{}\n{}", name, suffix, width);
             if (statusKey != hdrspaceStatusFitKey_) {
@@ -12995,17 +13750,17 @@ private:
         content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
 
         auto* cardsRow = new Widget(content);
-        auto* cardsLayout = new GridLayout{Orientation::Horizontal, 5, Alignment::Fill, 12, 0};
+        auto* cardsLayout = new GridLayout{Orientation::Horizontal, 5, Alignment::Fill, 7, 0};
         cardsLayout->set_col_alignment({Alignment::Fill, Alignment::Fill, Alignment::Fill, Alignment::Fill, Alignment::Fill});
         cardsRow->set_layout(cardsLayout);
 
         auto makeCard = [&](const std::string& title, Label*& outTitle, Label*& outValue) {
             auto* card = new Widget(cardsRow);
             card->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 3});
-            card->set_fixed_height(42);
-            outTitle = new Label(card, title, "sans", 12);
+            card->set_fixed_height(38);
+            outTitle = new Label(card, title, "sans", 11);
             outTitle->set_color(hdrspaceMutedInk(214));
-            outValue = new Label(card, "--", "sans-bold", 14);
+            outValue = new Label(card, "--", "sans-bold", 12);
             outValue->set_color(hdrspaceInk(238));
         };
 
@@ -13078,10 +13833,10 @@ private:
         graphPreviewTitleLabel_ = new GraphPreviewHeaderDragHandle(graphPreviewHeader_, graphPreviewWindow_);
         graphPreviewTitleLabel_->setCaption("Graph Preview");
         graphPreviewTitleLabel_->setColor(hdrspaceInk(250));
-        graphPreviewTitleLabel_->setFontSize(20);
+        graphPreviewTitleLabel_->setFontSize(15);
 
         auto* headerActions = new Widget(graphPreviewHeader_);
-        headerActions->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 6, 0});
+        headerActions->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 2, 5});
         auto zoomGraphPair = [this](float delta) {
             if (graphPreviewGraphA_) {
                 if (graphPreviewSource_ == GraphPreviewSource::ImageStatistics) {
@@ -13102,15 +13857,16 @@ private:
             }
         };
         auto* zoomOutButton = new Button(headerActions, "–");
-        zoomOutButton->set_font_size(14);
+        zoomOutButton->set_font_size(13);
         zoomOutButton->set_fixed_width(30);
         zoomOutButton->set_fixed_height(30);
         zoomOutButton->set_callback([zoomGraphPair] { zoomGraphPair(-1.0f); });
         styleSecondaryButton(zoomOutButton, true);
         auto* zoomResetButton = new Button(headerActions, "Reset");
         zoomResetButton->set_font_size(13);
-        zoomResetButton->set_fixed_width(54);
+        zoomResetButton->set_fixed_width(62);
         zoomResetButton->set_fixed_height(30);
+        zoomResetButton->set_tooltip("Scroll to zoom, drag to pan, right-click to reset.");
         zoomResetButton->set_callback([this] {
             if (graphPreviewGraphA_) {
                 graphPreviewGraphA_->resetInteractiveView();
@@ -13124,19 +13880,29 @@ private:
         });
         styleSecondaryButton(zoomResetButton, true);
         auto* zoomInButton = new Button(headerActions, "+");
-        zoomInButton->set_font_size(14);
+        zoomInButton->set_font_size(13);
         zoomInButton->set_fixed_width(30);
         zoomInButton->set_fixed_height(30);
         zoomInButton->set_callback([zoomGraphPair] { zoomGraphPair(1.0f); });
         styleSecondaryButton(zoomInButton, true);
+        graphFormatButton_ = new InspectorSegmentButton(headerActions, "Format");
+        graphFormatButton_->set_fixed_width(80);
+        graphFormatButton_->set_flags(Button::ToggleButton);
+        graphFormatButton_->set_tooltip("Axis limits, labels, ticks, scale and colours");
+        graphFormatButton_->set_change_callback([this](bool open) {
+            graphPreviewControlsScroll_->set_visible(open);
+            layoutGraphPreviewWindow();
+            viewer_->perform_layout(viewer_->nvg_context());
+            viewer_->redraw();
+        });
         graphPreviewSaveButton_ = new Button(headerActions, "Save CSV");
-        graphPreviewSaveButton_->set_font_size(14);
+        graphPreviewSaveButton_->set_font_size(13);
         graphPreviewSaveButton_->set_fixed_width(88);
         graphPreviewSaveButton_->set_fixed_height(30);
         graphPreviewSaveButton_->set_callback([this] { saveGraphPreviewCsv(); });
         stylePrimaryButton(graphPreviewSaveButton_, true);
         graphPreviewCloseButton_ = new Button(headerActions, "Close");
-        graphPreviewCloseButton_->set_font_size(14);
+        graphPreviewCloseButton_->set_font_size(13);
         graphPreviewCloseButton_->set_fixed_width(64);
         graphPreviewCloseButton_->set_fixed_height(30);
         graphPreviewCloseButton_->set_callback([this] {
@@ -13151,23 +13917,24 @@ private:
         styleSecondaryButton(graphPreviewCloseButton_, true);
 
         graphPreviewControlsScroll_ = new VScrollPanel(graphPreviewWindow_);
+        graphPreviewControlsScroll_->set_visible(false);
         graphPreviewWindow_->setControlsScrollHost(graphPreviewControlsScroll_);
         graphPreviewControlsContent_ = new Widget(graphPreviewControlsScroll_);
-        graphPreviewControlsContent_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 6, 0});
+        graphPreviewControlsContent_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 6, 5});
 
         graphPreviewStatusLabel_ = new Label(graphPreviewControlsContent_, "Click a graph to preview it here", "sans", 12);
         graphPreviewStatusLabel_->set_color(hdrspaceMutedInk(220));
-        auto* graphPreviewHint = new Label(graphPreviewControlsContent_, "Scroll to zoom, drag to pan, and right-click to reset. Leave min/max/tick empty for automatic axes.", "sans", 12);
-        graphPreviewHint->set_color(hdrspaceAccent(182));
+        graphPreviewStatusLabel_->set_tooltip("Scroll to zoom, drag to pan, right-click to reset. Empty fields use automatic axes.");
+        graphPreviewStatusLabel_->set_visible(false);
 
         graphPreviewImageStatsOptionsRow_ = new Widget(graphPreviewControlsContent_);
-        graphPreviewImageStatsOptionsRow_->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 6, 0});
-        auto* previewValuesLabel = new Label(graphPreviewImageStatsOptionsRow_, "Values", "sans", 14);
+        graphPreviewImageStatsOptionsRow_->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
+        auto* previewValuesLabel = new Label(graphPreviewImageStatsOptionsRow_, "Values", "sans", 12);
         previewValuesLabel->set_color(Color(210, 255));
-        previewValuesLabel->set_fixed_width(92);
+        previewValuesLabel->set_fixed_width(76);
         graphPreviewImageStatsValueCombo_ = new ComboBox(graphPreviewImageStatsOptionsRow_, {"Luminance", "RGB"}, {"Luminance", "RGB"});
         graphPreviewImageStatsValueCombo_->set_fixed_width(160);
-        graphPreviewImageStatsValueCombo_->set_font_size(14);
+        graphPreviewImageStatsValueCombo_->set_font_size(12);
         graphPreviewImageStatsValueCombo_->set_chevron_icon(0);
         graphPreviewImageStatsValueCombo_->set_side(Popup::Side::Left);
         graphPreviewImageStatsValueCombo_->set_callback([this](int index) {
@@ -13192,10 +13959,10 @@ private:
 
         auto makeSettingsRow = [&](const std::string& title) {
             auto* row = new Widget(graphPreviewControlsContent_);
-            row->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 6, 0});
-            auto* label = new Label(row, title, "sans", 14);
+            row->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
+            auto* label = new Label(row, title, "sans", 12);
             label->set_color(Color(210, 255));
-            label->set_fixed_width(92);
+            label->set_fixed_width(76);
             return row;
         };
 
@@ -13211,7 +13978,7 @@ private:
         auto* xRow = makeSettingsRow("X axis");
         graphPreviewXAxisLabelBox_ = smallTextBox(xRow, "Label");
         configureGraphPreviewEntry(graphPreviewXAxisLabelBox_, 120);
-        new Label(xRow, "F", "sans", 12);
+        new Label(xRow, "Size", "sans", 12);
         graphPreviewXAxisFontBox_ = smallTextBox(xRow, "12");
         graphPreviewXAxisFontBox_->set_value(std::format("{:.1f}", graphPreviewSettings_.xAxisFontSize));
         configureGraphPreviewEntry(graphPreviewXAxisFontBox_, 50);
@@ -13228,7 +13995,7 @@ private:
         auto* yRow = makeSettingsRow("Y axis");
         graphPreviewYAxisLabelBox_ = smallTextBox(yRow, "Label");
         configureGraphPreviewEntry(graphPreviewYAxisLabelBox_, 120);
-        new Label(yRow, "F", "sans", 12);
+        new Label(yRow, "Size", "sans", 12);
         graphPreviewYAxisFontBox_ = smallTextBox(yRow, "12");
         graphPreviewYAxisFontBox_->set_value(std::format("{:.1f}", graphPreviewSettings_.yAxisFontSize));
         configureGraphPreviewEntry(graphPreviewYAxisFontBox_, 50);
@@ -13242,15 +14009,15 @@ private:
         graphPreviewYTickStepBox_ = smallTextBox(yRow, "Auto");
         configureGraphPreviewEntry(graphPreviewYTickStepBox_, 68);
         graphPreviewYLogScaleCheck_ = new InspectorCheckBox(yRow, "Log");
-        graphPreviewYLogScaleCheck_->set_font_size(14);
+        graphPreviewYLogScaleCheck_->set_font_size(12);
         graphPreviewYLogScaleCheck_->set_callback([this](bool value) {
             graphPreviewSettings_.yLogScale = value;
             refreshGraphPreviewWindow();
         });
 
         auto* backgroundRow = makeSettingsRow("Background");
-        graphPreviewTransparentBgCheck_ = new InspectorCheckBox(backgroundRow, "None");
-        graphPreviewTransparentBgCheck_->set_font_size(14);
+        graphPreviewTransparentBgCheck_ = new InspectorCheckBox(backgroundRow, "Transparent");
+        graphPreviewTransparentBgCheck_->set_font_size(12);
         graphPreviewTransparentBgCheck_->set_callback([this](bool value) {
             graphPreviewSettings_.transparentBackground = value;
             if (graphPreviewBackgroundColorPicker_) {
@@ -13280,13 +14047,13 @@ private:
         });
         graphPreviewUiCallbackGuard_ = false;
 
-        auto* seriesTitle = new Label(graphPreviewControlsContent_, "Line colors", "sans-bold", 14);
+        auto* seriesTitle = new Label(graphPreviewControlsContent_, "Series", "sans-bold", 12);
         seriesTitle->set_color(Color(210, 255));
         graphPreviewSeriesColorsPanel_ = new Widget(graphPreviewControlsContent_);
-        graphPreviewSeriesColorsPanel_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 4, 0});
+        graphPreviewSeriesColorsPanel_->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Middle, 0, 6});
 
         graphPreviewGraphsHost_ = new Widget(graphPreviewWindow_);
-        graphPreviewGraphsHost_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 8, 0});
+        graphPreviewGraphsHost_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 12});
         graphPreviewWindow_->setGraphsHost(graphPreviewGraphsHost_);
         graphPreviewGraphAHost_ = new GraphPreviewInteractiveHost(graphPreviewGraphsHost_);
         graphPreviewGraphAHost_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 0});
@@ -13306,9 +14073,9 @@ private:
 
     std::string graphPreviewSourceTitle(GraphPreviewSource source) const {
         switch (source) {
-            case GraphPreviewSource::EvaluateGlare: return "Evaluate Glare Graph";
-            case GraphPreviewSource::ImageStatistics: return "Image Statistics Graph";
-            case GraphPreviewSource::Blur: return "Blur Graph";
+            case GraphPreviewSource::EvaluateGlare: return "Glare profiles";
+            case GraphPreviewSource::ImageStatistics: return "Image profiles";
+            case GraphPreviewSource::Blur: return "Blur profiles";
             default: return "Graph Preview";
         }
     }
@@ -13465,9 +14232,9 @@ private:
         style.transparentBackground = graphPreviewSettings_.transparentBackground;
         style.xTickStep = graphPreviewSettings_.xTickStep;
         style.yTickStep = graphPreviewSettings_.yTickStep;
-        style.titleFontSize = 16.0f;
-        style.subtitleFontSize = 12.0f;
-        style.showInteractionHint = true;
+        style.titleFontSize = 13.0f;
+        style.subtitleFontSize = 11.0f;
+        style.showInteractionHint = false;
         style.interactionHintText = "Scroll zoom • drag pan • right-click reset";
         return style;
     }
@@ -13487,7 +14254,8 @@ private:
                 const std::string key = graphPreviewSeriesKey(graphIndex, seriesIndex, graph);
                 auto it = graphPreviewSettings_.seriesColors.find(key);
                 if (it == graphPreviewSettings_.seriesColors.end()) {
-                    it = graphPreviewSettings_.seriesColors.emplace(key, graph.series[seriesIndex].color).first;
+                    it = graphPreviewSettings_.seriesColors.emplace(key, graph.series.size() == 1 && graph.title == "Average of Columns"
+                        ? Color(134, 193, 229, 255) : graph.series[seriesIndex].color).first;
                 }
                 graph.series[seriesIndex].color = it->second;
             }
@@ -13524,6 +14292,10 @@ private:
             displayMode
         );
 
+        if (graphPreviewGraphA_ && graphPreviewGraphB_ && graphs.size() > 1 &&
+            graphs[0].subtitle == graphs[1].subtitle) {
+            graphPreviewGraphB_->setSubtitle("");
+        }
         if (relayout) {
             layoutGraphPreviewWindow();
         }
@@ -13557,11 +14329,12 @@ private:
                 const auto& series = graph.series[seriesIndex];
                 const std::string key = graphPreviewSeriesKey(graphIndex, seriesIndex, graph);
                 if (!graphPreviewSettings_.seriesColors.contains(key)) {
-                    graphPreviewSettings_.seriesColors[key] = series.color;
+                    graphPreviewSettings_.seriesColors[key] = graph.series.size() == 1 && graph.title == "Average of Columns"
+                        ? Color(134, 193, 229, 255) : series.color;
                 }
 
                 auto* row = new Widget(graphPreviewSeriesColorsPanel_);
-                row->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 6, 0});
+                row->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
                 auto* label = new Label(row, graph.title + ": " + series.label, "sans", 12);
                 label->set_color(Color(210, 255));
                 label->set_fixed_width(210);
@@ -13608,12 +14381,12 @@ private:
             graphPreviewHeader_->set_size({innerSize.x(), headerHeight});
         }
 
-        const int controlsHeight = std::clamp(innerSize.y() / 4, 170, 240);
-        if (graphPreviewControlsScroll_) {
+        const int controlsHeight = graphPreviewControlsScroll_->visible() ? std::clamp(innerSize.y() / 3, 142, 218) : 0;
+        if (controlsHeight > 0) {
             graphPreviewControlsScroll_->set_fixed_size({innerSize.x(), controlsHeight});
             graphPreviewControlsScroll_->set_size({innerSize.x(), controlsHeight});
         }
-        if (graphPreviewControlsContent_) {
+        if (controlsHeight > 0 && graphPreviewControlsContent_) {
             const Vector2i preferred = graphPreviewControlsContent_->preferred_size(viewer_->nvg_context());
             graphPreviewControlsContent_->set_fixed_size({std::max(innerSize.x() - 14, preferred.x()), std::max(controlsHeight - 14, preferred.y())});
             graphPreviewControlsContent_->set_size(graphPreviewControlsContent_->fixed_size());
@@ -13622,16 +14395,10 @@ private:
         const bool showSecond = graphPreviewGraphBHost_ && graphPreviewGraphBHost_->visible();
         const int graphCount = showSecond ? 2 : 1;
         const int remainingHeight = std::max(180, innerSize.y() - headerHeight - controlsHeight - 12);
-        const int graphSpacing = 8;
+        const int graphSpacing = 12;
         const int graphWidth = std::max(220, innerSize.x());
-        const int maxGraphHeight = std::max(160, (remainingHeight - graphSpacing * (graphCount - 1)) / std::max(1, graphCount));
-        const int exportGraphHeight = std::max(
-            1,
-            (graphPreviewSettings_.exportHeight - graphSpacing * std::max(0, graphCount - 1)) / std::max(1, graphCount)
-        );
-        const float exportAspect = static_cast<float>(std::max(1, graphPreviewSettings_.exportWidth)) / static_cast<float>(exportGraphHeight);
-        const int targetGraphHeight = std::max(120, static_cast<int>(std::round(static_cast<float>(graphWidth) / std::max(exportAspect, 0.1f))));
-        const int graphHeight = std::clamp(targetGraphHeight, 120, maxGraphHeight);
+        const int maxGraphHeight = std::max(105, (remainingHeight - graphSpacing * (graphCount - 1)) / std::max(1, graphCount));
+        const int graphHeight = maxGraphHeight;
         const int graphsHostHeight = std::min(remainingHeight, graphHeight * graphCount + graphSpacing * std::max(0, graphCount - 1));
 
         if (graphPreviewGraphsHost_) {
@@ -13694,11 +14461,8 @@ private:
             graphPreviewTitleLabel_->setCaption(graphPreviewSourceTitle(graphPreviewSource_));
         }
         if (graphPreviewStatusLabel_) {
-            graphPreviewStatusLabel_->set_caption(graphs.empty()
-                ? "No graph data available yet"
-                : std::format("{} graph{} | save CSV to export the current data",
-                    graphs.size(),
-                    graphs.size() == 1 ? "" : "s"));
+            graphPreviewStatusLabel_->set_caption(graphs.empty() ? "No graph data" : "");
+            graphPreviewStatusLabel_->set_visible(graphs.empty());
         }
 
         rebuildGraphPreviewSeriesControls();
@@ -13715,12 +14479,17 @@ private:
         if (graphPreviewWindow_) {
             graphPreviewWindow_->setPreferXAxisZoom(source == GraphPreviewSource::ImageStatistics);
         }
-        const Vector2i centeredPos{
-            std::max(40, (viewer_->size().x() - graphPreviewWindow_->width()) / 2),
-            std::max(52, (viewer_->size().y() - graphPreviewWindow_->height()) / 2)
-        };
-        graphPreviewWindow_->set_position(centeredPos);
+        const Vector2i available = viewer_->size();
+        const Vector2i fit{std::min(graphPreviewWindow_->width(), std::max(400, available.x() - 48)),
+                           std::min(graphPreviewWindow_->height(), std::max(350, available.y() - 72))};
+        graphPreviewWindow_->setMinPanelSize({std::min(780, fit.x()), std::min(510, fit.y())});
+        graphPreviewWindow_->set_fixed_size(fit);
+        graphPreviewWindow_->set_size(fit);
+        graphPreviewWindow_->set_position({(available.x()-fit.x())/2, (available.y()-fit.y())/2});
+        graphFormatButton_->set_pushed(false);
+        graphPreviewControlsScroll_->set_visible(false);
         refreshGraphPreviewWindow();
+        layoutGraphPreviewWindow();
         graphPreviewWindow_->set_visible(true);
         if (viewer_) {
             viewer_->move_window_to_front(graphPreviewWindow_);
@@ -13737,6 +14506,9 @@ private:
 
     void setActiveRightPlane(RightPlane plane, bool keepWorkspace = false) {
         if (!hdrspaceRailActivating_) hdrspaceRailSelection_ = -1;
+        if (viewer_ && plane == RightPlane::ImageViewer) viewer_->setCropInspector(false);
+        for (auto* strip : sourceStrips_) if (strip) strip->clearHover();
+        for (auto* strip : statsStrips_) if (strip) strip->clearHover();
         if (!keepWorkspace) hdrspaceWorkspace_ = workspaceForPlane(plane);
         hdrspaceLastPlane_[static_cast<size_t>(hdrspaceWorkspace_)] = plane;
         if (viewer_ && plane != RightPlane::ImageViewer) viewer_->closeSidebarPopups();
@@ -13891,10 +14663,13 @@ private:
                 widget->set_visible(expert);
             }
         }
-        for (Button* header : mergeExpertAccordionHeaders_) {
+        for (size_t i = 0; i < mergeExpertAccordionHeaders_.size(); ++i) {
+            Button* header = mergeExpertAccordionHeaders_[i];
             if (header) {
-                header->set_pushed(expert);
-                header->set_icon(expert ? FA_MINUS : FA_PLUS);
+                const bool expanded = expert && header->pushed();
+                mergeExpertBodies_[i]->set_visible(expanded);
+                header->set_pushed(expanded);
+                header->set_icon(expanded ? FA_MINUS : FA_PLUS);
             }
         }
         syncMergeInputKind();
@@ -13922,8 +14697,8 @@ private:
 
         tryActivatePendingViewVisibilityPair();
 
-        constexpr int kContextStripHeight = 64;
-        constexpr int kRecentHdrBarHeight = 68;
+        constexpr int kContextStripHeight = kReadoutHeight;
+        constexpr int kRecentHdrBarHeight = kFilmstripHeight;
         constexpr int kInspectorWidth = kHdrspaceInspectorWidth;
         const int railWidth = hdrspaceRailWidth();
         const int rightReserve = hdrspaceRightReserve();
@@ -13934,7 +14709,7 @@ private:
         const auto sidebarSize = viewer_->sidebarSize();
         if (viewer_->isUiVisible() && sidebarSize.x() > 0) cachedSidebarSize_ = sidebarSize;
         const int contextStripY = viewer_->size().y() - bottomReserve;
-        const Vector2i panelSize{kInspectorWidth, std::max(240, viewer_->size().y() - kHdrspaceHeaderHeight - kHdrspaceStatusHeight)};
+        const Vector2i panelSize{kInspectorWidth, std::max(240, viewer_->size().y() - kHdrspaceHeaderHeight)};
         const Vector2i scrollSize{panelSize.x() - kInspectorScrollWidthInset, panelSize.y() - kInspectorChromeHeight};
         const int animatedPanelX = viewer_->size().x() - static_cast<int>(std::lround(kInspectorWidth * rightInspectorReveal_));
         const Vector2i panelPos{animatedPanelX, kHdrspaceHeaderHeight};
@@ -14218,7 +14993,7 @@ private:
                 recentHdrBarWindow_->set_position({railWidth, contextStripY + kContextStripHeight});
                 recentHdrBarWindow_->set_fixed_size(recentSize);
                 recentHdrBarWindow_->set_size(recentSize);
-                recentHdrBarWindow_->set_visible(!focusMode_ && !recentHdrEntries_.empty());
+                recentHdrBarWindow_->set_visible(showFilmstrip());
                 if (recentHdrFilmstripHost_) {
                     recentHdrFilmstripHost_->set_fixed_size({stripWidth - 20, kRecentHdrBarHeight - 8});
                     recentHdrFilmstripHost_->set_size({stripWidth - 20, kRecentHdrBarHeight - 8});
@@ -14264,17 +15039,79 @@ private:
     TextBox* smallTextBox(Widget* parent, std::string_view placeholder = {}) {
         auto* box = new TextBox(parent, "");
         box->set_flat_style(inspectorFieldFill(false), inspectorFieldFill(true), inspectorFieldBorder());
-        box->set_corner_radius(4.0f);
-        box->set_font_size(14);
+        box->set_corner_radius(3.0f);
+        box->set_font_size(12);
         box->set_editable(true);
         box->set_value("");
         box->set_default_value("");
         box->set_alignment(TextBox::Alignment::Left);
-        box->set_fixed_height(32);
+        box->set_fixed_height(kInspectorRowHeight);
         if (!placeholder.empty()) {
             box->set_placeholder(placeholder);
         }
         return box;
+    }
+
+    void makeStrips(Widget* host, std::array<ProfileStrip*,2>& strips, GraphPreviewSource source) {
+        auto guide = [this](const native::ImageStatisticsResult* result, bool rows, int index) {
+            if (!viewer_ || !viewer_->imageCanvas()) return;
+            auto* canvas = viewer_->imageCanvas();
+            std::vector<std::pair<Vector2f,Vector2f>> spans;
+            const auto image = viewer_->currentImage();
+            if (result && image && result->selectionBounds) {
+                const auto size = image->size();
+                const auto bounds = *result->selectionBounds;
+                const auto& mask = result->selectionMask;
+                const int limit = rows ? size.x() : size.y();
+                const int begin = std::max(0, rows ? bounds.min.x() : bounds.min.y());
+                const int end = std::min(limit, rows ? bounds.max.x() : bounds.max.y());
+                const auto pixel = [&](int p) {
+                    return rows ? Vector2f{float(p), index+.5f} : Vector2f{index+.5f,float(p)};
+                };
+                if (index >= 0 && index < (rows ? size.y() : size.x()) &&
+                    mask.size() == size_t(size.x()) * size_t(size.y())) {
+                    int start = -1;
+                    for (int p=begin; p<=end; ++p) {
+                        const bool lit = p < end && mask[size_t(rows ? index : p)*size.x()+(rows ? p : index)];
+                        if (lit && start < 0) start=p;
+                        if (!lit && start >= 0) { spans.emplace_back(pixel(start),pixel(p)); start=-1; }
+                    }
+                }
+            }
+            canvas->setProfileGuide(std::move(spans), rows);
+            viewer_->redraw();
+        };
+        for (size_t i=0; i<strips.size(); ++i) {
+            strips[i] = new ProfileStrip(host, i, guide, [this,source] { openGraphPreviewWindow(source); });
+        }
+    }
+
+    void bindStrips(std::array<ProfileStrip*,2>& strips, const native::ImageStatisticsResult* result) {
+        for (auto* strip : strips) if (strip) strip->bind(result);
+    }
+
+
+    // Keep each control alive, including its internal visibility and edited values.
+    Widget* inspectorFold(Widget* parent, const std::string& name, InspectorDisclosureButton** selector = nullptr) {
+        auto* toggle = new InspectorDisclosureButton(parent, name);
+        toggle->set_fixed_width(kInspectorContentWidth);
+        if (selector) { *selector = toggle; toggle->setPicker(); }
+        auto* body = new Widget(parent);
+        body->set_fixed_width(kInspectorContentWidth);
+        body->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
+        body->set_visible(false);
+        toggle->set_change_callback([this, body](bool open) {
+            body->set_visible(open);
+            relayoutDesktopPanelsPreserveViewerUi();
+        });
+        return body;
+    }
+
+    static void closeSelector(InspectorDisclosureButton* button) {
+        if (button && button->pushed()) {
+            button->set_pushed(false);
+            button->change_callback()(false);
+        }
     }
 
     void applyInspectorTypography(Widget* root) {
@@ -14282,32 +15119,35 @@ private:
             return;
         }
         for (Widget* child : root->children()) {
+            if (dynamic_cast<MetricValue*>(child)) continue;
             if (auto* label = dynamic_cast<Label*>(child)) {
                 if (label->font() == "sans" && label->font_size() >= 13) {
-                    label->set_font_size(13);
-                    label->set_color(hdrspaceMutedInk(215));
+                    label->set_font_size(12);
+                    label->set_color(hdrspaceInk(218));
+                } else if (label->font() == "sans" && label->font_size() == 12) {
+                    label->set_font_size(11);
                 }
             } else if (auto* box = dynamic_cast<TextBox*>(child)) {
-                box->set_font_size(13);
+                box->set_font_size(12);
                 if (box->fixed_height() >= 30) {
                     box->set_fixed_height(kInspectorRowHeight);
                 }
             } else if (auto* check = dynamic_cast<CheckBox*>(child)) {
-                check->set_font_size(13);
+                check->set_font_size(12);
                 check->set_fixed_height(kInspectorRowHeight);
             } else if (auto* inspectorCombo = dynamic_cast<InspectorComboBox*>(child)) {
                 if (inspectorCombo->fixed_height() >= kInspectorRowHeight) {
-                    inspectorCombo->set_font_size(13);
+                    inspectorCombo->set_font_size(12);
                 }
             } else if (dynamic_cast<InspectorDisclosureButton*>(child) ||
                        dynamic_cast<InspectorTile*>(child) || dynamic_cast<InspectorSegmentButton*>(child) ||
                        dynamic_cast<InspectorTableRow*>(child)) {
             } else if (auto* combo = dynamic_cast<ComboBox*>(child)) {
-                combo->set_font_size(13);
+                combo->set_font_size(12);
                 combo->set_fixed_height(kInspectorRowHeight);
             } else if (auto* button = dynamic_cast<Button*>(child)) {
                 if (button->font_size() >= 13) {
-                    button->set_font_size(13);
+                    button->set_font_size(12);
                 }
                 if (button->fixed_height() > kInspectorRowHeight) {
                     button->set_fixed_height(kInspectorRowHeight);
@@ -14320,7 +15160,7 @@ private:
     Label* panelFieldLabel(Widget* parent, std::string_view text) {
         auto* label = new Label(parent, text, "sans", 13);
         label->set_fixed_width(kInspectorContentWidth);
-        label->set_color(hdrspaceMutedInk(215));
+        label->set_color(hdrspaceInk(218));
         return label;
     }
 
@@ -14541,14 +15381,14 @@ private:
     void buildPerceptualShowButtons(Widget* showRow) {
         constexpr int kFieldWidth = kInspectorContentWidth - kInspectorRowLabelWidth - 8;
         perceptualShowMapButton_ = new InspectorSegmentButton(showRow, "Map");
-        perceptualShowMapButton_->set_fixed_width(44);
+        perceptualShowMapButton_->set_fixed_width((kFieldWidth - 12) / 3);
         perceptualShowMapButton_->set_callback([this] { setPerceptualShowOriginal(false); });
         perceptualSplitButton_ = new InspectorSegmentButton(showRow, "Split");
-        perceptualSplitButton_->set_fixed_width(50);
+        perceptualSplitButton_->set_fixed_width((kFieldWidth - 12) / 3);
         perceptualSplitButton_->set_tooltip("Drag the divider. Original on the left, map on the right. Readouts and exports follow the map.");
         perceptualSplitButton_->set_callback([this] { setPerceptualShowOriginal(false, true); });
         perceptualShowOriginalButton_ = new InspectorSegmentButton(showRow, "Original");
-        perceptualShowOriginalButton_->set_fixed_width(kFieldWidth - 106);
+        perceptualShowOriginalButton_->set_fixed_width((kFieldWidth - 12) / 3);
         perceptualShowOriginalButton_->set_callback([this] { setPerceptualShowOriginal(true); });
         showRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
         static_cast<Label*>(showRow->children().front())->set_fixed_width(kInspectorTightRowLabelWidth);
@@ -14576,10 +15416,10 @@ private:
         perceptualScroll_->set_fixed_size({256, 850});
         perceptualScroll_->set_size({256, 850});
         auto* content = new Widget(perceptualScroll_);
-        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
 
         constexpr int kFieldWidth = kInspectorContentWidth - kInspectorRowLabelWidth - 8;
-        auto heading = [&](const std::string& title, const std::string& note = {}) {
+        [[maybe_unused]] auto heading = [&](const std::string& title, const std::string& note = {}) {
             auto* header = new InspectorSectionHeader(content, title);
             header->set_fixed_width(kInspectorContentWidth);
             if (!note.empty()) header->set_tooltip(note);
@@ -14599,12 +15439,80 @@ private:
         statusRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Minimum, 0, 6});
         statusRow->set_fixed_width(kInspectorContentWidth);
         auto* statusDot = new InspectorStatusDot(statusRow, nullptr);
-        perceptualStatusLabel_ = new Label(statusRow, "Open a Radiance HDR image", "sans", 12);
+        perceptualStatusLabel_ = new Label(statusRow, "", "sans", 12);
         perceptualStatusLabel_->set_fixed_width(kInspectorContentWidth - 14);
         perceptualStatusLabel_->set_color(hdrspaceMutedInk(220));
         statusDot->setSource(perceptualStatusLabel_);
 
-        heading("Image");
+        auto* mapPanel = content;
+        content = inspectorFold(mapPanel, "Map", &mapPicker_);
+        perceptualTiles_.clear();
+        auto tileGrid = [&](int) {
+            auto* grid = new Widget(content);
+            grid->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
+            grid->set_fixed_width(kInspectorContentWidth);
+            return grid;
+        };
+        auto addTile = [&](Widget* grid, int kind) {
+            const auto& info = perceptualMapInfo(kind);
+            auto* tile = new InspectorTile(grid, info.name);
+            tile->set_fixed_width((kInspectorContentWidth - 6) / 2);
+            tile->set_tooltip(info.description);
+            tile->set_callback([this, kind] { closeSelector(mapPicker_); selectPerceptualMap(kind); });
+            perceptualTiles_.push_back(tile);
+        };
+        Widget* grid = tileGrid(1);
+        for (int kind : {0, 1}) addTile(grid, kind);
+        grid = tileGrid(1);
+        for (int kind : {2, 3}) addTile(grid, kind);
+        grid = tileGrid(1);
+        for (int kind : {4, 5}) addTile(grid, kind);
+        grid = tileGrid(1);
+        addTile(grid, 6);
+        content = mapPanel;
+
+        {
+            auto* showRow = row(content, "Show");
+            displayFallback_ = showRow;
+            buildPerceptualShowButtons(showRow);
+        }
+        {
+            auto* colourRow = row(content, "Colour");
+            perceptualFalseColorButton_ = new InspectorSegmentButton(colourRow, "False colour");
+            perceptualFalseColorButton_->set_fixed_width((kFieldWidth - 6) / 2);
+            perceptualFalseColorButton_->set_callback([this] { perceptualFalseColor_ = true; applyPerceptualDisplay(); });
+            perceptualGreyButton_ = new InspectorSegmentButton(colourRow, "Grey");
+            perceptualGreyButton_->set_fixed_width((kFieldWidth - 6) / 2);
+            perceptualGreyButton_->set_callback([this] { perceptualFalseColor_ = false; applyPerceptualDisplay(); });
+            colourRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
+            static_cast<Label*>(colourRow->children().front())->set_fixed_width(kInspectorTightRowLabelWidth);
+        }
+        {
+            auto* scaleRow = row(content, "Scale");
+            perceptualLogButton_ = new InspectorSegmentButton(scaleRow, "Log");
+            perceptualLogButton_->set_fixed_width((kFieldWidth - 6) / 2);
+            perceptualLogButton_->set_callback([this] { perceptualLog_ = true; applyPerceptualDisplay(); });
+            perceptualLinearButton_ = new InspectorSegmentButton(scaleRow, "Linear");
+            perceptualLinearButton_->set_fixed_width((kFieldWidth - 6) / 2);
+            perceptualLinearButton_->set_callback([this] { perceptualLog_ = false; applyPerceptualDisplay(); });
+            scaleRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
+            static_cast<Label*>(scaleRow->children().front())->set_fixed_width(kInspectorTightRowLabelWidth);
+        }
+        perceptualLegend_ = new PerceptualLegendBar(content);
+        perceptualLegend_->set_fixed_size({kInspectorContentWidth, 30});
+
+        auto* perceptualResultsPanel = content;
+        content = inspectorFold(perceptualResultsPanel, "Statistics");
+        perceptualStatsLabel_ = new InspectorKeyValueSummary(content, "Min: --\nMedian: --\nMean: --\nMax: --");
+        perceptualStatsLabel_->setHeadlineKeys({});
+        perceptualStatsLabel_->set_fixed_width(kInspectorContentWidth);
+        perceptualLegend_->set_tooltip("Whole image · nonzero P1–P99 · log range up to 4 decades.");
+
+        perceptualActionBar_ = new InspectorActionBar(perceptualWindow_);
+        perceptualActionBar_->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 8, 8});
+        content = perceptualResultsPanel;
+        auto* perceptualImagePanel = content;
+        content = inspectorFold(perceptualImagePanel, "Image & input");
         auto* imageRows = new Widget(content);
         imageRows->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 0});
         imageRows->set_fixed_width(kInspectorContentWidth);
@@ -14626,43 +15534,9 @@ private:
         });
         perceptualAssignRow_ = perceptualAssignCombo_->parent();
 
-        heading("Map");
-        const auto groupCaption = [&](const std::string& text) {
-            auto* label = new Label(content, text, "sans-bold", 10);
-            label->set_color(hdrspaceMutedInk(150));
-            label->set_fixed_width(kInspectorContentWidth);
-        };
-        perceptualTiles_.clear();
-        auto tileGrid = [&](int) {
-            auto* grid = new Widget(content);
-            grid->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
-            grid->set_fixed_width(kInspectorContentWidth);
-            return grid;
-        };
-        auto addTile = [&](Widget* grid, int kind) {
-            const auto& info = perceptualMapInfo(kind);
-            auto* tile = new InspectorTile(grid, info.name, info.unit[0] ? info.unit : "contrast");
-            tile->set_fixed_width((kInspectorContentWidth - 6) / 2);
-            tile->set_tooltip(info.description);
-            tile->set_callback([this, kind] { selectPerceptualMap(kind); });
-            perceptualTiles_.push_back(tile);
-        };
-        groupCaption("RECEPTORS");
-        Widget* grid = tileGrid(1);
-        for (int kind : {0, 1}) addTile(grid, kind);
-        grid = tileGrid(1);
-        for (int kind : {2, 3}) addTile(grid, kind);
-        groupCaption("ADAPTATION & CONTRAST");
-        grid = tileGrid(1);
-        for (int kind : {4, 5}) addTile(grid, kind);
-        groupCaption("LUMINANCE");
-        grid = tileGrid(1);
-        addTile(grid, 6);
-        perceptualDescLabel_ = new Label(content, "", "sans", 12);
-        perceptualDescLabel_->set_fixed_width(kInspectorContentWidth);
-        perceptualDescLabel_->set_color(hdrspaceMutedInk(200));
-
-        heading("Viewing", "HDR-VDP 3 needs the angular resolution of the picture as seen by the viewer.");
+        content = perceptualImagePanel;
+        auto* samplingPanel = content;
+        content = inspectorFold(samplingPanel, "Sampling");
         auto* ppdRow = row(content, "Pixels / degree");
         perceptualPpdBox_ = smallTextBox(ppdRow, "30");
         perceptualPpdBox_->set_fixed_size({kFieldWidth, kInspectorRowHeight});
@@ -14673,11 +15547,12 @@ private:
             refreshPerceptualMapsUi();
             return true;
         });
-        perceptualPpdNoteLabel_ = new Label(content, "", "sans", 12);
+        perceptualPpdNoteLabel_ = new Label(content, "", "sans", 11);
         perceptualPpdNoteLabel_->set_fixed_width(kInspectorContentWidth);
         perceptualPpdNoteLabel_->set_color(hdrspaceMutedInk(200));
 
-        auto* advancedButton = new InspectorDisclosureButton(content, "Advanced (sensitivity, spectrum, colour)");
+        content = samplingPanel;
+        auto* advancedButton = new InspectorDisclosureButton(content, "Sensitivity & spectrum");
         advancedButton->set_fixed_width(kInspectorContentWidth);
         auto* advancedBody = new Widget(content);
         advancedBody->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 6});
@@ -14734,54 +15609,14 @@ private:
             "HDR-VDP 3 convert: XYZ is turned into the display's RGB first, as HDR-VDP 3 does (the quality step always does).");
         perceptualXyzCombo_->set_callback([this](int) { refreshPerceptualMapsUi(); });
 
-        heading("Display");
-        {
-            auto* showRow = row(content, "Show");
-            buildPerceptualShowButtons(showRow);
-        }
-        {
-            auto* colourRow = row(content, "Colour");
-            perceptualFalseColorButton_ = new InspectorSegmentButton(colourRow, "False colour");
-            perceptualFalseColorButton_->set_fixed_width((kFieldWidth - 6) / 2);
-            perceptualFalseColorButton_->set_callback([this] { perceptualFalseColor_ = true; applyPerceptualDisplay(); });
-            perceptualGreyButton_ = new InspectorSegmentButton(colourRow, "Grey");
-            perceptualGreyButton_->set_fixed_width((kFieldWidth - 6) / 2);
-            perceptualGreyButton_->set_callback([this] { perceptualFalseColor_ = false; applyPerceptualDisplay(); });
-            colourRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
-            static_cast<Label*>(colourRow->children().front())->set_fixed_width(kInspectorTightRowLabelWidth);
-        }
-        {
-            auto* scaleRow = row(content, "Scale");
-            perceptualLogButton_ = new InspectorSegmentButton(scaleRow, "Log");
-            perceptualLogButton_->set_fixed_width((kFieldWidth - 6) / 2);
-            perceptualLogButton_->set_callback([this] { perceptualLog_ = true; applyPerceptualDisplay(); });
-            perceptualLinearButton_ = new InspectorSegmentButton(scaleRow, "Linear");
-            perceptualLinearButton_->set_fixed_width((kFieldWidth - 6) / 2);
-            perceptualLinearButton_->set_callback([this] { perceptualLog_ = false; applyPerceptualDisplay(); });
-            scaleRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
-            static_cast<Label*>(scaleRow->children().front())->set_fixed_width(kInspectorTightRowLabelWidth);
-        }
-        perceptualLegend_ = new PerceptualLegendBar(content);
-        perceptualLegend_->set_fixed_size({kInspectorContentWidth, 30});
-
-        heading("Result");
-        perceptualStatsLabel_ = new InspectorKeyValueSummary(content, "Min: --\nMedian: --\nMean: --\nMax: --");
-        perceptualStatsLabel_->setHeadlineKeys({});
-        perceptualStatsLabel_->set_fixed_width(kInspectorContentWidth);
-        auto* statsNote = new Label(content, "Whole picture. The colour ramp spans the 1st to 99th percentile of the non-zero values (log scale: at most four decades).", "sans", 11);
-        statsNote->set_fixed_width(kInspectorContentWidth);
-        statsNote->set_color(hdrspaceMutedInk(160));
-
-        perceptualActionBar_ = new InspectorActionBar(perceptualWindow_);
-        perceptualActionBar_->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 8, 8});
-        perceptualComputeButton_ = new Button(perceptualActionBar_, "Compute map");
-        perceptualComputeButton_->set_fixed_width(kInspectorContentWidth - 96 - 8);
-        stylePrimaryButton(perceptualComputeButton_, true);
-        perceptualComputeButton_->set_callback([this] { computePerceptualMap(); });
         perceptualSaveButton_ = new Button(perceptualActionBar_, "Save HDR");
-        perceptualSaveButton_->set_fixed_width(96);
+        perceptualSaveButton_->set_fixed_width(kInspectorHalfWidth);
         styleSecondaryButton(perceptualSaveButton_, true);
         perceptualSaveButton_->set_callback([this] { savePerceptualMap(); });
+        perceptualComputeButton_ = new Button(perceptualActionBar_, "Compute map");
+        perceptualComputeButton_->set_fixed_width(kInspectorHalfWidth);
+        stylePrimaryButton(perceptualComputeButton_, true);
+        perceptualComputeButton_->set_callback([this] { computePerceptualMap(); });
 
         applyInspectorTypography(content);
         refreshPerceptualMapsUi();
@@ -14874,10 +15709,10 @@ private:
         if (!perceptualWindow_) return;
         const auto image = viewer_ ? viewer_->currentImage() : nullptr;
         const auto& info = perceptualMapInfo(perceptualKind_);
+        if (mapPicker_) mapPicker_->set_caption(perceptualMapInfo(perceptualKind_).name);
         for (size_t i = 0; i < perceptualTiles_.size(); ++i) {
             perceptualTiles_[i]->setSelected(static_cast<int>(i) == perceptualKind_);
         }
-        if (perceptualDescLabel_) perceptualDescLabel_->set_caption(info.description);
 
         const bool usable = perceptualCurrentFileUsable();
         for (Label* valueLabel : {perceptualFileLabel_, perceptualColorLabel_, perceptualViewLabel_}) {
@@ -14898,32 +15733,28 @@ private:
         if (!perceptualPpdEdited_) {
             perceptualPpdBox_->set_value(autoPpd ? std::format("{:.2f}", *autoPpd) : std::string("30"));
         }
-        if (!info.usesPpd) {
-            perceptualPpdNoteLabel_->set_caption("Not used by this map");
-            perceptualPpdNoteLabel_->set_color(hdrspaceMutedInk(160));
-        } else if (perceptualPpdEdited_) {
-            perceptualPpdNoteLabel_->set_caption(autoPpd ? std::format("Edited (VIEW gives {:.2f}).", *autoPpd) : std::string("Entered by you."));
-            perceptualPpdNoteLabel_->set_color(hdrspaceMutedInk(200));
-        } else if (autoPpd) {
-            perceptualPpdNoteLabel_->set_caption(std::format("From VIEW: {} px ÷ {}. Edit to override.",
-                image ? image->size().x() : 0, viewText));
-            perceptualPpdNoteLabel_->set_color(hdrspaceMutedInk(200));
-        } else {
-            perceptualPpdNoteLabel_->set_caption("No usable VIEW, so 30 (the former fixed value) is filled in. Enter the real value.");
-            perceptualPpdNoteLabel_->set_color(hdrspaceAccent(230));
+        const bool showPpdNote = info.usesPpd && (!autoPpd || perceptualPpdEdited_);
+        if (showPpdNote != perceptualPpdNoteLabel_->visible()) {
+            perceptualPpdNoteLabel_->set_visible(showPpdNote);
+            requestInspectorLayout(perceptualPpdNoteLabel_);
+        }
+        perceptualPpdBox_->set_tooltip(!info.usesPpd ? std::string("Not used by this map") :
+            autoPpd ? std::format("VIEW: {:.2f} px/°", *autoPpd) : std::string("Pixels per degree"));
+        if (showPpdNote) {
+            perceptualPpdNoteLabel_->set_caption(perceptualPpdEdited_
+                ? (autoPpd ? std::format("Manual · VIEW {:.2f} px/°", *autoPpd) : std::string("Manual"))
+                : std::string("Missing VIEW. Replace the default 30 PPD."));
+            perceptualPpdNoteLabel_->set_color(perceptualPpdEdited_ ? hdrspaceMutedInk(200) : hdrspaceAccent(230));
         }
 
         const int inputColor = perceptualInputColor();
         std::string status;
-        if (!image) status = "Open a Radiance HDR image";
+        if (!image) status.clear();
         else if (!usable) status = "Perceptual maps need a saved Radiance .hdr file";
         else if (inputColor < 0) status = viewer_->sourceColorKind() < 0
             ? "Colour space unknown. Assign it above first."
             : "This colour space can't be used (raw or custom primaries)";
         else if (perceptualKind_ == 6 && viewer_->sourceColorKind() == 4) status = "Eqv. luminance needs a colour picture.";
-        else if (perceptualStats_ && perceptualComputedKey_ == perceptualSettingsKey()) status = std::string("Ready: ") + info.name +
-            (viewer_->perceptualMapShown() ? (perceptualSplit_ ? " split view." : " shown.") : " computed.");
-        else status = "Ready to compute";
         if (!perceptualErrorText_.empty()) status = perceptualErrorText_;
         bool computing = false;
         {
@@ -14931,7 +15762,7 @@ private:
             computing = perceptualTask_.active;
         }
         if (computing) status = std::string("Computing ") + info.name + "...";
-        perceptualStatusLabel_->set_caption(status);
+        setInspectorStatus(perceptualStatusLabel_, status);
         const bool computable = usable && inputColor >= 0 && !(perceptualKind_ == 6 && viewer_->sourceColorKind() == 4);
         perceptualComputeButton_->set_enabled(computable && !computing);
         perceptualSaveButton_->set_enabled(perceptualStats_.has_value() && perceptualComputedKey_ == perceptualSettingsKey());
@@ -15192,6 +16023,7 @@ private:
         perceptualSplit_ = false;
         if (viewer_) viewer_->imageCanvas()->setSourceWipe(-1.0f, 0, 0, tev::ETonemap::SRGB);
         if (viewer_ && perceptualSavedTonemap_) {
+            viewer_->restoreViewerScale();
             viewer_->setTonemap(*perceptualSavedTonemap_);
         }
         perceptualSavedTonemap_.reset();
@@ -15252,7 +16084,7 @@ private:
         try {
             writeRadianceHDR(output.string(), image, lines, false, true);
             perceptualErrorText_.clear();
-            perceptualStatusLabel_->set_caption("Saved " + output.filename().string());
+            setInspectorStatus(perceptualStatusLabel_, "Saved " + output.filename().string());
         } catch (const std::exception& e) {
             perceptualErrorText_ = std::string("Could not save: ") + e.what();
             refreshPerceptualMapsUi();
@@ -15280,9 +16112,9 @@ private:
         blurScroll_->set_fixed_size({256, 850});
         blurScroll_->set_size({256, 850});
         auto* content = new Widget(blurScroll_);
-        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
 
-        auto makeStepHeading = [&](const std::string& title, const std::string& note = {}) {
+        [[maybe_unused]] auto makeStepHeading = [&](const std::string& title, const std::string& note = {}) {
             auto* heading = new InspectorSectionHeader(content, title);
             heading->set_fixed_width(kInspectorContentWidth);
             if (!note.empty()) {
@@ -15306,25 +16138,8 @@ private:
         blurStatusRow->set_fixed_width(kInspectorContentWidth);
         auto* blurStatusDot = new InspectorStatusDot(blurStatusRow, nullptr);
 
-        makeStepHeading("Image", "Physical-size blur works on any saved HDR. Human-vision modes need a perspective view from the header or manual PPD.");
-        auto* imageCard = new Widget(content);
-        imageCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
-        imageCard->set_fixed_width(kInspectorContentWidth);
-
-        blurStatusLabel_ = new Label(blurStatusRow, "Open a saved HDR image first", "sans", 12);
-        blurStatusLabel_->set_fixed_width(kInspectorContentWidth - 14);
-        blurStatusLabel_->set_color(hdrspaceMutedInk(220));
-        blurStatusDot->setSource(blurStatusLabel_);
-
-        auto* imageRows = new InspectorKeyValueSummary(imageCard, "File: --");
-        imageRows->setHeadlineKeys({});
-        imageRows->setNotesMuted(true);
-        imageRows->set_fixed_width(kInspectorContentWidth);
-        blurImageSummaryLabel_ = imageRows;
-
-        makeStepHeading("Settings", "Physical blur uses mm/pixel and FWHM(mm). Human-vision modes are perspective-only and use Watson eccentricity fits.");
         auto* settingsCard = new Widget(content);
-        settingsCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        settingsCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         settingsCard->set_fixed_width(kInspectorContentWidth);
 
         blurModeCombo_ = new InspectorComboBox(
@@ -15336,6 +16151,8 @@ private:
         blurModeCombo_->set_selected_index(0);
         blurModeCombo_->set_callback([this](int) { syncBlurUiToCurrentImage(true); });
 
+        auto* projectionPanel = settingsCard;
+        settingsCard = inspectorFold(projectionPanel, "Projection & sampling");
         blurProjectionCombo_ = new InspectorComboBox(
             blurRow(settingsCard, "Projection"),
             {"Auto (from header)", "Perspective", "Angular fisheye", "Hemispherical fisheye", "Cylindrical panorama", "Stereographic", "Parallel"}
@@ -15364,15 +16181,18 @@ private:
             return true;
         });
 
+        settingsCard = projectionPanel;
         blurMmPerPixelBox_ = smallTextBox(blurRow(settingsCard, "Pixel size"), "0.598");
         blurMmPerPixelBox_->set_fixed_width(kBlurFieldWidth);
         blurMmPerPixelBox_->set_alignment(TextBox::Alignment::Left);
         blurMmPerPixelBox_->set_units("mm/px");
-        blurFwhmBox_ = smallTextBox(blurRow(settingsCard, "Desired FWHM"), "12");
+        blurFwhmBox_ = smallTextBox(blurRow(settingsCard, "FWHM"), "12");
         blurFwhmBox_->set_fixed_width(kBlurFieldWidth);
         blurFwhmBox_->set_alignment(TextBox::Alignment::Left);
         blurFwhmBox_->set_units("mm");
 
+        auto* thresholdPanel = settingsCard;
+        settingsCard = inspectorFold(thresholdPanel, "Source threshold");
         blurThresholdBox_ = smallTextBox(blurRow(settingsCard, "Source threshold"), "500");
         blurThresholdBox_->set_fixed_width(kBlurFieldWidth);
         blurThresholdBox_->set_units("cd/m\u00b2");
@@ -15387,10 +16207,11 @@ private:
         blurHighlightRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 0});
         blurHighlightRow->set_fixed_width(kInspectorContentWidth);
         blurHighlightCheck_ = new InspectorCheckBox(blurHighlightRow, "Highlight thresholded source");
-        blurHighlightCheck_->set_font_size(14);
+        blurHighlightCheck_->set_font_size(13);
         blurHighlightCheck_->set_checked(true);
         blurHighlightCheck_->set_callback([this](bool) { updateBlurLivePreview(); });
 
+        settingsCard = thresholdPanel;
         blurOutputBox_ = smallTextBox(blurRow(settingsCard, "Output HDR"), "current_image_blur.hdr");
         blurOutputBox_->set_fixed_width(kBlurFieldWidth);
         blurOutputBox_->set_alignment(TextBox::Alignment::Left);
@@ -15415,7 +16236,7 @@ private:
         blurKernelSummaryLabel_->set_color(hdrspaceMutedInk(214));
 
         auto* runCard = new Widget(content);
-        runCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        runCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         runCard->set_fixed_width(kInspectorContentWidth);
 
         blurProgressBar_ = new ProgressBar(runCard);
@@ -15429,10 +16250,27 @@ private:
         stylePrimaryButton(blurRunButton, true);
         blurRunButton->set_callback([this] { startBlurRun(); });
 
-        makeStepHeading("Source metrics", "Recompute the source mask before and after blur with the luminance threshold above.");
+        auto* blurPanel = content;
+        content = inspectorFold(blurPanel, "Image & projection");
+        auto* imageCard = new Widget(content);
+        imageCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
+        imageCard->set_fixed_width(kInspectorContentWidth);
 
-        auto* metricsCard = new Widget(content);
-        metricsCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        blurStatusLabel_ = new Label(blurStatusRow, "", "sans", 12);
+        blurStatusLabel_->set_fixed_width(kInspectorContentWidth - 14);
+        blurStatusLabel_->set_color(hdrspaceMutedInk(220));
+        blurStatusDot->setSource(blurStatusLabel_);
+
+        auto* imageRows = new InspectorKeyValueSummary(imageCard, "File: --");
+        imageRows->setHeadlineKeys({});
+        imageRows->setNotesMuted(true);
+        imageRows->set_fixed_width(kInspectorContentWidth);
+        blurImageSummaryLabel_ = imageRows;
+
+        content = blurPanel;
+
+        auto* metricsCard = inspectorFold(content, "Source metrics");
+        metricsCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         metricsCard->set_fixed_width(kInspectorContentWidth);
 
         auto* blurHeadlineRow = new Widget(metricsCard);
@@ -15443,7 +16281,7 @@ private:
             auto* card = new Widget(host);
             card->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Minimum, 0, 2});
             card->set_fixed_width(blurHeadlineWidth);
-            outValue = new Label(card, "--", "sans-bold", 16);
+            outValue = new Label(card, "--", "sans-bold", 14);
             outValue->set_color(hdrspaceInk());
             outTitle = new Label(card, title, "sans", 11);
             outTitle->set_color(hdrspaceMutedInk(200));
@@ -15466,6 +16304,7 @@ private:
         blurPreMetricsLabel_ = metricsBlock("Before blur");
         blurPostMetricsLabel_ = metricsBlock("After blur");
 
+        metricsCard = inspectorFold(content, "Source profiles");
         blurProfileGraphRows_ = new tev::ProfileGraph(metricsCard, "Selected Rows");
         blurProfileGraphRows_->set_fixed_height(164);
         blurProfileGraphRows_->setExpandOnMouseDown(true);
@@ -15532,7 +16371,7 @@ private:
 
     static std::string formatBlurMetricsSummary(const BlurThresholdMetrics& metrics) {
         if (!metrics.valid) {
-            std::string note = metrics.note.empty() ? std::string("No thresholded source metrics yet.") : metrics.note;
+            std::string note = metrics.note.empty() ? std::string("—") : metrics.note;
             if (note.rfind("Blur ready. ", 0) == 0) {
                 note.erase(0, 12);
             }
@@ -15780,7 +16619,7 @@ private:
         } else if (!blurImageInfo_.valid) {
             blurLivePreview_.metrics.note = blurImageInfo_.note;
         } else if (!hasThreshold || !(threshold > 0.0)) {
-            blurLivePreview_.metrics.note = "Enter a positive threshold to preview the highlighted source and source metrics.";
+            blurLivePreview_.metrics.note = "Enter a positive threshold.";
         } else if (!blurImageInfo_.luminanceEvaluator.valid) {
             blurLivePreview_.metrics.note = blurImageInfo_.luminanceEvaluator.description.empty()
                 ? "Luminance is unavailable for this image"
@@ -15816,7 +16655,8 @@ private:
             return;
         }
 
-        blurImageSummaryLabel_->set_caption(formatBlurImageSummary(blurImageInfo_));
+        const auto imageSummary = formatBlurImageSummary(blurImageInfo_);
+        blurImageSummaryLabel_->set_caption(imageSummary);
 
         const BlurRunMode mode = currentBlurMode();
         double mmPerPixel = 0.0;
@@ -15842,12 +16682,29 @@ private:
                 );
             }
         } else {
-            blurKernelSummaryLabel_->set_caption((mode == BlurRunMode::PhysicalSizeGaussian ? "Kernel: " : "Human vision: ") + parameterError);
+            if (mode == BlurRunMode::PhysicalSizeGaussian && blurMmPerPixelBox_->value().empty() &&
+                blurFwhmBox_->value().empty() && thresholdOk) {
+                blurKernelSummaryLabel_->set_caption("");
+            } else {
+                blurKernelSummaryLabel_->set_caption((mode == BlurRunMode::PhysicalSizeGaussian ? "Kernel: " : "Human vision: ") + parameterError);
+            }
         }
 
-        blurLiveMetricsLabel_->set_caption(formatBlurMetricsSummary(blurLivePreview_.metrics));
-        blurPreMetricsLabel_->set_caption(formatBlurMetricsSummary(blurPreMetrics_));
-        blurPostMetricsLabel_->set_caption(formatBlurMetricsSummary(blurPostMetrics_));
+        blurKernelSummaryLabel_->set_visible(!blurKernelSummaryLabel_->caption().empty());
+        // Explain a shared limitation once, keeping all valid numeric summaries.
+        std::vector<std::string> shownNotes;
+        const auto showMetrics = [&](Label* label, const auto& metrics) {
+            const auto text = formatBlurMetricsSummary(metrics);
+            const bool duplicate = !metrics.valid && !text.empty() &&
+                (imageSummary.ends_with("\n" + text) ||
+                 std::find(shownNotes.begin(), shownNotes.end(), text) != shownNotes.end());
+            label->set_caption(duplicate ? "—" : text);
+            label->set_tooltip(duplicate ? text : "");
+            if (!metrics.valid && !duplicate) shownNotes.push_back(text);
+        };
+        showMetrics(blurLiveMetricsLabel_, blurLivePreview_.metrics);
+        showMetrics(blurPreMetricsLabel_, blurPreMetrics_);
+        showMetrics(blurPostMetricsLabel_, blurPostMetrics_);
         if (blurHeadlineCurrentValueLabel_) {
             blurHeadlineCurrentValueLabel_->set_caption(formatBlurMetricHeadlineValue(blurLivePreview_.metrics));
         }
@@ -15868,15 +16725,14 @@ private:
             std::lock_guard<std::mutex> lock{blurOperationState_.mutex};
             blurActive = blurOperationState_.active;
         }
+        if (blurProgressBar_) blurProgressBar_->set_visible(blurActive);
         if (!blurActive && blurStatusLabel_) {
             if (!blurStatusText_.empty()) {
-                blurStatusLabel_->set_caption(blurStatusText_);
+                setInspectorStatus(blurStatusLabel_, blurStatusText_);
             } else if (!blurImageInfo_.valid) {
-                blurStatusLabel_->set_caption(blurImageInfo_.note.empty() ? "Open a saved HDR image first" : blurImageInfo_.note);
-            } else if (!blurResultPath_.empty()) {
-                blurStatusLabel_->set_caption(std::format("Blur ready: {}", blurResultPath_.filename().string()));
+                setInspectorStatus(blurStatusLabel_, blurImageInfo_.note);
             } else {
-                blurStatusLabel_->set_caption("Ready");
+                setInspectorStatus(blurStatusLabel_, "");
             }
         }
 
@@ -16020,7 +16876,7 @@ private:
 
         blurStatusText_.clear();
         if (blurStatusLabel_) {
-            blurStatusLabel_->set_caption(
+            setInspectorStatus(blurStatusLabel_,
                 mode == BlurRunMode::PhysicalSizeGaussian
                     ? "Computing physical-size blur and source metrics..."
                     : (mode == BlurRunMode::HumanVisionAchromaticExperimental
@@ -16029,6 +16885,7 @@ private:
             );
         }
         if (blurProgressBar_) {
+            blurProgressBar_->set_visible(true);
             blurProgressBar_->set_value(0.08f);
         }
 
@@ -16074,7 +16931,7 @@ private:
                 result.error = e.what();
             }
 
-            viewer_->scheduleToUiThread([this, mode, result = std::move(result)]() mutable {
+            viewer_->scheduleToUiThread([this, result = std::move(result)]() mutable {
                 {
                     std::lock_guard<std::mutex> lock{blurOperationState_.mutex};
                     blurOperationState_.active = false;
@@ -16101,22 +16958,8 @@ private:
                 blurLastFwhmMm_ = result.fwhmMm;
                 blurLastSigmaPixels_ = result.sigmaPixels;
                 blurLastKernelSize_ = result.kernelSize;
-                if (mode == BlurRunMode::PhysicalSizeGaussian) {
-                    blurStatusText_ = std::format(
-                        "{} finished: {} (sigma {:.4f} px, kernel {} × {})",
-                        result.modeLabel,
-                        result.outputPath.filename().string(),
-                        result.sigmaPixels,
-                        result.kernelSize,
-                        result.kernelSize
-                    );
-                } else {
-                    blurStatusText_ = std::format(
-                        "{} finished: {}",
-                        result.modeLabel,
-                        result.outputPath.filename().string()
-                    );
-                }
+                // The output path and kernel are already shown in the inspector.
+                blurStatusText_.clear();
 
                 if (blurProgressBar_) {
                     blurProgressBar_->set_value(1.0f);
@@ -17414,7 +18257,7 @@ private:
             return;
         }
         if (createViewSelectedMaterialIndex_ <= 0 || static_cast<size_t>(createViewSelectedMaterialIndex_ - 1) >= createViewMaterialNames_.size()) {
-            createViewMaterialCurrentArea_->setText("Choose a material from the list or click a surface in the viewport.");
+            createViewMaterialCurrentArea_->setText("Select a material or surface.");
             createViewMaterialEditBox_->set_value("");
             return;
         }
@@ -17544,16 +18387,14 @@ private:
 
     void refreshCreateViewSummaryLabels() {
         if (createViewStatusLabel_) {
-            if (createViewRoomInfo_.hasBounds && createViewViewInfo_.valid && createViewEnvironmentInfo_.valid) {
-                createViewStatusLabel_->set_caption("Room, camera view, and environment map parsed");
-            } else if (createViewRoomInfo_.hasBounds && createViewViewInfo_.valid) {
-                createViewStatusLabel_->set_caption("Room bounds and camera view parsed");
+            if (createViewRoomInfo_.hasBounds && createViewViewInfo_.valid) {
+                setInspectorStatus(createViewStatusLabel_, "");
             } else if (createViewRoomInfo_.hasBounds) {
-                createViewStatusLabel_->set_caption("Room parsed. Add a .vf file or rvu command.");
+                setInspectorStatus(createViewStatusLabel_, "Add a .vf file or rvu command");
             } else if (createViewViewInfo_.valid) {
-                createViewStatusLabel_->set_caption("View parsed. Add a room .rad file for extents.");
+                setInspectorStatus(createViewStatusLabel_, "Add a room .rad file");
             } else {
-                createViewStatusLabel_->set_caption("Choose a room .rad file and a .vf view file");
+                setInspectorStatus(createViewStatusLabel_, "");
             }
         }
 
@@ -17788,7 +18629,7 @@ private:
             createViewRenderProgressBar_->set_value(0.0f);
         }
         if (createViewRenderStatusLabel_) {
-            createViewRenderStatusLabel_->set_caption("Rendering uses overture + rxpiece by default. Fast direct mode skips overture and uses direct-only rxpiece for quick environment checks.");
+            createViewRenderStatusLabel_->set_caption("");
         }
 
     }
@@ -17811,9 +18652,9 @@ private:
         createViewScroll_->set_fixed_size({256, 850});
         createViewScroll_->set_size({256, 850});
         auto* content = new Widget(createViewScroll_);
-        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        content->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
 
-        auto makeStepHeading = [&](const std::string& title, const std::string& note = {}) {
+        [[maybe_unused]] auto makeStepHeading = [&](const std::string& title, const std::string& note = {}) {
             auto* heading = new InspectorSectionHeader(content, title);
             heading->set_fixed_width(kInspectorContentWidth);
             if (!note.empty()) {
@@ -17836,12 +18677,11 @@ private:
         createViewStatusRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Minimum, 0, 6});
         createViewStatusRow->set_fixed_width(kInspectorContentWidth);
         auto* createViewStatusDot = new InspectorStatusDot(createViewStatusRow, nullptr);
-        createViewStatusLabel_ = new Label(createViewStatusRow, "Choose a room .rad file and a .vf view file", "sans", 12);
+        createViewStatusLabel_ = new Label(createViewStatusRow, "", "sans", 12);
         createViewStatusLabel_->set_fixed_width(kInspectorContentWidth - 14);
         createViewStatusLabel_->set_color(hdrspaceMutedInk(220));
         createViewStatusDot->setSource(createViewStatusLabel_);
 
-        makeStepHeading("Scene", "Room geometry, camera view and environment. Typing a path and pressing Enter also loads it.");
         constexpr int kCreateViewPathWidth = kInspectorContentWidth - kInspectorTightRowLabelWidth - 3 * 6 - 2 * 28;
         auto pathRow = [&](const std::string& title, TextBox*& box, const std::string& placeholder,
                            const std::string& tooltip, const std::string& chooseTooltip) -> Widget* {
@@ -17910,7 +18750,7 @@ private:
         auto* sceneDetailsButton = new InspectorDisclosureButton(content, "Scene details");
         sceneDetailsButton->set_fixed_width(kInspectorContentWidth);
         auto* sceneDetails = new Widget(content);
-        sceneDetails->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        sceneDetails->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         sceneDetails->set_fixed_width(kInspectorContentWidth);
         sceneDetails->set_visible(false);
         sceneDetailsButton->set_change_callback([this, sceneDetails](bool open) {
@@ -17930,13 +18770,11 @@ private:
         createViewEnvironmentSummaryLabel_->set_fixed_width(kInspectorContentWidth);
         createViewEnvironmentSummaryLabel_->set_color(hdrspaceMutedInk(214));
 
-        makeStepHeading("Preview", "A fast 1000 × 1000 render of the current room, view and environment. It opens in the Preview tab above the canvas.");
         auto* quickPreviewButton = new Button(fieldRow(content, "Quick render"), "Render 1000 px preview");
         quickPreviewButton->set_fixed_width(kCreateViewFieldWidth);
         styleSecondaryButton(quickPreviewButton, true);
         quickPreviewButton->set_callback([this] { startCreateViewQuickPreview(); });
 
-        makeStepHeading("Materials", "Inspect the current definition, preview an edit, then write it back to the source file");
         createViewMaterialsToggleButton_ = new InspectorDisclosureButton(content, "Material editor");
         createViewMaterialsToggleButton_->set_fixed_width(kInspectorContentWidth);
         createViewMaterialsToggleButton_->set_pushed(createViewMaterialsExpanded_);
@@ -17947,10 +18785,10 @@ private:
         });
 
         createViewMaterialsPanel_ = new Widget(content);
-        createViewMaterialsPanel_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        createViewMaterialsPanel_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         createViewMaterialsPanel_->set_fixed_width(kInspectorContentWidth);
 
-        auto* categoryLabel = new Label(createViewMaterialsPanel_, "Filter by category", "sans", 14);
+        auto* categoryLabel = new Label(createViewMaterialsPanel_, "Filter by category", "sans", 13);
         categoryLabel->set_fixed_width(kInspectorContentWidth);
         categoryLabel->set_color(hdrspaceInk(240));
 
@@ -17958,7 +18796,7 @@ private:
         createViewMaterialCategoryButtonsHost_->set_layout(new GridLayout{Orientation::Horizontal, 3, Alignment::Fill, 6, 6});
         createViewMaterialCategoryButtonsHost_->set_fixed_width(kInspectorContentWidth);
 
-        auto* materialListLabel = new Label(createViewMaterialsPanel_, "Materials in scene", "sans", 14);
+        auto* materialListLabel = new Label(createViewMaterialsPanel_, "Materials in scene", "sans", 13);
         materialListLabel->set_fixed_width(kInspectorContentWidth);
         materialListLabel->set_color(hdrspaceInk(240));
 
@@ -17975,12 +18813,9 @@ private:
         currentDefSection->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 6});
         currentDefSection->set_fixed_width(kInspectorContentWidth);
 
-        auto* currentDefLabel = new Label(currentDefSection, "Current definition", "sans", 14);
+        auto* currentDefLabel = new Label(currentDefSection, "Current definition", "sans", 13);
         currentDefLabel->set_fixed_width(kInspectorContentWidth);
         currentDefLabel->set_color(hdrspaceInk(240));
-        auto* currentDefCaption = new Label(currentDefSection, "Source primitive read from the loaded material file", "sans", 12);
-        currentDefCaption->set_fixed_width(kInspectorContentWidth);
-        currentDefCaption->set_color(hdrspaceMutedInk(198));
 
         createViewMaterialCurrentArea_ = new PlainTextArea(currentDefSection);
         createViewMaterialCurrentArea_->set_fixed_width(kInspectorContentWidth);
@@ -17998,12 +18833,10 @@ private:
         editDefSection->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 6});
         editDefSection->set_fixed_width(kInspectorContentWidth);
 
-        auto* editDefLabel = new Label(editDefSection, "Edited definition", "sans", 14);
+        auto* editDefLabel = new Label(editDefSection, "Edited definition", "sans", 13);
         editDefLabel->set_fixed_width(kInspectorContentWidth);
         editDefLabel->set_color(hdrspaceInk(240));
-        auto* editDefCaption = new Label(editDefSection, "Paste a replacement primitive, preview it, then write it back", "sans", 12);
-        editDefCaption->set_fixed_width(kInspectorContentWidth);
-        editDefCaption->set_color(hdrspaceMutedInk(198));
+        editDefSection->set_tooltip("Preview before writing to source.");
 
         createViewMaterialEditBox_ = smallTextBox(editDefSection, "Paste `5 r g b spec rough` or a full Radiance primitive definition");
         createViewMaterialEditBox_->set_fixed_width(kInspectorContentWidth);
@@ -18030,7 +18863,7 @@ private:
         styleSecondaryButton(clearPreviewButton, true);
         clearPreviewButton->set_callback([this] { clearCreateViewMaterialPreview(); });
 
-        createViewMaterialStatusLabel_ = new Label(editDefSection, "Choose a material or click a surface, then preview a new definition here", "sans", 12);
+        createViewMaterialStatusLabel_ = new Label(editDefSection, "Select a material to edit.", "sans", 12);
         createViewMaterialStatusLabel_->set_fixed_width(kInspectorContentWidth);
         createViewMaterialStatusLabel_->set_color(hdrspaceMutedInk(214));
 
@@ -18039,11 +18872,10 @@ private:
                                      "On Windows it renders on one CPU core: a full-size render with the overture can take hours; "
                                      "use Fast direct mode or a smaller size for quick results.");
 #else
-        makeStepHeading("Rendering", "Run rxpiece with the current room, view, environment, and material state.");
 #endif
 
         auto* renderCard = new Widget(content);
-        renderCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        renderCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         renderCard->set_fixed_width(kInspectorContentWidth);
 
         auto* renderResolutionRow = fieldRow(renderCard, "Size  W / H");
@@ -18062,19 +18894,21 @@ private:
         createViewRenderOutputBox_->set_fixed_width(kCreateViewFieldWidth);
         createViewRenderOutputBox_->set_alignment(TextBox::Alignment::Left);
 
+        auto* renderOptionsPanel = renderCard;
+        renderCard = inspectorFold(renderOptionsPanel, "Render options");
         auto* renderPostRow = new Widget(renderCard);
-        renderPostRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        renderPostRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         renderPostRow->set_fixed_width(kInspectorContentWidth);
         createViewRenderConvertRgbeCheck_ = new InspectorCheckBox(renderPostRow, "Convert with ra_rgbe -r");
-        createViewRenderConvertRgbeCheck_->set_font_size(14);
+        createViewRenderConvertRgbeCheck_->set_font_size(13);
         createViewRenderConvertRgbeCheck_->set_tooltip("Runs ra_rgbe -r on the rendered picture.");
         createViewRenderConvertRgbeCheck_->set_checked(true);
         createViewRenderPfiltCheck_ = new InspectorCheckBox(renderPostRow, "Save half-size _sm.hdr (pfilt)");
-        createViewRenderPfiltCheck_->set_font_size(14);
+        createViewRenderPfiltCheck_->set_font_size(13);
         createViewRenderPfiltCheck_->set_tooltip("Runs pfilt -x /2 -y /2 -r 1 and saves the result as _sm.hdr.");
         createViewRenderPfiltCheck_->set_checked(true);
         createViewRenderFastDirectCheck_ = new InspectorCheckBox(renderPostRow, "Fast direct mode");
-        createViewRenderFastDirectCheck_->set_font_size(14);
+        createViewRenderFastDirectCheck_->set_font_size(13);
         createViewRenderFastDirectCheck_->set_tooltip("No overture pass; rxpiece computes direct light only.");
         createViewRenderFastDirectCheck_->set_checked(false);
 #if defined(_WIN32)
@@ -18085,11 +18919,12 @@ private:
         windowsRenderNote->set_color(hdrspaceMutedInk(214));
 #endif
 
+        renderCard = renderOptionsPanel;
         auto* renderStatusCard = new Widget(renderCard);
-        renderStatusCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        renderStatusCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         renderStatusCard->set_fixed_width(kInspectorContentWidth);
 
-        auto* renderStatusHeading = new Label(renderStatusCard, "Render status", "sans", 14);
+        auto* renderStatusHeading = new Label(renderStatusCard, "Render status", "sans", 13);
         renderStatusHeading->set_fixed_width(kInspectorContentWidth);
         renderStatusHeading->set_color(hdrspaceInk(240));
 
@@ -18101,15 +18936,15 @@ private:
         createViewActionBar_->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 8, 8});
         auto* renderActionRow = createViewActionBar_;
         auto* renderButton = new Button(renderActionRow, "Run render");
-        renderButton->set_fixed_width(156);
+        renderButton->set_fixed_width(kInspectorHalfWidth);
         stylePrimaryButton(renderButton, true);
         renderButton->set_callback([this] { startCreateViewRender(); });
         auto* terminateRenderButton = new Button(renderActionRow, "Stop render");
-        terminateRenderButton->set_fixed_width(116);
+        terminateRenderButton->set_fixed_width(kInspectorHalfWidth);
         styleSecondaryButton(terminateRenderButton, true);
         terminateRenderButton->set_callback([this] { terminateCreateViewActiveJob(); });
 
-        createViewRenderStatusLabel_ = new Label(renderStatusCard, "Default mode uses overture + rxpiece. Fast direct mode skips overture for quick environment checks.", "sans", 12);
+        createViewRenderStatusLabel_ = new Label(renderStatusCard, "", "sans", 12);
         createViewRenderStatusLabel_->set_fixed_width(kInspectorContentWidth);
         createViewRenderStatusLabel_->set_color(hdrspaceMutedInk(214));
 
@@ -18144,11 +18979,11 @@ private:
         constexpr int kMergeContentWidth = kInspectorContentWidth;
         constexpr int kMergeHalfWidth = kInspectorHalfWidth;
         constexpr int kMergeFieldWidth = kInspectorContentWidth - kInspectorRowLabelWidth - 8;
-        constexpr int kMergeFieldFont = 14;
-        constexpr int kMergeNoteFont = 12;
-        constexpr int kMergeActionFont = 14;
+        constexpr int kMergeFieldFont = 12;
+        constexpr int kMergeNoteFont = 11;
+        constexpr int kMergeActionFont = 13;
 
-        auto makeStepHeading = [&](const std::string& title, const std::string& note = {}) -> Widget* {
+        [[maybe_unused]] auto makeStepHeading = [&](const std::string& title, const std::string& note = {}) -> Widget* {
             auto* label = new InspectorSectionHeader(parent, title);
             label->set_fixed_width(kMergeContentWidth);
             if (!note.empty()) {
@@ -18200,7 +19035,6 @@ private:
             return {header, body};
         };
 
-        makeStepHeading("Input files");
 
         auto* chooseInputs = new Button(parent, "Choose RAW, JPEG or TIFF files");
         chooseInputs->set_fixed_width(kMergeContentWidth);
@@ -18208,12 +19042,13 @@ private:
         styleSecondaryButton(chooseInputs);
         chooseInputs->set_callback([this] { chooseInputFiles(); });
 
-        inputSummaryLabel_ = new Label(parent, "No files selected", "sans", 12);
+        inputSummaryLabel_ = new Label(parent, "", "sans", 12);
+        inputSummaryLabel_->set_visible(false);
         inputSummaryLabel_->set_fixed_width(kMergeContentWidth);
         inputSummaryLabel_->set_color(Color{214, 217, 220, 220});
 
         jpegOptionsBox_ = new Widget(parent);
-        jpegOptionsBox_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        jpegOptionsBox_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         jpegOptionsBox_->set_fixed_width(kMergeContentWidth);
         {
             auto* responseColumn = makeFieldColumn(jpegOptionsBox_, "Response");
@@ -18269,7 +19104,7 @@ private:
         jpegSaveResponseBox_ = makeJpegCheck(jpegChecks, "Save response",
             "Save the response used next to the output, as <name>.rsp in hdrgen's format");
         jpegStepsBox_ = new Widget(jpegOptionsBox_);
-        jpegStepsBox_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        jpegStepsBox_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         jpegStepsBox_->set_fixed_width(kMergeContentWidth);
         {
             auto* limitsColumn = makeFieldColumn(jpegStepsBox_, "Upper limit");
@@ -18294,14 +19129,13 @@ private:
             "Take the exposure time from EXIF ExposureTime, as hdrgen, instead of ShutterSpeedValue");
         jpegOptionsBox_->set_visible(false);
 
-        makeStepHeading("Output");
 
-        auto outputSettings = makeAccordion("Filename, format & folder", false);
+        auto outputSettings = makeAccordion("Output", true);
 
         constexpr int kMergeModeGap = 6;
         constexpr int kMergeModeWidth = (kMergeContentWidth - kMergeModeGap) / 2;
         auto* outputMetaRow = new Widget(outputSettings.body);
-        outputMetaRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        outputMetaRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         outputMetaRow->set_fixed_width(kMergeContentWidth);
         {
             auto* nameColumn = makeFieldColumn(outputMetaRow, "Filename");
@@ -18335,9 +19169,9 @@ private:
         styleSecondaryButton(chooseOutputFolderButton, true);
         chooseOutputFolderButton->set_callback([this] { chooseOutputFolder(); });
 
-        makeStepHeading("Fine-tune");
 
         auto* modeRow = new Widget(parent);
+        mergeFallback_ = modeRow;
         modeRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, kMergeModeGap, 0});
         modeRow->set_fixed_width(kMergeContentWidth);
         mergeBasicModeButton_ = new InspectorSegmentButton(modeRow, "Basic");
@@ -18360,7 +19194,7 @@ private:
         styleUtilityButton(mergeExpertModeButton_, true);
 
         auto* profileColorRow = new Widget(parent);
-        profileColorRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        profileColorRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         profileColorRow->set_fixed_width(kMergeContentWidth);
         {
             auto* profileColumn = makeFieldColumn(profileColorRow, "Profile");
@@ -18380,13 +19214,10 @@ private:
         }
 
         auto mergeOptions = makeAccordion("Merge behavior", false);
-        auto* mergeHelp = new Label(mergeOptions.body, "Defaults use LibRaw XYZCAM, header-derived parameters, and fast weight/interpolation choices", "sans", 12);
-        mergeHelp->set_fixed_width(kMergeContentWidth);
-        mergeHelp->set_font_size(kMergeNoteFont);
-        mergeHelp->set_color(Color{214, 217, 220, 200});
+        mergeOptions.header->set_tooltip("Defaults use LibRaw XYZCAM, header parameters and fast weight/interpolation.");
 
         auto* qualityRow = new Widget(mergeOptions.body);
-        qualityRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        qualityRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         qualityRow->set_fixed_width(kMergeContentWidth);
         {
             auto* interpolationColumn = makeFieldColumn(qualityRow, "Interpolation");
@@ -18433,11 +19264,9 @@ private:
         rawgridSpacer->set_fixed_width(kMergeHalfWidth);
 
         auto colorExposure = makeAccordion("Clipping & scale", false);
-        auto* colorExposureHint = new Label(colorExposure.body, "Expert mode lets you enter these parameters directly", "sans", 12);
-        colorExposureHint->set_color(Color{214, 217, 220, 188});
-        colorExposureHint->set_fixed_width(kMergeContentWidth);
+        colorExposure.header->set_tooltip("Expert mode lets you enter these parameters directly");
         auto* bwRow = new Widget(colorExposure.body);
-        bwRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        bwRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         bwRow->set_fixed_width(kMergeContentWidth);
         {
             auto* blackColumn = makeFieldColumn(bwRow, "Black");
@@ -18453,7 +19282,7 @@ private:
         }
 
         auto* snRow = new Widget(colorExposure.body);
-        snRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        snRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         snRow->set_fixed_width(kMergeContentWidth);
         {
             auto* saturationColumn = makeFieldColumn(snRow, "Saturation");
@@ -18469,7 +19298,7 @@ private:
         }
 
         auto* scaleRawRow = new Widget(colorExposure.body);
-        scaleRawRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        scaleRawRow->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, kInspectorRowGap});
         scaleRawRow->set_fixed_width(kMergeContentWidth);
         {
             auto* scaleColumn = makeFieldColumn(scaleRawRow, "Scale");
@@ -18487,9 +19316,7 @@ private:
         }
 
         auto advancedSensor = makeAccordion("ColorOpt & advanced", false);
-        auto* sensorHint = new Label(advancedSensor.body, "For matrix overrides, raw multipliers, and command-line level control", "sans", 12);
-        sensorHint->set_color(Color{214, 217, 220, 188});
-        sensorHint->set_fixed_width(kMergeContentWidth);
+        advancedSensor.header->set_tooltip("For matrix overrides, raw multipliers, and command-line level control");
         auto* xyzColumn = makeFieldColumn(advancedSensor.body, "XYZCAM");
         xyzcamBox_ = smallTextBox(xyzColumn, "Auto (LibRaw)");
         xyzcamBox_->set_font_size(kMergeFieldFont);
@@ -18502,7 +19329,6 @@ private:
         cropBox_ = smallTextBox(parent, "x y w h");
         cropBox_->set_visible(false);
 
-        makeStepHeading("Status");
 
         calibrateActionBar_ = new InspectorActionBar(controlsWindow_);
         calibrateActionBar_->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 8, 8});
@@ -18521,8 +19347,18 @@ private:
 
         mergeActionBar_ = new InspectorActionBar(controlsWindow_);
         mergeActionBar_->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 8, 8});
+        copyCommandButton_ = new Button(mergeActionBar_, "Copy command");
+        copyCommandButton_->set_font_size(kMergeFieldFont);
+        copyCommandButton_->set_fixed_width(kInspectorHalfWidth);
+        styleSecondaryButton(copyCommandButton_, true);
+        copyCommandButton_->set_callback([this] {
+            if (!lastMergeCommand_.empty()) {
+                glfwSetClipboardString(viewer_->glfw_window(), lastMergeCommand_.c_str());
+                showMessage("Copied merge command.");
+            }
+        });
         runMergeButton_ = new Button(mergeActionBar_, "Merge");
-        runMergeButton_->set_fixed_width(kMergeContentWidth);
+        runMergeButton_->set_fixed_width(kInspectorHalfWidth);
         runMergeButton_->set_font_size(13);
         stylePrimaryButton(runMergeButton_, true);
         runMergeButton_->set_callback([this] { startMerge(); });
@@ -18532,41 +19368,24 @@ private:
         auto* stageRow = new Widget(statusRow);
         stageRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Minimum, 0, 6});
         auto* stageDot = new InspectorStatusDot(stageRow, nullptr);
-        stageLabel_ = new Label(stageRow, "Ready", "sans", 12);
+        stageLabel_ = new Label(stageRow, "", "sans", 12);
         stageLabel_->set_fixed_width(kMergeContentWidth - 14);
         stageDot->setSource(stageLabel_);
         progressBar_ = new ProgressBar(statusRow);
         progressBar_->set_value(0.0f);
-        rangeLabel_ = new Label(statusRow, "No luminance summary yet", "sans", 12);
+        rangeLabel_ = new Label(statusRow, "", "sans", 12);
         issuesLabel_ = new Label(statusRow, "", "sans", 12);
         issuesLabel_->set_color(Color(255, 110, 110, 255));
 
-        auto* reuseHeading = makeStepHeading("Command");
 
-        copyCommandButton_ = new Button(parent, "Copy command");
-        copyCommandButton_->set_font_size(kMergeFieldFont);
-        copyCommandButton_->set_fixed_width(kMergeContentWidth);
-        styleSecondaryButton(copyCommandButton_);
-        copyCommandButton_->set_callback([this] {
-            if (!lastMergeCommand_.empty()) {
-                glfwSetClipboardString(viewer_->glfw_window(), lastMergeCommand_.c_str());
-                showMessage("Copied merge command.");
-            }
-        });
 
         mergeExpertAccordionHeaders_ = {mergeOptions.header, colorExposure.header, advancedSensor.header};
+        mergeExpertBodies_ = {mergeOptions.body, colorExposure.body, advancedSensor.body};
         mergeExpertWidgets_ = {
             profileColorRow,
             mergeOptions.header,
-            mergeOptions.body,
             colorExposure.header,
-            colorExposure.body,
-            colorExposureHint,
             advancedSensor.header,
-            advancedSensor.body,
-            sensorHint,
-            reuseHeading,
-            copyCommandButton_
         };
         auto* mergeBottomSpacer = new Widget(parent);
         mergeBottomSpacer->set_fixed_height(12);
@@ -18578,15 +19397,11 @@ private:
         constexpr int kTabContentWidth = kInspectorContentWidth;
         constexpr int kTabHalfWidth = kInspectorHalfWidth;
         constexpr int kTabFieldWidth = kInspectorFieldWidth;
-        constexpr int kTabLabelFont = 13;
-        constexpr int kTabFieldFont = 14;
-        constexpr int kTabActionFont = 14;
+        constexpr int kTabLabelFont = 12;
+        constexpr int kTabFieldFont = 12;
+        constexpr int kTabActionFont = 13;
 
         constexpr int kRowField = kTabContentWidth - kInspectorRowLabelWidth - 8;
-        auto heading = [&](const std::string& title, bool divider = true) {
-            auto* header = new InspectorSectionHeader(parent, title, divider);
-            header->set_fixed_width(kTabContentWidth);
-        };
         auto row = [&](const std::string& title) -> Widget* {
             auto* line = new Widget(parent);
             line->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
@@ -18621,7 +19436,6 @@ private:
         (void)kTabFieldFont;
         (void)kTabActionFont;
 
-        heading("Images", false);
         {
             auto* line = tightRow("Reference");
             refFileBox_ = pathBox(line, "Reference HDR", kFileField);
@@ -18655,7 +19469,8 @@ private:
             });
         }
 
-        heading("Chart cells");
+        auto* calibrationRoot = parent;
+        parent = inspectorFold(calibrationRoot, "Chart cells");
         constexpr int kAutoWidth = 64;
         {
             auto* line = tightRow("Reference");
@@ -18680,7 +19495,7 @@ private:
         styleSecondaryButton(showReferenceXyz, true);
         showReferenceXyz->set_callback([this] { showReferenceChartXyz(); });
 
-        heading("Options");
+        parent = inspectorFold(calibrationRoot, "Options");
         {
             auto* combo = new InspectorComboBox(row("Reference space"), {"rad", "srgb", "xyz", "raw"});
             combo->set_fixed_size({kRowField, kInspectorRowHeight});
@@ -18696,7 +19511,7 @@ private:
         colorXyzcamBox_ = pathBox(row("XYZCAM override"), "optional", kRowField);
         (void)kTabFieldWidth;
 
-        heading("Result");
+        parent = inspectorFold(calibrationRoot, "Result");
         auto* resultHost = new Widget(parent);
         resultHost->set_fixed_width(kTabContentWidth);
         resultHost->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 3, 0});
@@ -18708,7 +19523,6 @@ private:
         colorResultArea_->set_selectable(true);
         colorResultArea_->set_font("mono");
         colorResultArea_->set_background_color(Color{14, 180});
-        colorResultArea_->setPlaceholder("Run color calibration to see the fit and the recommended xyzcam here");
 
         auto* horizontalScrollRow = new Widget(resultHost);
         horizontalScrollRow->set_fixed_size({kTabContentWidth, kInspectorRowHeight});
@@ -18761,11 +19575,12 @@ private:
         constexpr int kTabContentWidth = kInspectorContentWidth;
         constexpr int kTabHalfWidth = kInspectorHalfWidth;
         constexpr int kTabFieldWidth = kInspectorFieldWidth;
-        constexpr int kTabLabelFont = 13;
-        constexpr int kTabFieldFont = 14;
-        constexpr int kTabActionFont = 14;
+        constexpr int kTabLabelFont = 12;
+        constexpr int kTabFieldFont = 12;
+        constexpr int kTabActionFont = 13;
 
         auto* inputsHeader = new InspectorSectionHeader(parent, "Inputs", false);
+        inputsHeader->set_visible(false);
         inputsHeader->set_fixed_width(kTabContentWidth);
         auto* actions = new Widget(parent);
         actions->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
@@ -18823,23 +19638,22 @@ private:
         (void)kTabFieldWidth;
         (void)kTabActionFont;
 
-        auto* resultHeader = new InspectorSectionHeader(parent, "Result");
-        resultHeader->set_fixed_width(kTabContentWidth);
+        parent = inspectorFold(parent, "Result");
         shutterResultArea_ = new PlainTextArea(parent);
         shutterResultArea_->set_fixed_width(kTabContentWidth);
         shutterResultArea_->set_fixed_height(220);
         shutterResultArea_->set_padding(8);
         shutterResultArea_->set_selectable(true);
         shutterResultArea_->set_background_color(Color{14, 180});
-        shutterResultArea_->setPlaceholder("Run shutter calibration to see the result here");
     }
 
     void buildApertureTab(Widget* parent) {
         constexpr int kTabContentWidth = kInspectorContentWidth;
-        constexpr int kTabFieldFont = 14;
-        constexpr int kTabActionFont = 14;
+        constexpr int kTabFieldFont = 12;
+        constexpr int kTabActionFont = 13;
 
         auto* inputsHeader = new InspectorSectionHeader(parent, "Inputs", false);
+        inputsHeader->set_visible(false);
         inputsHeader->set_fixed_width(kTabContentWidth);
         auto labelledBox = [&](const std::string& title, const std::string& placeholder) {
             auto* line = new Widget(parent);
@@ -18870,27 +19684,25 @@ private:
         apertureSequencesArea_->set_background_color(Color{14, 180});
 
         (void)kTabActionFont;
-        auto* resultHeader = new InspectorSectionHeader(parent, "Result");
-        resultHeader->set_fixed_width(kTabContentWidth);
+        parent = inspectorFold(parent, "Result");
         apertureResultArea_ = new PlainTextArea(parent);
         apertureResultArea_->set_fixed_width(kTabContentWidth);
         apertureResultArea_->set_fixed_height(220);
         apertureResultArea_->set_padding(8);
         apertureResultArea_->set_selectable(true);
         apertureResultArea_->set_background_color(Color{14, 180});
-        apertureResultArea_->setPlaceholder("Run aperture calibration to see the result here");
     }
 
     void buildSettingsTab(Widget* parent) {
         constexpr int kTabContentWidth = kInspectorContentWidth;
-        constexpr int kTabFieldFont = 14;
-        constexpr int kTabActionFont = 14;
+        constexpr int kTabFieldFont = 12;
+        constexpr int kTabActionFont = 13;
 
         auto* statusRow = new Widget(parent);
         statusRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Minimum, 0, 6});
         statusRow->set_fixed_width(kTabContentWidth);
         auto* statusDot = new InspectorStatusDot(statusRow, nullptr);
-        settingsStatusLabel_ = new Label(statusRow, "Ready", "sans", 12);
+        settingsStatusLabel_ = new Label(statusRow, "", "sans", 12);
         settingsStatusLabel_->set_fixed_width(kTabContentWidth - 14);
         settingsStatusLabel_->set_color(hdrspaceMutedInk(220));
         statusDot->setSource(settingsStatusLabel_);
@@ -19366,7 +20178,16 @@ private:
 
     void refreshGlarePreviewControls() {
         if (!glarePreviewRow_) return;
-        glarePreviewRow_->set_visible(glareResult_.has_value());
+        if (glareMetrics_) glareMetrics_->set_visible(glareResult_.has_value());
+        // Collapse after a successful run only. Never reset edited controls on redraw.
+        if (glareSetupPanel_ && glareHasResults_ != glareResult_.has_value()) {
+            glareHasResults_ = glareResult_.has_value();
+            glareSetupToggle_->set_pushed(!glareHasResults_);
+            glareSetupPanel_->set_visible(!glareHasResults_);
+        }
+        if (glareSetupToggle_) glareSetupToggle_->set_caption(
+            glareHasResults_ ? "Analysis settings    ·    " + glareThresholdLabel() : "Analysis settings");
+        glarePreviewRow_->set_visible(false); // The two controls are exposed by the canvas toolbar.
         glareJumpRow_->set_visible(glareResult_ && !glareResult_->sources.empty());
         glareSceneButton_->set_enabled(viewer_ && !viewer_->currentReference());
         glareSceneButton_->setSelected(glareScene_);
@@ -19381,6 +20202,11 @@ private:
 
     void selectGlareSource(int index) {
         glareSelectedSource_ = index;
+        if (index >= 0) {
+            auto it = std::find(glareOrder_.begin(), glareOrder_.end(), size_t(index));
+            if (it != glareOrder_.end()) glarePage_ = size_t(it-glareOrder_.begin()) / kSourcesPerPage;
+        }
+        updateGlareSourcesVisibility();
         updateGlareSourceSelectionUi();
         updateGlareOverlay();
         refreshGlareSelectionProfileUi();
@@ -19399,6 +20225,10 @@ private:
     void jumpToGlareSource(bool byLux) {
         const int index = topGlareSource(byLux);
         if (index < 0) return;
+        if (glareOrderByLux_ != byLux) {
+            glareOrderByLux_ = byLux;
+            rebuildGlareSourceList();
+        }
         glareScene_ = viewer_ && !viewer_->currentReference();
         refreshGlarePreviewControls();
         selectGlareSource(index);
@@ -19409,6 +20239,8 @@ private:
             return;
         }
 
+        glareOrder_.clear();
+        glarePage_ = 0;
         glareSourceButtons_.clear();
         glareAllSourcesButton_ = nullptr;
         glareBandButton_ = nullptr;
@@ -19419,8 +20251,6 @@ private:
         }
 
         if (!glareResult_.has_value()) {
-            auto* empty = new Label(glareSourcesPanel_, "No glare result yet", "sans", 12);
-            empty->set_color(Color{214, 217, 220, 180});
             return;
         }
 
@@ -19488,16 +20318,30 @@ private:
         }
 
         if (!glareResult_->sources.empty()) {
-            new InspectorTableHeader(glareSourcesPanel_, {"#", "\u03a9 sr", "L cd/m\u00b2", "PI"});
+            new InspectorTableHeader(glareSourcesPanel_, {"#", "L cd/m\u00b2", "Ev lx", "\u03a9 sr", "PI"});
         }
-        for (size_t i = 0; i < glareResult_->sources.size(); ++i) {
-            const auto& source = glareResult_->sources[i];
+        // Only the visual order changes. Callbacks, overlays and reports retain source IDs.
+        const auto& sources = glareResult_->sources;
+        std::vector<size_t> order;
+        order.reserve(sources.size());
+        for (size_t i = 0; i < sources.size(); ++i) order.push_back(i);
+        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+            return glareOrderByLux_ ? sources[a].eGlare > sources[b].eGlare : sources[a].avgLum > sources[b].avgLum;
+        });
+        glareOrder_ = order;
+        glareSourceButtons_.resize(sources.size());
+        for (size_t i : order) {
+            const auto& source = sources[i];
             std::string index = std::to_string(source.index);
             if (source.glareZone > 0) {
                 index += " Z" + std::to_string(source.glareZone);
             }
             auto* button = new InspectorTableRow(glareSourcesPanel_, glareSourceColor(static_cast<int>(i)),
-                {index, formatFloat(source.omega, 5), formatFloat(source.avgLum, 1), formatFloat(source.posIndex, 3)});
+                {index, formatFloat(source.avgLum, 1), formatFloat(source.eGlare, 2),
+                 formatFloat(source.omega, 5), formatFloat(source.posIndex, 3)});
+            const auto& peak = sources[order.front()];
+            const double maximum = glareOrderByLux_ ? peak.eGlare : peak.avgLum;
+            if (maximum > 0) button->setContribution(float((glareOrderByLux_ ? source.eGlare : source.avgLum)/maximum));
             button->set_tooltip(
                 "Pixels: " + std::to_string(source.pixelCount) +
                 "\nOmega: " + formatFloat(source.omega, 8) +
@@ -19508,9 +20352,10 @@ private:
             button->set_callback([this, index = static_cast<int>(i)] {
                 selectGlareSource(index);
             });
-            glareSourceButtons_.push_back(button);
+            glareSourceButtons_[i] = button;
         }
 
+        updateGlareSourcesVisibility();
         updateGlareSourceSelectionUi();
     }
 
@@ -19563,7 +20408,7 @@ private:
 
     void setAiStatusCaption(const std::string& caption) {
         if (aiSegStatusLabel_) {
-            aiSegStatusLabel_->set_caption(caption);
+            setInspectorStatus(aiSegStatusLabel_, caption);
         }
     }
 
@@ -19685,20 +20530,19 @@ private:
             glareAiCandidatesPanel_->remove_child_at(glareAiCandidatesPanel_->children().size() - 1);
         }
 
-        if (glareAiCandidates_.empty()) {
-            auto* empty = new Label(glareAiCandidatesPanel_, "No candidates yet", "sans", 12);
-            empty->set_color(Color(214, 217, 220, 180));
-            if (glareAiCandidatesHintLabel_) {
-                glareAiCandidatesHintLabel_->set_visible(false);
-            }
+        const bool hasCandidates = !glareAiCandidates_.empty();
+        if (glareAiCandidatesScroll_->visible() != hasCandidates) {
+            glareAiCandidatesScroll_->set_visible(hasCandidates);
+            requestInspectorLayout(glareAiCandidatesScroll_);
+        }
+        aiSegSelectAllButton_->parent()->set_visible(hasCandidates);
+        if (!hasCandidates) {
             refreshAiReviewSummaryUi();
             return;
         }
 
-        size_t selectedCount = 0;
         for (size_t i = 0; i < glareAiCandidates_.size(); ++i) {
             auto& candidate = glareAiCandidates_[i];
-            selectedCount += candidate.selected ? 1 : 0;
             std::ostringstream caption;
             caption << "#" << (i + 1)
                     << "  " << (candidate.kind == "semantic" ? "[Sem]" : "[Inst]")
@@ -19732,11 +20576,6 @@ private:
             glareAiCandidateButtons_.push_back(button);
         }
 
-        if (glareAiCandidatesHintLabel_) {
-            glareAiCandidatesHintLabel_->set_visible(true);
-            glareAiCandidatesHintLabel_->set_caption(std::to_string(selectedCount) + "/" +
-                                                    std::to_string(glareAiCandidates_.size()) + " selected");
-        }
         refreshAiReviewSummaryUi();
         updateAiCandidateSelectionUi();
     }
@@ -19851,15 +20690,9 @@ private:
         if (glareSaveButton_) glareSaveButton_->set_enabled(glareResult_.has_value());
         if (glareReportButton_) {
             const fs::path reportPath = suggestedGlareTextPath();
-            glareReportButton_->setCaption(glareResult_.has_value() ? compactFilenameLabel(reportPath) : "No report yet");
+            glareReportButton_->setCaption(glareResult_.has_value() ? compactFilenameLabel(reportPath) : "—");
             glareReportButton_->set_tooltip(glareResult_.has_value() ? reportPath.string() : "Run Evaluate Glare first");
             glareReportButton_->setIsSelected(false);
-        }
-        if (glareStatusLabel_ && glareStatusLabel_->caption().empty()) {
-            glareStatusLabel_->set_caption("Ready");
-        }
-        if (aiSegStatusLabel_ && aiSegStatusLabel_->caption().empty()) {
-            aiSegStatusLabel_->set_caption("Ready");
         }
         if (glareResult_.has_value()) {
             if (glareDgpValueButton_) glareDgpValueButton_->set_caption(glareMetricValue(0));
@@ -20241,6 +21074,15 @@ private:
         if (!glareSourcesPanel_) {
             return;
         }
+        const size_t count = glareOrder_.size();
+        const auto first = glarePage_*kSourcesPerPage;
+        const auto last = std::min(count, first+kSourcesPerPage);
+        for (size_t rank = 0; rank < count; ++rank) {
+            auto* row = glareSourceButtons_[glareOrder_[rank]];
+            if (row) row->set_visible(rank >= first && rank < last);
+        }
+        glarePrev_->set_enabled(!glareSourcesCollapsed_ && first > 0);
+        glareNext_->set_enabled(!glareSourcesCollapsed_ && last < count);
         const int panelWidth = std::max(1, glareSourcesPanel_->fixed_size().x() > 0 ? glareSourcesPanel_->fixed_size().x() : glareSourcesPanel_->size().x());
         glareSourcesPanel_->set_visible(!glareSourcesCollapsed_);
         if (glareSourcesCollapsed_) {
@@ -20253,7 +21095,8 @@ private:
         }
         if (glareSourcesToggleButton_) {
             glareSourcesToggleButton_->set_pushed(!glareSourcesCollapsed_);
-            glareSourcesToggleButton_->set_caption("Glare sources");
+            glareSourcesToggleButton_->set_caption(count ? "Sources     " + std::to_string(first+1) + "–" +
+                std::to_string(last) + " / " + std::to_string(count) : "Sources");
         }
         if (glareSourcesHintLabel_) {
             glareSourcesHintLabel_->set_caption(glareSourcesCollapsed_ ? "Show" : "Hide");
@@ -20829,7 +21672,7 @@ private:
 
     void setImageVosStatusCaption(const std::string& caption) {
         if (imageVosStatusLabel_) {
-            imageVosStatusLabel_->set_caption(caption);
+            setInspectorStatus(imageVosStatusLabel_, caption);
         }
     }
 
@@ -21101,11 +21944,7 @@ private:
                     ? outputDir / "internal" / "result.json"
                     : outputDir / "result.json";
                 if (result.exitCode == 0 && fs::exists(packedHdr)) {
-                    setImageVosStatusCaption(
-                        pairedAnalysis
-                            ? "Paired Image VOS comparison ready (MPS / DA3Metric-Large)"
-                            : "Image VOS ready (MPS / DA3Metric-Large)"
-                    );
+                    setImageVosStatusCaption("");
                     if (pairedAnalysis) {
                         if (const auto pair = imageVosPairSummaryFromJson(outputDir / "pair_comparison.json")) {
                             imageVosSummaryLabel_->set_caption(std::format(
@@ -21217,7 +22056,7 @@ private:
 
     void setImageStatisticsStatusCaption(const std::string& caption) {
         if (imageStatsStatusLabel_) {
-            imageStatsStatusLabel_->set_caption(caption);
+            setInspectorStatus(imageStatsStatusLabel_, caption);
         }
     }
 
@@ -21360,7 +22199,7 @@ private:
         }
 
         if (!data.has_value()) {
-            graph->setTitle("No graph");
+            graph->setTitle("");
             graph->setSubtitle("");
             graph->setXAxisLabel("");
             graph->setYAxisLabel("");
@@ -21382,6 +22221,7 @@ private:
     }
 
     void clearGlareSelectionProfileResult() {
+        bindStrips(sourceStrips_, nullptr);
         glareProfileResult_.reset();
         glareProfileSignature_.clear();
         applyProfileGraph(glareProfileGraphA_, std::nullopt, currentGlareProfileGraphMode());
@@ -21557,7 +22397,7 @@ private:
         if (!viewer_ || !viewer_->currentImage()) {
             clearGlareSelectionProfileResult();
             if (glareProfileSummaryLabel_) {
-                glareProfileSummaryLabel_->set_caption("Profile: open an image first");
+                glareProfileSummaryLabel_->set_caption("");
             }
             if (glareProfileStatusLabel_) {
                 glareProfileStatusLabel_->set_caption("No current image");
@@ -21568,10 +22408,10 @@ private:
         if (!glareResult_.has_value()) {
             clearGlareSelectionProfileResult();
             if (glareProfileSummaryLabel_) {
-                glareProfileSummaryLabel_->set_caption("Profile: run Evaluate Glare first");
+                glareProfileSummaryLabel_->set_caption("");
             }
             if (glareProfileStatusLabel_) {
-                glareProfileStatusLabel_->set_caption("No glare result yet");
+                glareProfileStatusLabel_->set_caption("");
             }
             return;
         }
@@ -21591,6 +22431,7 @@ private:
         auto options = currentGlareProfileOptions(*selection);
         const std::string signature = currentGlareProfileSignature(*selection);
         if (glareProfileResult_.has_value() && glareProfileSignature_ == signature) {
+            bindStrips(sourceStrips_, glareSelectedSource_ >= 0 ? &*glareProfileResult_ : nullptr);
             if (glareProfileSummaryLabel_) {
                 glareProfileSummaryLabel_->set_caption(glareProfileResult_->regionSummary);
             }
@@ -21612,6 +22453,7 @@ private:
         try {
             const auto result = native::computeImageStatistics(*viewer_->currentImage(), *viewer_->imageCanvas(), viewer_->currentReference(), options);
             glareProfileResult_ = result;
+            bindStrips(sourceStrips_, glareSelectedSource_ >= 0 ? &*glareProfileResult_ : nullptr);
             glareProfileSignature_ = signature;
             if (glareProfileSummaryLabel_) {
                 glareProfileSummaryLabel_->set_caption(result.regionSummary.empty() ? ("Profile: " + selection->label) : result.regionSummary);
@@ -21658,6 +22500,7 @@ private:
     }
 
     void clearImageStatisticsResult() {
+        bindStrips(statsStrips_, nullptr);
         imageStatsResult_.reset();
         imageStatsResultPath_.clear();
         applyImageStatisticsGraph(imageStatsGraphA_, std::nullopt);
@@ -21719,10 +22562,10 @@ private:
 
         if (!hasImage) {
             if (imageStatsRegionSummaryLabel_) {
-                imageStatsRegionSummaryLabel_->set_caption("Open an image first");
+                imageStatsRegionSummaryLabel_->set_caption("");
             }
             if (imageStatsAngularLabel_) {
-                imageStatsAngularLabel_->set_caption("Angle axis: open an image first");
+                imageStatsAngularLabel_->set_caption("");
                 imageStatsAngularLabel_->set_visible(false);
             }
             clearImageStatisticsResult();
@@ -21843,7 +22686,7 @@ private:
     void runImageStatistics() {
         if (!viewer_ || !viewer_->currentImage()) {
             clearImageStatisticsResult();
-            setImageStatisticsStatusCaption("Open an image first");
+            setImageStatisticsStatusCaption("");
             updateGlareOverlay();
             return;
         }
@@ -21852,6 +22695,11 @@ private:
             auto options = currentImageStatisticsOptions();
             auto result = native::computeImageStatistics(*viewer_->currentImage(), *viewer_->imageCanvas(), viewer_->currentReference(), options);
             imageStatsResult_ = result;
+            bindStrips(statsStrips_, &*imageStatsResult_);
+            if (result.ok && !statsStrips_[0]->visible() && !result.graphs.empty()) {
+                statsGraphsToggle_->set_pushed(true);
+                statsGraphsHost_->set_visible(true);
+            }
             imageStatsResultPath_ = viewer_->currentImage()->path();
             if (result.ok) {
                 setImageStatisticsStatusCaption(result.statusMessage);
@@ -21875,6 +22723,11 @@ private:
                         options
                     );
                     imageStatsResult_ = result;
+                    bindStrips(statsStrips_, &*imageStatsResult_);
+                    if (result.ok && !statsStrips_[0]->visible() && !result.graphs.empty()) {
+                        statsGraphsToggle_->set_pushed(true);
+                        statsGraphsHost_->set_visible(true);
+                    }
                     imageStatsResultPath_ = viewer_->currentImage()->path();
                     if (imageStatsValueModeCombo_) {
                         imageStatsValueModeCombo_->set_selected_index(1);
@@ -22450,7 +23303,7 @@ private:
         updateGlareOverlay();
         rebuildAiCandidateList();
         updateAiMaskPointUi();
-        setAiStatusCaption("AI click points cleared");
+        setAiStatusCaption("");
     }
 
     void undoLastAiMaskPoint() {
@@ -22469,7 +23322,7 @@ private:
         rebuildAiCandidateList();
         requestAiMaskPreviewUpdate();
         updateAiMaskPointUi();
-        setAiStatusCaption("AI click point removed");
+        setAiStatusCaption("");
     }
 
     void handleAiMaskPointPicked(const Vector2i& imageCoords, bool positive) {
@@ -22482,11 +23335,7 @@ private:
         requestAiMaskPreviewUpdate();
         updateAiMaskPointUi();
 
-        setAiStatusCaption(std::format(
-            "AI points: {}+ / {}-",
-            glareAiPositivePoints_.size(),
-            glareAiNegativePoints_.size()
-        ));
+        setAiStatusCaption("");
     }
 
     std::shared_ptr<tev::PixelBuffer> buildAiMaskOverlayPixels(const std::shared_ptr<tev::PixelBuffer>& maskPixels) const {
@@ -22736,7 +23585,7 @@ private:
                             loadAiCandidatesFromDirectory(candidateDirPath);
                             glareAiCandidateSignature_ = currentAiRequestSignature();
                             updateAiMaskPointUi();
-                            setAiStatusCaption("AI candidates ready: " + std::to_string(glareAiCandidates_.size()));
+                            setAiStatusCaption(glareAiCandidates_.empty() ? "No matches" : "");
                         }
                     } catch (const std::exception& e) {
                         setAiStatusCaption("AI preview failed");
@@ -23544,7 +24393,7 @@ private:
         auto opts = buildGlareOptions(&error);
         if (!opts.has_value()) {
             if (glareStatusLabel_) {
-                glareStatusLabel_->set_caption(error);
+                setInspectorStatus(glareStatusLabel_, error);
             }
             refreshGlareUi();
             showMessage(error);
@@ -23560,7 +24409,7 @@ private:
             glareTask_.active = true;
         }
 
-        glareStatusLabel_->set_caption("Running native evalglare...");
+        setInspectorStatus(glareStatusLabel_, "Running native evalglare...");
         viewer_->imageCanvas()->setSourceWipe(-1.0f, 0, 0, tev::ETonemap::SRGB);
         glareScene_ = false;
         glareSourceOverlay_.reset();
@@ -23619,7 +24468,7 @@ private:
                     const fs::path shownPath = viewer_ && viewer_->currentImage() ? viewer_->currentImage()->path() : fs::path{};
                     if (shownPath.empty() || glareResultKey(shownPath) != glareResultKey(inputPath)) {
                         stashGlareResult(inputPath, std::move(result), std::move(text), glareLastOptions_, bandAngle);
-                        glareStatusLabel_->set_caption("Result for " + inputPath.filename().string() + " is ready; select that image to see it.");
+                        setInspectorStatus(glareStatusLabel_, "Result for " + inputPath.filename().string() + " is ready; select that image to see it.");
                         refreshGlareUi();
                         return;
                     }
@@ -23630,7 +24479,7 @@ private:
                     glareSelectedSource_ = -1;
                     glareLastBandAngle_ = bandAngle;
                     clearGlareSelectionProfileResult();
-                    glareStatusLabel_->set_caption(std::to_string(glareResult_->sourceCount) + " source(s) detected.");
+                    setInspectorStatus(glareStatusLabel_, glareResult_->sourceCount == 0 ? "No sources detected" : "");
                     refreshGlareUi();
                     updateGlareOverlay();
                 });
@@ -23645,7 +24494,7 @@ private:
                         std::lock_guard<std::mutex> lock{glareTask_.mutex};
                         glareTask_.active = false;
                     }
-                    glareStatusLabel_->set_caption("Evaluate Glare failed");
+                    setInspectorStatus(glareStatusLabel_, "Evaluate Glare failed");
                     glareLastBandAngle_ = 0.0;
                     glareLastOptions_.reset();
                     clearGlareSelectionProfileResult();
@@ -23697,7 +24546,7 @@ private:
         paths_ = resolvePaths();
         loadSettingsIntoUi();
         if (settingsStatusLabel_) {
-            settingsStatusLabel_->set_caption("Settings saved");
+            setInspectorStatus(settingsStatusLabel_, "Settings saved");
         }
         showMessage("Settings saved.");
     }
@@ -23843,6 +24692,7 @@ private:
         }
 
         if (inputSummaryLabel_) {
+            inputSummaryLabel_->set_visible(!inputFiles_.empty());
             inputSummaryLabel_->set_caption(summarizeSelectedFiles(inputFiles_));
         }
         syncMergeInputKind();
@@ -23910,6 +24760,7 @@ private:
     }
 
     void applyProfileFromSelection(int index) {
+        helpSingleProjection_ = helpVignette_ = false;
         selectedProfileIsDualFisheye_ = false;
         selectedProfileCrop_.clear();
         blackBox_->set_value("");
@@ -23937,6 +24788,8 @@ private:
 
         fs::path profilePath = paths_.profilesDir / (profileNames_[static_cast<size_t>(index - 1)] + ".cfg");
         auto values = parseProfileFile(profilePath);
+        helpSingleProjection_ = values.contains("single_fisheye_projection") && !trim(values.at("single_fisheye_projection")).empty();
+        helpVignette_ = values.contains("vfile") && !trim(values.at("vfile")).empty() && tev::toLower(trim(values.at("vfile"))) != "none";
         if (values.contains("colorspace")) {
             auto items = colorspaceCombo_->items();
             auto it = std::find(items.begin(), items.end(), values["colorspace"]);
@@ -24205,8 +25058,8 @@ private:
             : std::nullopt;
         mergeJob_.pid = spawnShellJob(cmd.str(), jobLog);
         lastMergeCommand_ = cmd.str();
-        stageLabel_->set_caption("Running merge");
-        rangeLabel_->set_caption("Waiting for luminance summary...");
+        setInspectorStatus(stageLabel_, "Running merge");
+        rangeLabel_->set_caption("");
         issuesLabel_->set_caption("");
         progressBar_->set_value(0.02f);
 
@@ -24262,7 +25115,7 @@ private:
                     }
 
                     progressBar_->set_value(std::clamp(percent / 100.0f, 0.0f, 1.0f));
-                    stageLabel_->set_caption(stage.empty() ? (finished ? "Finished" : "Merging") : stage);
+                    setInspectorStatus(stageLabel_, stage.empty() ? (finished ? "Finished" : "Merging") : stage);
                     rangeLabel_->set_caption(range);
                     issuesLabel_->set_caption(issues);
 
@@ -24283,7 +25136,7 @@ private:
                     }
 
                     if (exitCode == 0 && outputExists && secondaryOutputExists) {
-                        stageLabel_->set_caption(dualFisheye ? "Dual-fisheye merge complete" : "Merge complete");
+                        setInspectorStatus(stageLabel_, dualFisheye ? "Dual-fisheye merge complete" : "Merge complete");
                         if (!outputUpdated || !secondaryOutputUpdated) {
                             issuesLabel_->set_caption(dualFisheye
                                 ? "One or both output paths already existed and were not updated during this run"
@@ -24295,7 +25148,7 @@ private:
                         loadImageIntoViewer(outputPath);
                         setRadiance179Boost(outputUsesRadiance);
                     } else {
-                        stageLabel_->set_caption("Merge failed");
+                        setInspectorStatus(stageLabel_, "Merge failed");
                         if (exitCode == 0 && dualFisheye && (!outputExists || !secondaryOutputExists)) {
                             std::string missing = "The dual-fisheye merge did not create both expected outputs:";
                             if (!outputExists) {
@@ -24797,7 +25650,6 @@ private:
     Widget* perceptualAssignRow_ = nullptr;
     Label* perceptualViewLabel_ = nullptr;
     std::vector<InspectorTile*> perceptualTiles_;
-    Label* perceptualDescLabel_ = nullptr;
     TextBox* perceptualPpdBox_ = nullptr;
     Label* perceptualPpdNoteLabel_ = nullptr;
     TextBox* perceptualSensitivityBox_ = nullptr;
@@ -24847,17 +25699,18 @@ private:
         HdrspaceRailButton* button;
     };
     static constexpr int kHdrspaceHeaderHeight = 52;
-    static constexpr int kHdrspacePreviewBarHeight = 36;
+    static constexpr int kHdrspacePreviewBarHeight = 42;
     static constexpr int kHdrspaceStatusHeight = 26;
-    static constexpr int kHdrspaceBottomReserve = 158;
+    static constexpr int kReadoutHeight = 52;
+    static constexpr int kFilmstripHeight = 68;
     static constexpr int kHdrspaceRailExpandedWidth = 232;
     static constexpr int kHdrspaceRailCollapsedWidth = 48;
-    static constexpr int kHdrspaceInspectorWidth = 304;
+    static constexpr int kHdrspaceInspectorWidth = kInspectorContentWidth + 24;
     std::vector<HdrspaceRailItem> hdrspaceRail_;
-    std::vector<std::pair<std::string, Label*>> hdrspaceRailHeadings_;
     int hdrspaceRailSelection_ = -1;
     bool hdrspaceRailActivating_ = false;
     bool leftRailCollapsed_ = false;
+    bool railManuallyExpanded_ = false;
     bool focusMode_ = false;
     bool focusSavedInspectorCollapsed_ = false;
     PanelToggleButton* workspaceRailToggle_ = nullptr;
@@ -24866,8 +25719,8 @@ private:
     InspectorPeekToggle* leftRailHandle_ = nullptr;
     Button* workspaceOpen_ = nullptr;
     Button* workspaceHelp_ = nullptr;
-    Label* workspaceCrumbGroup_ = nullptr;
-    Label* workspaceCrumbTool_ = nullptr;
+    Label* workspaceDimensions_ = nullptr;
+    Label* workspaceToolName_ = nullptr;
     Widget* imageVosSectionAnchor_ = nullptr;
     Widget* aiSegSectionHost_ = nullptr;
     Widget* imageVosSectionHost_ = nullptr;
@@ -24885,6 +25738,8 @@ private:
     DesktopFooterRailWindow* workspaceStatus_ = nullptr;
     Label* workspaceBrand_ = nullptr;
     Label* workspaceFilename_ = nullptr;
+    Button* filmstripToggle_ = nullptr;
+    std::optional<bool> filmstripOverride_;
     Label* workspaceStatusLabel_ = nullptr;
     Label* mergePanelHeader_ = nullptr;
     Label* aiSegPanelHeader_ = nullptr;
@@ -24929,6 +25784,7 @@ private:
     Button* mergeExpertModeButton_ = nullptr;
     Label* mergeModeHintLabel_ = nullptr;
     std::vector<Widget*> mergeExpertWidgets_;
+    std::vector<Widget*> mergeExpertBodies_;
     std::vector<Button*> mergeExpertAccordionHeaders_;
     bool mergeExpertMode_ = false;
     bool selectedProfileIsDualFisheye_ = false;
@@ -24991,12 +25847,13 @@ private:
     Button* viewVisibilityClearPairButton_ = nullptr;
     Button* viewVisibilityComputeButton_ = nullptr;
     Label* viewVisibilityStatusLabel_ = nullptr;
+    InspectorKeyValueSummary* vvHead_ = nullptr;
+    InspectorDisclosureButton* vvDetailsButton_ = nullptr;
     Label* viewVisibilitySummaryLabel_ = nullptr;
 
     ComboBox* toneMappingProviderCombo_ = nullptr;
     Widget* toneMappingNativePanel_ = nullptr;
     Widget* toneMappingPfsPanel_ = nullptr;
-    Label* toneMappingProviderInfoLabel_ = nullptr;
     Label* toneMappingPfsProviderVersionLabel_ = nullptr;
     TextBox* toneMappingPfsToolsBox_ = nullptr;
     TextBox* toneMappingPfsPreviewWidthBox_ = nullptr;
@@ -25014,7 +25871,6 @@ private:
     std::vector<std::pair<native::EPfsToneMappingProvider, InspectorTile*>> toneMappingTiles_;
     InspectorSegmentButton* toneMappingPresetDefaultButton_ = nullptr;
     InspectorSegmentButton* toneMappingPresetExampleButton_ = nullptr;
-    Label* toneMappingPresetNoteLabel_ = nullptr;
     InspectorDisclosureButton* toneMappingAdvancedButton_ = nullptr;
     Widget* toneMappingAdvancedBody_ = nullptr;
     InspectorActionBar* toneMappingActionBar_ = nullptr;
@@ -25092,6 +25948,7 @@ private:
     bool toneMappingSamplerDirty_ = true;
     bool toneMappingDistributionDirty_ = true;
     bool toneMappingEnabled_ = false;
+    std::optional<fs::path> gazePreviewSource_;
     bool toneMappingTemporal_ = false;
     double toneMappingTargetExposureEv_ = 0.0;
     double toneMappingCurrentExposureEv_ = 0.0;
@@ -25224,7 +26081,6 @@ private:
     ComboBox* aiSegOverlayModeCombo_ = nullptr;
     VScrollPanel* glareAiCandidatesScroll_ = nullptr;
     Widget* glareAiCandidatesPanel_ = nullptr;
-    Label* glareAiCandidatesHintLabel_ = nullptr;
     Button* aiSegSelectAllButton_ = nullptr;
     Button* aiSegSelectNoneButton_ = nullptr;
     Button* aiSegSavePreviewButton_ = nullptr;
@@ -25303,7 +26159,26 @@ private:
     tev::ProfileGraph* glareProfileGraphB_ = nullptr;
     Button* glareSourcesToggleButton_ = nullptr;
     Label* glareSourcesHintLabel_ = nullptr;
+    Widget* pickFallback_ = nullptr;
+    Widget* displayFallback_ = nullptr;
+    Widget* mergeFallback_ = nullptr;
+    using ProfilePair = std::array<ProfileStrip*,2>;
+    ProfilePair sourceStrips_{}, statsStrips_{};
+    Widget* statsGraphsHost_ = nullptr;
+    InspectorDisclosureButton* statsGraphsToggle_ = nullptr;
+    InspectorDisclosureButton* operatorPicker_ = nullptr;
+    InspectorDisclosureButton* mapPicker_ = nullptr;
+    Widget* glareMetrics_ = nullptr;
+    size_t glarePage_ = 0;
+    static constexpr size_t kSourcesPerPage = 5;
+    std::vector<size_t> glareOrder_;
+    Button* glarePrev_ = nullptr;
+    Button* glareNext_ = nullptr;
     Widget* glareSourcesPanel_ = nullptr;
+    Widget* glareSetupPanel_ = nullptr;
+    InspectorDisclosureButton* glareSetupToggle_ = nullptr;
+    bool glareHasResults_ = false;
+    bool glareOrderByLux_ = false;
     Button* glareAllSourcesButton_ = nullptr;
     Button* glareBandButton_ = nullptr;
     Button* glareZone1Button_ = nullptr;
@@ -25367,6 +26242,7 @@ private:
     Label* contextStripCardDValueLabel_ = nullptr;
     Label* contextStripCardETitleLabel_ = nullptr;
     Label* contextStripCardEValueLabel_ = nullptr;
+    InspectorSegmentButton* graphFormatButton_ = nullptr;
     VScrollPanel* graphPreviewControlsScroll_ = nullptr;
     Widget* graphPreviewControlsContent_ = nullptr;
     Label* graphPreviewStatusLabel_ = nullptr;

@@ -226,19 +226,13 @@ public:
     using Widget::Widget;
 };
 
-// hdrspace inspector section heading: 11 bold grey capitals under a hairline, like the
-// tool-rail group titles and the other inspector panels (34 high as there, so the line, the
-// title and the first row are spaced as in every tool).
+// Match the native inspector headings.
 class SidebarSectionHeader final : public Widget {
 public:
     SidebarSectionHeader(Widget* parent, string title) : Widget(parent) {
-        for (auto& c : title) c = (char)std::toupper((unsigned char)c);
         mTitle = std::move(title);
-        set_fixed_height(34);
+        set_fixed_height(29);
     }
-
-    // Grey text at the right end of the heading line, e.g. how to use the section.
-    void setDetail(string detail) { mDetail = std::move(detail); }
 
     void draw(NVGcontext* ctx) override {
         const float x = (float)m_pos.x(), y = (float)m_pos.y(), w = (float)m_size.x(), h = (float)m_size.y();
@@ -250,25 +244,17 @@ public:
         nvgStrokeWidth(ctx, 1.0f);
         nvgStroke(ctx);
         nvgFontFace(ctx, "sans-bold");
-        nvgFontSize(ctx, 11.0f);
-        nvgTextLetterSpacing(ctx, 0.8f);
+        nvgFontSize(ctx, 13.0f);
+        nvgTextLetterSpacing(ctx, 0.0f);
         nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_BOTTOM);
-        nvgFillColor(ctx, Color(170, 174, 179, 210));
+        nvgFillColor(ctx, Color(236, 237, 239, 255));
         nvgText(ctx, x, y + h - 2.0f, mTitle.c_str(), nullptr);
         nvgTextLetterSpacing(ctx, 0.0f);
-        if (!mDetail.empty()) {
-            nvgFontFace(ctx, "sans");
-            nvgFontSize(ctx, 12.0f);
-            nvgTextAlign(ctx, NVG_ALIGN_RIGHT | NVG_ALIGN_BOTTOM);
-            nvgFillColor(ctx, Color(170, 174, 179, 170));
-            nvgText(ctx, x + w, y + h - 2.0f, mDetail.c_str(), nullptr);
-        }
         nvgRestore(ctx);
     }
 
 private:
     string mTitle;
-    string mDetail;
 };
 
 // hdrspace Region statistics: a caption of tab-separated cells is drawn as a table (a header
@@ -301,11 +287,11 @@ public:
             const float cy = (float)m_pos.y() + kRowHeight * ((float)r + 0.5f);
             const bool header = r == 0;
             nvgFontFace(ctx, "sans");
-            nvgFontSize(ctx, header ? 11.0f : 13.0f);
+            nvgFontSize(ctx, header ? 11.0f : 12.0f);
             nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
             if (!cells.empty() && !cells[0].empty()) {
                 const bool colourLetter = cells[0] == "R" || cells[0] == "G" || cells[0] == "B";
-                nvgFillColor(ctx, header ? Color(170, 174, 179, 190) : (colourLetter ? Channel::color(cells[0], true) : Color(170, 174, 179, 215)));
+                nvgFillColor(ctx, header ? Color(170, 174, 179, 190) : (colourLetter ? Channel::color(cells[0], true) : Color(218, 219, 223, 248)));
                 nvgText(ctx, x, cy, cells[0].c_str(), nullptr);
             }
             nvgTextAlign(ctx, NVG_ALIGN_RIGHT | NVG_ALIGN_MIDDLE);
@@ -340,12 +326,12 @@ private:
 };
 
 // hdrspace named rows: a grey 13 name of the shared width, then the control, then a value.
-constexpr int kSidebarNameWidth = 104;
+constexpr int kSidebarNameWidth = 120;
 constexpr int kSidebarValueWidth = 40;
-// The docked inspector follows the other hdrspace inspectors: 280 wide content 12 px from the
-// panel edge, 28 high controls, 8 between rows and between a name and its control, 6 between
+// The docked inspector follows the other hdrspace inspectors: 344 wide content 12 px from the
+// panel edge, 28 high controls, 5 between rows and between a name and its control, 6 between
 // controls that belong together.
-constexpr int kSidebarContentWidth = 280;
+constexpr int kSidebarContentWidth = 344;
 constexpr int kSidebarSliderInset = 9;
 constexpr int kSidebarRowHeight = 28;
 constexpr int kSidebarMargin = 8;
@@ -366,8 +352,8 @@ public:
 };
 
 Label* makeSidebarRowName(Widget* row, string_view name) {
-    auto* label = new Label{row, string{name}, "sans", 13};
-    label->set_color(Color(170, 174, 179, 215));
+    auto* label = new Label{row, string{name}, "sans", 12};
+    label->set_color(Color(218, 219, 223, 248));
     label->set_fixed_width(kSidebarNameWidth);
     return label;
 }
@@ -417,42 +403,33 @@ float falseColorCoordForUi(float value, EFalseColorScaleMode scaleMode, Vector2f
     return clamp((valueLog - minLog) / std::max(maxLog - minLog, 1e-6f), 0.0f, 1.0f);
 }
 
-std::vector<float> computeFalseColorBarTicks(int tickMode, std::string_view manualValues, EFalseColorScaleMode scaleMode, Vector2f range) {
+float scaleValue(float t, EFalseColorScaleMode mode, Vector2f limits, float mid) {
+    double lo = limits.x(), hi = limits.y();
+    if (t <= 0.f) return limits.x();
+    if (t >= 1.f) return limits.y();
+    if (mid > 0.f) {
+        if (t == .5f) return mid;
+        if (t < .5f) { hi = mid; t *= 2.f; }
+        else { lo = mid; t = 2.f*t - 1.f; }
+    }
+    return mode == EFalseColorScaleMode::Linear ? float(std::lerp(lo, hi, t))
+        : float(std::exp(std::lerp(std::log(lo), std::log(hi), t)));
+}
+
+std::vector<float> computeFalseColorBarTicks(int tickMode, std::string manual, EFalseColorScaleMode mode, Vector2f range, float mid) {
     std::vector<float> ticks;
-
     if (tickMode == 3) {
-        std::string manual{manualValues};
-        for (char& c : manual) {
-            if (c == ',' || c == ';') {
-                c = ' ';
-            }
-        }
-
+        for (char& c : manual) if (c == ',' || c == ';') c = ' ';
         std::stringstream stream{manual};
-        float value = 0.0f;
-        while (stream >> value) {
-            ticks.push_back(value);
-        }
-        return ticks;
+        float value;
+        while (stream >> value)
+            if (value >= range.x() && value <= range.y()) ticks.push_back(value);
+        std::sort(ticks.begin(), ticks.end());
+        ticks.erase(std::unique(ticks.begin(), ticks.end()), ticks.end());
+    } else {
+        const int count = tickMode == 0 ? 3 : tickMode == 2 ? 10 : 5;
+        for (int i = 0; i < count; ++i) ticks.push_back(scaleValue(float(i)/(count-1), mode, range, mid));
     }
-
-    const int tickCount = tickMode == 0 ? 3 : tickMode == 2 ? 10 : 5;
-    ticks.reserve((size_t)tickCount);
-    for (int i = 0; i < tickCount; ++i) {
-        const float t = tickCount == 1 ? 0.0f : static_cast<float>(i) / static_cast<float>(tickCount - 1);
-        if (scaleMode == EFalseColorScaleMode::Linear) {
-            ticks.push_back(range.x() + t * (range.y() - range.x()));
-        } else {
-            const float safeMin = std::max(range.x(), 1e-6f);
-            const float base = static_cast<float>(static_cast<int>(scaleMode) + 1);
-            const float invLogBase = 1.0f / std::log(base);
-            const float minLog = std::log(safeMin) * invLogBase;
-            const float maxLog = std::log(std::max(range.y(), safeMin + 1e-6f)) * invLogBase;
-            const float valueLog = minLog + t * (maxLog - minLog);
-            ticks.push_back(std::pow(base, valueLog));
-        }
-    }
-
     return ticks;
 }
 
@@ -460,8 +437,19 @@ class FalseColorBarWidget final : public Widget {
 public:
     using Widget::Widget;
 
-    Vector2i preferred_size_impl(NVGcontext*) const override { return {292, 74}; }
+    Vector2i preferred_size_impl(NVGcontext*) const override { return {344, mExpanded ? 44 : 21}; }
 
+    void expand(bool open) {
+        if (open != mExpanded) { mExpanded = open; preferred_size_changed(); }
+    }
+    void setMid(float mid) { mMid = mid; }
+    float coord(float value) const {
+        const float t = falseColorCoordForUi(value, mScaleMode, mRange);
+        if (!mMid) return t;
+        const float pivot = falseColorCoordForUi(mMid, mScaleMode, mRange);
+        if (pivot <= 0.f || pivot >= 1.f) return t;
+        return t <= pivot ? .5f*t/pivot : .5f+.5f*(t-pivot)/(1.f-pivot);
+    }
     void setColorMap(EFalseColorMap map) { mMap = map; }
     void setScaleMode(EFalseColorScaleMode mode) { mScaleMode = mode; }
     void setRange(Vector2f range) { mRange = range; }
@@ -476,7 +464,7 @@ public:
 
         const auto frame = Box2f{
             {m_pos.x() + 2.0f, m_pos.y() + 2.0f},
-            {m_pos.x() + m_size.x() - 2.0f, m_pos.y() + 30.0f},
+            {m_pos.x() + m_size.x() - 2.0f, m_pos.y() + 15.0f},
         };
 
         nvgBeginPath(ctx);
@@ -485,7 +473,7 @@ public:
         nvgFill(ctx);
 
         const auto colormap = mMap == EFalseColorMap::Viridis ? colormap::viridis() : colormap::turbo();
-        static constexpr int segments = 128;
+        static constexpr int segments = 256;
         const float segmentWidth = frame.size().x() / static_cast<float>(segments);
         for (int i = 0; i < segments; ++i) {
             const float t0 = static_cast<float>(i) / static_cast<float>(segments);
@@ -497,38 +485,35 @@ public:
         }
 
         nvgBeginPath(ctx);
-        nvgRoundedRect(ctx, frame.min.x() + 0.5f, frame.min.y() + 0.5f, frame.size().x() - 1.0f, frame.size().y() - 1.0f, 4.0f);
-        nvgStrokeColor(ctx, Color{255, 40});
-        nvgStrokeWidth(ctx, 1.0f);
-        nvgStroke(ctx);
-
+        nvgSave(ctx);
         nvgFontFace(ctx, "sans");
-        nvgFontSize(ctx, 12.0f);
+        nvgFontSize(ctx, 11.f);
         nvgTextAlign(ctx, NVG_ALIGN_CENTER | NVG_ALIGN_TOP);
-        nvgFillColor(ctx, Color{235, 220});
-
+        nvgFillColor(ctx, Color{219,223,225,255});
+        float occupied[2] = {-1.f, -1.f};
         for (float tick : mTicks) {
-            const float t = falseColorCoordForUi(tick, mScaleMode, mRange);
-            const float x = frame.min.x() + t * (frame.size().x() - 1.0f);
-
+            const float x = frame.min.x() + coord(tick)*(frame.size().x()-1);
             nvgBeginPath(ctx);
             nvgMoveTo(ctx, x, frame.max.y());
-            nvgLineTo(ctx, x, frame.max.y() + 6.0f);
-            nvgStrokeColor(ctx, Color{255, 90});
-            nvgStrokeWidth(ctx, 1.0f);
+            nvgLineTo(ctx, x, frame.max.y()+4);
+            nvgStrokeColor(ctx, Color{255,140});
+            nvgStrokeWidth(ctx, 1.f);
             nvgStroke(ctx);
-
-            const std::string label = std::format("{:.5g}", tick);
-            float bounds[4];
-            nvgTextBounds(ctx, 0.0f, 0.0f, label.c_str(), nullptr, bounds);
-            const float textWidth = bounds[2] - bounds[0];
-            const float padding = 8.0f;
-            float drawX = clamp(x, frame.min.x() + textWidth * 0.5f + padding, frame.max.x() - textWidth * 0.5f - padding);
-            drawTextWithShadow(ctx, drawX, frame.max.y() + 8.0f, label);
+            if (!mExpanded) continue;
+            const string label = std::format("{:.5g}", tick);
+            const float half = nvgTextBounds(ctx,0,0,label.c_str(),nullptr,nullptr)*.5f;
+            const float tx = clamp(x, frame.min.x()+half, frame.max.x()-half);
+            const int line = tx-half >= occupied[0] ? 0 : 1;
+            if (tx-half < occupied[line]) continue;
+            nvgText(ctx, tx, frame.max.y()+5+11*line, label.c_str(), nullptr);
+            occupied[line] = tx+half+4;
         }
+        nvgRestore(ctx);
     }
 
 private:
+    bool mExpanded = false;
+    float mMid = 0.f;
     EFalseColorMap mMap = EFalseColorMap::Turbo;
     EFalseColorScaleMode mScaleMode = EFalseColorScaleMode::Log2;
     Vector2f mRange = {0.03125f, 32.0f};
@@ -600,8 +585,8 @@ void styleViewerSidebarButton(Button* button, int icon = 0, bool compact = false
 void flattenSidebarTextBoxes(Widget* root) {
     for (Widget* child : root->children()) {
         if (auto* box = dynamic_cast<TextBox*>(child)) {
-            box->set_flat_style(Color(255, 255, 255, 13), Color(255, 255, 255, 22), Color(255, 255, 255, 28));
-            box->set_corner_radius(4.0f);
+            box->set_flat_style(Color(15,17,19,190), Color(48,51,54,255), Color(255,255,255,7));
+            box->set_corner_radius(2.0f);
         }
         flattenSidebarTextBoxes(child);
     }
@@ -617,7 +602,7 @@ void styleViewerToolbarButton(Button* button, int icon = 0, bool strong = false)
         button->set_icon_position(Button::IconPosition::LeftCentered);
     }
 
-    button->set_font_size(13);
+    button->set_font_size(12);
     button->set_padding(Vector2i{7, 5});
     button->set_background_color(viewerToolbarButtonFill(strong));
     button->set_text_color(viewerSidebarInk(224));
@@ -1192,11 +1177,11 @@ ImageViewer::ImageViewer(
     }
 
     mSidebarToolbar = new Widget{mSidebarRoot};
-    mSidebarToolbar->set_fixed_height(mSidebarOnRight ? 44 : 0);
+    mSidebarToolbar->set_fixed_height(mSidebarOnRight ? 32 : 0);
 
     mHeaderOpenImageButton = new Button{mSidebarToolbar, ""};
     mHeaderOpenImageButton->set_callback([this] { openImageDialog(); });
-    mHeaderOpenImageButton->set_font_size(14);
+    mHeaderOpenImageButton->set_font_size(12);
     mHeaderOpenImageButton->set_icon(FA_FOLDER_OPEN);
     mHeaderOpenImageButton->set_icon_position(Button::IconPosition::LeftCentered);
     mHeaderOpenImageButton->set_padding({10, 7});
@@ -1205,7 +1190,7 @@ ImageViewer::ImageViewer(
     mHeaderOpenImageButton->set_visible(false);
     mHelpButton = new Button{mSidebarToolbar, "", FA_QUESTION};
     mHelpButton->set_change_callback([this](bool) { toggleHelpWindow(); });
-    mHelpButton->set_font_size(14);
+    mHelpButton->set_font_size(12);
     mHelpButton->set_tooltip("Keybindings and an overview of the app.");
     mHelpButton->set_flags(Button::ToggleButton);
     mHelpButton->set_visible(!mSidebarOnRight);
@@ -1216,10 +1201,18 @@ ImageViewer::ImageViewer(
     }
 
     mSidebarLayout = new Widget{mSidebarRoot};
-    mSidebarLayout->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, mSidebarOnRight ? kSidebarMargin : 0, mSidebarOnRight ? 8 : 0});
+    mSidebarLayout->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, mSidebarOnRight ? kSidebarMargin : 0, mSidebarOnRight ? 5 : 0});
 
+    auto sidebarGroup = [&](Widget* host) -> Widget* {
+        if (!mSidebarOnRight) return host;
+        auto* group = new Widget{host};
+        group->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
+        group->set_fixed_width(kSidebarContentWidth);
+        return group;
+    };
+    mDisplayGroup = sidebarGroup(mSidebarLayout);
     if (mSidebarOnRight) {
-        mFloatingToolbarCard = new FloatingToolbarCard{mSidebarLayout};
+        mFloatingToolbarCard = new FloatingToolbarCard{mDisplayGroup};
         mFloatingToolbarCard->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
 
         // Kept, hidden, so that the child indices used to assemble the Display section hold.
@@ -1229,7 +1222,7 @@ ImageViewer::ImageViewer(
 
     // Tonemapping sectionim
     {
-        auto panel = new Widget{mSidebarLayout};
+        auto panel = new Widget{mDisplayGroup};
         panel->set_tooltip("Various tonemapping options. Hover the individual controls to learn more!");
 
         if (mSidebarOnRight) {
@@ -1242,8 +1235,9 @@ ImageViewer::ImageViewer(
             auto* topSpacer = new Widget{titlePanel};
             topSpacer->set_fixed_height(4);
 
-            auto* sectionLabel = new Label{titlePanel, "Viewer", "sans-bold", 18};
+            auto* sectionLabel = new Label{titlePanel, "Viewer", "sans-bold", 14};
             sectionLabel->set_color(viewerSidebarInk(255));
+            mInspectorTitle = sectionLabel;
         } else {
             panel->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Fill, 5});
             new Label{panel, "Tonemapping", "sans-bold", 25};
@@ -1251,7 +1245,7 @@ ImageViewer::ImageViewer(
 
         // Exposure label and slider
         {
-            panel = new Widget{mSidebarLayout};
+            panel = new Widget{mDisplayGroup};
             panel->set_layout(mSidebarOnRight ? (Layout*)new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8}
                                               : (Layout*)new BoxLayout{Orientation::Vertical, Alignment::Fill, 5});
 
@@ -1259,7 +1253,7 @@ ImageViewer::ImageViewer(
                 panel->set_fixed_height(kSidebarRowHeight);
                 makeSidebarRowName(panel, "Exposure")->set_fixed_width(kSidebarNameWidth - kSidebarSliderInset);
             } else {
-                mExposureLabel = new Label{panel, "", "sans", 14};
+                mExposureLabel = new Label{panel, "", "sans", 12};
             }
 
             mExposureSlider = new Slider{panel};
@@ -1278,7 +1272,7 @@ ImageViewer::ImageViewer(
 
         // Offset/Gamma label and slider
         {
-            panel = new Widget{mSidebarLayout};
+            panel = new Widget{mDisplayGroup};
             panel->set_layout(mSidebarOnRight ? (Layout*)new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8}
                                               : (Layout*)new GridLayout{Orientation::Vertical, 2, Alignment::Fill, 5, 0});
             Widget* offsetRow = panel;
@@ -1295,7 +1289,7 @@ ImageViewer::ImageViewer(
             if (mSidebarOnRight) {
                 makeSidebarRowName(offsetRow, "Offset")->set_fixed_width(kSidebarNameWidth - kSidebarSliderInset);
             } else {
-                mOffsetLabel = new Label{offsetRow, "", "sans", 14};
+                mOffsetLabel = new Label{offsetRow, "", "sans", 12};
             }
 
             mOffsetSlider = new Slider{offsetRow};
@@ -1309,7 +1303,7 @@ ImageViewer::ImageViewer(
             if (mSidebarOnRight) {
                 makeSidebarRowName(gammaRow, "Gamma")->set_fixed_width(kSidebarNameWidth - kSidebarSliderInset);
             } else {
-                mGammaLabel = new Label{gammaRow, "", "sans", 14};
+                mGammaLabel = new Label{gammaRow, "", "sans", 12};
             }
 
             mGammaSlider = new Slider{gammaRow};
@@ -1331,7 +1325,7 @@ ImageViewer::ImageViewer(
 
     // Exposure/offset buttons
     {
-        Widget* quickToolsHost = mSidebarLayout;
+        Widget* quickToolsHost = mDisplayGroup;
         if (mSidebarOnRight) {
             quickToolsHost = new Widget{mFloatingToolbarCard};
             quickToolsHost->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
@@ -1344,15 +1338,15 @@ ImageViewer::ImageViewer(
             valuesRow = new Widget{quickToolsHost};
             valuesRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
             valuesRow->set_fixed_height(kSidebarRowHeight);
-            auto* valuesLabel = new Label{valuesRow, "Pixel values", "sans", 13};
-            valuesLabel->set_color(Color(170, 174, 179, 215));
-            valuesLabel->set_fixed_width(104);
+            auto* valuesLabel = new Label{valuesRow, "Pixel values", "sans", 12};
+            valuesLabel->set_color(Color(218, 219, 223, 248));
+            valuesLabel->set_fixed_width(kSidebarNameWidth);
             valuesLabel->set_tooltip("How hover values, the histogram and ROI statistics are shown.");
         }
 
         const auto makeButton = [&](string_view name, function<void()> callback, int icon = 0, string_view tooltip = "") {
             auto button = new Button{buttonContainer, name, icon};
-            button->set_font_size(14);
+            button->set_font_size(12);
             button->set_callback(callback);
             button->set_tooltip(tooltip);
             if (mSidebarOnRight) {
@@ -1443,7 +1437,7 @@ ImageViewer::ImageViewer(
             addSpacer(popup, 10);
 
             mClipToLdrButton = new Button{popup, "Clip to LDR", 0};
-            mClipToLdrButton->set_font_size(14);
+            mClipToLdrButton->set_font_size(12);
             mClipToLdrButton->set_change_callback([this](bool value) { mImageCanvas->setClipToLdr(value); });
             mClipToLdrButton->set_tooltip(
                 "Clips the image to [0,1] as if displayed on a low dynamic range (LDR) screen.\n\n"
@@ -1453,7 +1447,7 @@ ImageViewer::ImageViewer(
 
             addSpacer(popup, 10);
 
-            new Label{popup, "Display white level", "sans", 14};
+            new Label{popup, "Display white level", "sans", 12};
 
             addSpacer(popup, 5);
 
@@ -1471,7 +1465,7 @@ ImageViewer::ImageViewer(
             mDisplayWhiteLevelSettingComboBox = new ComboBox{
                 whiteLevelContainer, {"System", "Custom", "Image"}
             };
-            mDisplayWhiteLevelSettingComboBox->set_font_size(14);
+            mDisplayWhiteLevelSettingComboBox->set_font_size(12);
             mDisplayWhiteLevelSettingComboBox->set_fixed_width(80);
             if (mSidebarOnRight) {
                 mDisplayWhiteLevelSettingComboBox->set_side(Popup::Left);
@@ -1487,7 +1481,7 @@ ImageViewer::ImageViewer(
 
             addSpacer(popup, 10);
 
-            new Label{popup, "Best guess image white level", "sans", 14};
+            new Label{popup, "Best guess image white level", "sans", 12};
 
             addSpacer(popup, 5);
 
@@ -1533,73 +1527,7 @@ ImageViewer::ImageViewer(
 
         if (mSidebarOnRight) {
             mColorsPopupButton = nullptr;
-            mFalseColorPopupButton = new PopupButton{buttonContainer, "False"};
-            styleViewerToolbarButton(mFalseColorPopupButton, 0, true);
-            mFalseColorPopupButton->set_chevron_icon(0);
-            mFalseColorPopupButton->set_tooltip("False-color controls");
-            mFalseColorPopupButton->set_side(Popup::Left);
-            mFalseColorPopupButton->popup()->set_size({320, 280});
-            mFalseColorPopupButton->set_change_callback([this](bool value) {
-                if (value) {
-                    setTonemap(ETonemap::FalseColor);
-                }
-            });
-
-            auto* popup = mFalseColorPopupButton->popup();
-            popup->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 10});
-            new Label{popup, "False color", "sans-bold", 14};
-
-            auto* mappingRow = new Widget{popup};
-            mappingRow->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 5, 4});
-            auto* mapLabel = new Label{mappingRow, "Map", "sans", 14};
-            mapLabel->set_fixed_width(60);
-            mFalseColorColormapComboBox = new ComboBox{mappingRow, {"Turbo", "Viridis"}};
-            mFalseColorColormapComboBox->set_font_size(14);
-            mFalseColorColormapComboBox->set_side(Popup::Left);
-            mFalseColorColormapComboBox->set_selected_index(0);
-            mFalseColorColormapComboBox->set_callback([this](int) { applyFalseColorSettingsFromUi(); });
-
-            auto* scaleLabel = new Label{mappingRow, "Scale", "sans", 14};
-            scaleLabel->set_fixed_width(60);
-            mFalseColorScaleComboBox = new ComboBox{mappingRow, {"Linear", "Log2", "Log3", "Log4", "Log5"}};
-            mFalseColorScaleComboBox->set_font_size(14);
-            mFalseColorScaleComboBox->set_side(Popup::Left);
-            mFalseColorScaleComboBox->set_selected_index(1);
-            mFalseColorScaleComboBox->set_callback([this](int) { applyFalseColorSettingsFromUi(); });
-
-            new Label{popup, "Range", "sans-bold", 14};
-            auto* rangeRow = new Widget{popup};
-            rangeRow->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 6, 0});
-            mFalseColorMinBox = new FloatBox<float>{rangeRow};
-            mFalseColorMinBox->set_editable(true);
-            mFalseColorMinBox->set_enabled(true);
-            mFalseColorMinBox->set_font_size(14);
-            mFalseColorMinBox->set_alignment(TextBox::Alignment::Right);
-            mFalseColorMinBox->number_format("%.5g");
-            mFalseColorMinBox->set_value(0.03125f);
-            mFalseColorMinBox->set_default_value("0.03125");
-            mFalseColorMinBox->set_tooltip("Minimum value for the false-color ramp.");
-            mFalseColorMaxBox = new FloatBox<float>{rangeRow};
-            mFalseColorMaxBox->set_editable(true);
-            mFalseColorMaxBox->set_enabled(true);
-            mFalseColorMaxBox->set_font_size(14);
-            mFalseColorMaxBox->set_alignment(TextBox::Alignment::Right);
-            mFalseColorMaxBox->number_format("%.5g");
-            mFalseColorMaxBox->set_value(32.0f);
-            mFalseColorMaxBox->set_default_value("32");
-            mFalseColorMaxBox->set_tooltip("Maximum value for the false-color ramp.");
-
-            const auto applyRange = [this](float) {
-                applyFalseColorSettingsFromUi();
-                return true;
-            };
-            mFalseColorMinBox->set_callback(applyRange);
-            mFalseColorMaxBox->set_callback(applyRange);
-
-            auto* hint = new Label{popup, "Manual min/max with linear or log ramps.", "sans", 12};
-            hint->set_color(Color{0.7f, 1.0f});
         } else {
-            mFalseColorPopupButton = nullptr;
             mColorsPopupButton = new PopupButton{buttonContainer, "Colors"};
             styleViewerSidebarButton(mColorsPopupButton, FA_MAGIC, false, true);
             mColorsPopupButton->set_chevron_icon(0);
@@ -1619,9 +1547,9 @@ ImageViewer::ImageViewer(
             auto xy = new Widget{popup};
             xy->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 0, 2});
 
-            label = new Label{xy, "Transfer", "sans", 14};
+            label = new Label{xy, "Transfer", "sans", 12};
             label->set_fixed_width(100);
-            label = new Label{xy, "Primaries", "sans", 14};
+            label = new Label{xy, "Primaries", "sans", 12};
             label->set_fixed_width(100);
 
             vector<string> transferNames;
@@ -1630,7 +1558,7 @@ ImageViewer::ImageViewer(
             }
 
             mInspectionTransferComboBox = new ComboBox{xy, transferNames};
-            mInspectionTransferComboBox->set_font_size(14);
+            mInspectionTransferComboBox->set_font_size(12);
             mInspectionTransferComboBox->set_callback([this](int value) {
                 TEV_ASSERT(value >= 0 && (size_t)value < TRANSFERS.size(), "Invalid transfer function index");
                 setInspectionTransfer(ituth273::ETransfer(TRANSFERS.at(value).first));
@@ -1644,7 +1572,7 @@ ImageViewer::ImageViewer(
             primariesNames.emplace_back("Custom");
 
             mInspectionPrimariesComboBox = new ComboBox{xy, primariesNames};
-            mInspectionPrimariesComboBox->set_font_size(14);
+            mInspectionPrimariesComboBox->set_font_size(12);
 
             const auto makeChromaBox = [this](Widget* parent, size_t idx) {
                 auto box = new FloatBox<float>{parent};
@@ -1669,8 +1597,8 @@ ImageViewer::ImageViewer(
 
             const array<string_view, 4> labels = {"Red", "Green", "Blue", "White"};
             for (size_t i = 0; i < labels.size(); ++i) {
-                new Label{xy, format("{} X", labels[i]), "sans", 14};
-                new Label{xy, format("{} Y", labels[i]), "sans", 14};
+                new Label{xy, format("{} X", labels[i]), "sans", 12};
+                new Label{xy, format("{} Y", labels[i]), "sans", 12};
                 mInspectionPrimariesBoxes.emplace_back(makeChromaBox(xy, i * 2 + 0));
                 mInspectionPrimariesBoxes.emplace_back(makeChromaBox(xy, i * 2 + 1));
                 addSpacer(xy, 1);
@@ -1691,7 +1619,7 @@ ImageViewer::ImageViewer(
             addSpacer(xy, 1);
 
             mInspectionAdaptWhitePointButton = new Button{xy, "Adapt white"};
-            mInspectionAdaptWhitePointButton->set_font_size(14);
+            mInspectionAdaptWhitePointButton->set_font_size(12);
             mInspectionAdaptWhitePointButton->set_flags(Button::ToggleButton);
             mInspectionAdaptWhitePointButton->set_tooltip(
                 "Adapt from tev's internal D65 illuminant to the white point of the inspection color space using Bradford's algorithm. "
@@ -1700,7 +1628,7 @@ ImageViewer::ImageViewer(
             mInspectionAdaptWhitePointButton->set_change_callback([this](bool value) { setInspectionAdaptWhitePoint(value); });
 
             mInspectionPremultipliedAlphaButton = new Button{xy, "Premult. alpha"};
-            mInspectionPremultipliedAlphaButton->set_font_size(14);
+            mInspectionPremultipliedAlphaButton->set_font_size(12);
             mInspectionPremultipliedAlphaButton->set_flags(Button::ToggleButton);
             mInspectionPremultipliedAlphaButton->set_tooltip("Whether the inspected pixel values should have alpha premultiplied or not.");
             mInspectionPremultipliedAlphaButton->set_change_callback([this](bool value) { setInspectionPremultipliedAlpha(value); });
@@ -1721,7 +1649,7 @@ ImageViewer::ImageViewer(
                 mImageCanvas->setBackgroundColor(Color{value.r() * a, value.g() * a, value.b() * a, a});
             });
 
-            new Label{popup, "Background alpha", "sans", 14};
+            new Label{popup, "Background alpha", "sans", 12};
             mBackgroundAlphaSlider = new Slider{popup};
             mBackgroundAlphaSlider->set_range({0.0f, 1.0f});
             mBackgroundAlphaSlider->set_callback([this](float a) {
@@ -1735,7 +1663,7 @@ ImageViewer::ImageViewer(
 
     // Tonemap options
     {
-        Widget* displayModeHost = mSidebarLayout;
+        Widget* displayModeHost = mDisplayGroup;
         if (mSidebarOnRight) {
             auto* divider = new HairlineDivider{mFloatingToolbarCard};
             divider->set_visible(false);
@@ -1771,54 +1699,153 @@ ImageViewer::ImageViewer(
         }
 
         if (mSidebarOnRight) {
-            mFalseColorBarPopupButton = new PopupButton{mTonemapButtonContainer, "Legend"};
-            styleViewerToolbarButton(mFalseColorBarPopupButton, 0, true);
-            mFalseColorBarPopupButton->set_chevron_icon(0);
-            mFalseColorBarPopupButton->set_side(Popup::Left);
-            mFalseColorBarPopupButton->set_tooltip("False-color legend and tick controls");
-            mFalseColorBarPopupButton->set_change_callback([this](bool value) {
-                if (value) {
-                    setTonemap(ETonemap::FalseColor);
-                }
+            makeTonemapButton("False", ETonemap::FalseColor, [this] { setTonemap(ETonemap::FalseColor); });
+            mLegendButton = new Button{mTonemapButtonContainer, "Legend"};
+            styleViewerToolbarButton(mLegendButton);
+            mLegendButton->set_flags(Button::ToggleButton);
+            mLegendButton->set_tooltip("Show or copy the numbered colour scale");
+            mLegendButton->set_change_callback([this](bool open) {
+                mLegendTools->set_visible(open);
+                if (open) setTonemap(ETonemap::FalseColor);
+                refreshFalseColorBarUi();
+                requestLayoutUpdate();
+                redraw();
             });
-            auto* popup = mFalseColorBarPopupButton->popup();
-            popup->set_size({344, 264});
-            popup->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 10});
 
-            new Label{popup, "Falsecolor bar", "sans-bold", 14};
-            mFalseColorBarWidget = new FalseColorBarWidget{popup};
+            mScalePanel = new Widget{displayModeHost};
+            displayModeHost->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 7});
+            mScalePanel->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 5});
+            mScalePanel->set_visible(false);
+            const auto row = [](Widget* host) {
+                auto* line = new Widget{host};
+                line->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 7});
+                return line;
+            };
+            const auto combo = [](Widget* host, std::vector<string> choices, int width, int index) {
+                auto* c = new ComboBox{host, choices};
+                c->set_fixed_size({width, 26});
+                c->set_font_size(12);
+                c->set_side(Popup::Left);
+                c->set_selected_index(index);
+                return c;
+            };
+            auto* mapping = row(mScalePanel);
+            mLinearButton = new Button{mapping, "Linear"};
+            mLogButton = new Button{mapping, "Log"};
+            mLogButton->set_tooltip("Equal ratios, e.g. 1, 10, 100");
+            mLinearButton->set_tooltip("Equal steps, e.g. 0, 50, 100");
+            for (auto* mode : {mLinearButton, mLogButton}) {
+                styleViewerToolbarButton(mode);
+                mode->set_flags(Button::RadioButton);
+                mode->set_fixed_size({76, 26});
+                mode->set_callback([this, mode] {
+                    if (mLogarithmic == (mode == mLogButton)) return;
+                    mLogarithmic = mode == mLogButton;
+                    if (!mLogarithmic && mLinearFloor) {
+                        mScaleLimits.x() = *mLinearFloor;
+                        mLinearFloor.reset();
+                    }
+                    if (mLogarithmic && mScaleLimits.x() < 1e-6f) {
+                        mLinearFloor = mScaleLimits.x();
+                        mScaleLimits.x() = 1e-6f;
+                        if (mScaleLimits.y() <= 2e-6f) mScaleLimits.y() = 2e-6f;
+                        if (mScaleMid <= mScaleLimits.x()) mScaleMid = 0.f;
+                    }
+                    mScaleWarning->set_visible(false);
+                    applyFalseColorSettingsFromUi();
+                });
+            }
+            mFalseColorColormapComboBox = combo(mapping, {"Turbo", "Viridis"}, 178, 0);
+            mFalseColorColormapComboBox->set_callback([this](int) { applyFalseColorSettingsFromUi(); });
+            auto* bar = new FalseColorBarWidget{mScalePanel};
+            mFalseColorBarWidget = bar;
+            bar->set_tooltip("Display intensity after exposure and offset");
+            auto* labels = row(mScalePanel);
+            auto* fields = row(mScalePanel);
+            for (int i = 0; i < 3; ++i) {
+                if (i == 1) {
+                    mMidButton = new Button{labels, "Mid · Auto"};
+                    mMidButton->set_fixed_size({110, 19});
+                    mMidButton->set_font_size(11);
+                    mMidButton->set_tooltip("Return to the arithmetic or geometric midpoint");
+                    mMidButton->set_callback([this] { commitScaleValue(1, ""); });
+                } else {
+                    auto* label = new Button{labels, i == 0 ? "Min" : "Max"};
+                    label->set_font_size(11);
+                    label->set_enabled(false);
+                    label->set_fixed_size({110, 19});
 
-            auto* ticksRow = new Widget{popup};
-            ticksRow->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 5, 4});
-            auto* ticksLabel = new Label{ticksRow, "Ticks", "sans", 14};
-            ticksLabel->set_fixed_width(60);
-            mFalseColorBarTicksComboBox = new ComboBox{ticksRow, {"3", "5", "10", "Manual"}};
-            mFalseColorBarTicksComboBox->set_font_size(14);
-            mFalseColorBarTicksComboBox->set_side(Popup::Left);
-            mFalseColorBarTicksComboBox->set_selected_index(1);
-
-            auto* manualLabel = new Label{ticksRow, "Values", "sans", 14};
-            manualLabel->set_fixed_width(60);
-            mFalseColorBarManualTicksBox = new TextBox{ticksRow, ""};
-            mFalseColorBarManualTicksBox->set_font_size(14);
+                }
+                auto* box = mScaleBoxes[i] = new TextBox{fields, ""};
+                box->set_fixed_size({110, 27});
+                box->set_editable(true);
+                box->set_default_value("");
+                box->set_font_size(13);
+                box->set_alignment(TextBox::Alignment::Center);
+                box->set_tooltip(i == 1 ? "Value at the centre colour. Clear to reset." : "Display intensity");
+                box->set_callback([this, i](const string& value) { return commitScaleValue(i, value); });
+            }
+            mScaleWarning = new Label{mScalePanel, "", "sans", 12};
+            mScaleWarning->set_color(Color{255,180,122,255});
+            mScaleWarning->set_visible(false);
+            mLegendTools = new Widget{mScalePanel};
+            mLegendTools->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 5});
+            mLegendTools->set_visible(false);
+            auto* tools = row(mLegendTools);
+            mFalseColorBarTicksComboBox = combo(tools, {"3 labels", "5 labels", "10 labels", "Manual"}, 102, 1);
+            auto* advanced = new Button{tools, "Advanced"};
+            advanced->set_flags(Button::ToggleButton);
+            advanced->set_fixed_size({102,26});
+            styleViewerToolbarButton(advanced);
+            mLogBase = combo(mLegendTools, {"Log base 2","Log base 3","Log base 4","Log base 5"}, 344, 0);
+            mLogBase->set_visible(false);
+            advanced->set_change_callback([this](bool open) {
+                mLogBase->set_visible(open);
+                requestLayoutUpdate();
+                redraw();
+            });
+            mLogBase->set_tooltip("Logarithm base. Normalized endpoints preserve the same colours.");
+            mLogBase->set_callback([this](int) { applyFalseColorSettingsFromUi(); });
+            mFalseColorBarManualTicksBox = new TextBox{mLegendTools, ""};
+            mFalseColorBarManualTicksBox->set_fixed_size({344, 26});
+            mFalseColorBarManualTicksBox->set_font_size(12);
             mFalseColorBarManualTicksBox->set_editable(true);
+            mFalseColorBarManualTicksBox->set_default_value("");
             mFalseColorBarManualTicksBox->set_alignment(TextBox::Alignment::Left);
-            mFalseColorBarManualTicksBox->set_placeholder("100, 250, 500");
-            mFalseColorBarManualTicksBox->set_enabled(false);
-
+            mFalseColorBarManualTicksBox->set_placeholder("0.1, 1, 10");
+            mFalseColorBarManualTicksBox->set_visible(false);
+            mFalseColorBarTicksComboBox->set_tooltip("How many numbers to print along the colour scale");
             mFalseColorBarTicksComboBox->set_callback([this](int index) {
-                if (mFalseColorBarManualTicksBox) {
-                    mFalseColorBarManualTicksBox->set_enabled(index == 3);
-                }
+                mScaleWarning->set_visible(false);
+                mFalseColorBarManualTicksBox->set_visible(index == 3);
                 refreshFalseColorBarUi();
+                requestLayoutUpdate();
+                redraw();
             });
-            mFalseColorBarManualTicksBox->set_callback([this](string_view) {
+            mFalseColorBarManualTicksBox->set_callback([this](const string& text) {
+                string values(text);
+                for (char& ch : values) if (ch == ',' || ch == ';') ch = ' ';
+                std::istringstream stream(values);
+                while (stream >> std::ws && !stream.eof()) {
+                    float tick;
+                    if (!(stream >> tick) || !std::isfinite(tick) || tick < mScaleLimits.x() || tick > mScaleLimits.y()) {
+                        mScaleWarning->set_caption("Use values between Min and Max.");
+                        mScaleWarning->set_visible(true);
+                        requestLayoutUpdate();
+                        redraw();
+                        return false;
+                    }
+                }
+                mScaleWarning->set_visible(false);
+                requestLayoutUpdate();
                 refreshFalseColorBarUi();
+                redraw();
                 return true;
             });
+            auto* copyButton = new Button{tools, "Copy legend"};
+            copyButton->set_fixed_size({126, 26});
 
-            auto* copyButton = new Button{popup, "Copy"};
-            styleViewerSidebarButton(copyButton, FA_COPY, true);
+            styleViewerSidebarButton(copyButton, 0, true);
             copyButton->set_callback([this]() {
                 try {
                     copyFalseColorBarToClipboard();
@@ -1839,24 +1866,17 @@ ImageViewer::ImageViewer(
                 newParent->add_child(std::min(index, newParent->child_count()), child);
                 child->dec_ref();
             };
-            moveChild(mFalseColorPopupButton, mTonemapButtonContainer, 3);
-            if (mFalseColorPopupButton) {
-                mFalseColorPopupButton->set_caption("False");
-            }
             moveChild(displayModeHost, mFloatingToolbarCard, 1);
-            auto* displayHeader = new SidebarSectionHeader{mFloatingToolbarCard, "Display"};
-            moveChild(displayHeader, mFloatingToolbarCard, 1);
-            // Four equal buttons across the row (4 x 65.5 + 3 x 6 = 280).
+            // Four equal buttons across the row (4 x 81.5 + 3 x 6 = 344).
             int tonemapIndex = 0;
             for (Widget* child : mTonemapButtonContainer->children()) {
                 if (child->visible()) {
-                    child->set_fixed_size({tonemapIndex % 2 == 0 ? 66 : 65, kSidebarRowHeight});
+                    child->set_fixed_size({tonemapIndex % 2 == 0 ? 82 : 81, kSidebarRowHeight});
                     ++tonemapIndex;
                 }
             }
         }
         else {
-            mFalseColorBarPopupButton = nullptr;
             makeTonemapButton("FC", ETonemap::FalseColor, [this]() { setTonemap(ETonemap::FalseColor); });
             makeTonemapButton("+/-", ETonemap::PositiveNegative, [this]() { setTonemap(ETonemap::PositiveNegative); });
         }
@@ -1887,7 +1907,7 @@ ImageViewer::ImageViewer(
 
     // Error metrics
     {
-        mMetricButtonContainer = new Widget{mSidebarLayout};
+        mMetricButtonContainer = new Widget{mDisplayGroup};
         mMetricButtonContainer->set_layout(new GridLayout{Orientation::Horizontal, 5, Alignment::Fill, 5, 2});
 
         const auto makeMetricButton = [&](string_view name, function<void()> callback) {
@@ -1933,20 +1953,19 @@ ImageViewer::ImageViewer(
 
     // Image channel mask
     {
-        if (mSidebarOnRight) {
-            new SidebarSectionHeader{mSidebarLayout, "Channels"};
-        }
-        mChannelMaskButtonContainer = new Widget{mSidebarLayout};
+        mChannelMaskButtonContainer = new Widget{mDisplayGroup};
         mChannelMaskButtonContainer->set_layout(new GridLayout{Orientation::Horizontal, 5, Alignment::Fill, mSidebarOnRight ? 0 : 5, mSidebarOnRight ? 6 : 2});
 
         const auto makeChannelMaskBtn = [&](string_view name, string_view humanReadable, int c) {
             auto button = new Button{mChannelMaskButtonContainer, name};
             button->set_flags(Button::ToggleButton);
             button->set_pushed(false);
-            button->set_font_size(14);
-            button->set_text_color(Channel::color(name, true));
+            button->set_font_size(12);
+            const Color channelInk = c == 0 ? Color(245,146,128,255) : c == 1 ? Color(146,210,162,255)
+                : c == 2 ? Color(139,186,251,255) : Color(225,228,231,255);
+            button->set_text_color(channelInk);
             button->set_change_callback(
-                [this, button, mask = static_cast<EChannelMask>(1 << c), activeColor = Channel::color(name, true)](bool state) {
+                [this, button, mask = static_cast<EChannelMask>(1 << c), activeColor = channelInk](bool state) {
                     setChannelMask(mask, !state);
                     button->set_text_color(state ? Color{0.6f} : activeColor);
                 }
@@ -1965,33 +1984,33 @@ ImageViewer::ImageViewer(
         makeChannelMaskBtn("A", "alpha", 3);
 
         auto button = new Button{mChannelMaskButtonContainer, "Ungroup"};
-        button->set_font_size(14);
+        button->set_font_size(12);
         button->set_callback([this]() { ungroupCurrentChannelGroup(); });
         button->set_tooltip("Ungroup current channel group into individual channels.\n\nKeyboard shortcut: Ctrl+U");
         if (mSidebarOnRight) {
-            // R, G, B, A and a wider Ungroup across the row (4 x 44 + 80 + 4 x 6 = 280).
+            // R, G, B, A and a wider Ungroup across the row (4 x 56 + 96 + 4 x 6 = 344).
             for (Widget* child : mChannelMaskButtonContainer->children()) {
-                child->set_fixed_size({child == button ? 80 : 44, kSidebarRowHeight});
+                child->set_fixed_size({child == button ? 96 : 56, kSidebarRowHeight});
             }
         }
     }
 
+    mCropGroup = sidebarGroup(mSidebarLayout);
+    if (mSidebarOnRight) mCropGroup->set_visible(false);
     // Crop controls
     {
-        auto spacer = new Widget{mSidebarLayout};
+        auto spacer = new Widget{mCropGroup};
         spacer->set_height(6);
         spacer->set_visible(!mSidebarOnRight);
 
         if (mSidebarOnRight) {
-            auto* panel = new Widget{mSidebarLayout};
+            auto* panel = new Widget{mCropGroup};
             mCropControlsPanel = panel;
             panel->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 8});
 
-            auto* cropLabel = new SidebarSectionHeader{panel, "Crop & projection"};
-            cropLabel->set_tooltip("Set crop here, or drag a crop in the viewer while holding C.");
 
             auto* fieldRow = new Widget{panel};
-            fieldRow->set_layout(new GridLayout{Orientation::Horizontal, 4, Alignment::Fill, 0, 6});
+            fieldRow->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 0, 6});
 
             auto makeCropBox = [&](string_view shortLabel, string_view tooltip, nanogui::IntBox<int>*& box, int width) {
                 auto* field = new Widget{fieldRow};
@@ -2005,27 +2024,27 @@ ImageViewer::ImageViewer(
                 box->set_default_value("0");
                 box->set_min_max_values(0, 1000000);
                 box->set_spinnable(false);
-                box->set_font_size(14);
+                box->set_font_size(12);
+                box->set_units("px");
                 box->set_fixed_size({width, kSidebarRowHeight});
             };
 
-            // Four boxes across the row (4 x 65.5 + 3 x 6 = 280).
-            makeCropBox("L", "Left edge in image pixels", mCropLeftBox, 66);
-            makeCropBox("T", "Top edge in image pixels", mCropTopBox, 65);
-            makeCropBox("W", "Crop width in image pixels", mCropWidthBox, 66);
-            makeCropBox("H", "Crop height in image pixels", mCropHeightBox, 65);
+            makeCropBox("Left", "Left edge in image pixels", mCropLeftBox, 169);
+            makeCropBox("Top", "Top edge in image pixels", mCropTopBox, 169);
+            makeCropBox("Width", "Crop width in image pixels", mCropWidthBox, 169);
+            makeCropBox("Height", "Crop height in image pixels", mCropHeightBox, 169);
 
             auto* buttonRow = new Widget{panel};
             buttonRow->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 0, 8});
             auto* apply = new Button{buttonRow, "Crop"};
-            apply->set_font_size(14);
+            apply->set_font_size(12);
             apply->set_fixed_size({(kSidebarContentWidth - 8) / 2, kSidebarRowHeight});
             apply->set_callback([this]() {
                 applyCropFromUi();
                 maybeOfferCropSave();
             });
             auto* clear = new Button{buttonRow, "Clear"};
-            clear->set_font_size(14);
+            clear->set_font_size(12);
             clear->set_fixed_size({(kSidebarContentWidth - 8) / 2, kSidebarRowHeight});
             clear->set_callback([this]() {
                 mImageCanvas->setCrop(nullopt);
@@ -2033,7 +2052,7 @@ ImageViewer::ImageViewer(
             });
         } else {
             Widget* row = nullptr;
-            row = new Widget{mSidebarLayout};
+            row = new Widget{mCropGroup};
             mCropControlsPanel = row;
             row->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 3, 0});
             auto* cropLabel = new Label{row, "Crop", "sans-bold", 16};
@@ -2077,13 +2096,13 @@ ImageViewer::ImageViewer(
 
     // Projection controls
     {
-        auto spacer = new Widget{mSidebarLayout};
+        auto spacer = new Widget{mCropGroup};
         spacer->set_height(6);
         spacer->set_visible(!mSidebarOnRight);
 
         if (mSidebarOnRight) {
             // One row: name, menu, Convert (widths in updateDockedSliderWidths).
-            auto* panel = new Widget{mSidebarLayout};
+            auto* panel = new Widget{mCropGroup};
             panel->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
             panel->set_fixed_height(kSidebarRowHeight);
 
@@ -2094,7 +2113,7 @@ ImageViewer::ImageViewer(
             row->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
 
             mProjectionComboBox = new ComboBox{row, {"Unknown", "Equisolid", "Equidistant"}};
-            mProjectionComboBox->set_font_size(14);
+            mProjectionComboBox->set_font_size(12);
             mProjectionComboBox->set_selected_index(0);
             mProjectionComboBox->set_side(Popup::Left);
             mProjectionComboBox->set_chevron_icon(FA_CHEVRON_DOWN);
@@ -2104,21 +2123,43 @@ ImageViewer::ImageViewer(
             });
 
             mProjectionApplyButton = new Button{row, "Convert"};
-            mProjectionApplyButton->set_font_size(13);
-            mProjectionComboBox->set_font_size(13);
+            mProjectionApplyButton->set_font_size(12);
+            mProjectionComboBox->set_font_size(12);
             mProjectionApplyButton->set_callback([this]() { maybeOfferProjectionSave(); });
         }
     }
+    mViewerDetails = sidebarGroup(mSidebarLayout);
+    auto fold = [this, &sidebarGroup](const string& title, Button** out) {
+        if (!mSidebarOnRight) return mViewerDetails;
+        auto* toggle = new Button{mViewerDetails, title};
+        toggle->set_flags(Button::ToggleButton);
+        toggle->set_font_size(12);
+        toggle->set_fixed_size({kSidebarContentWidth, 28});
+        toggle->set_icon(FA_CHEVRON_RIGHT);
+        toggle->set_icon_position(Button::IconPosition::Right);
+        auto* body = sidebarGroup(mViewerDetails);
+        body->set_visible(false);
+        toggle->set_change_callback([this, toggle, body](bool expanded) {
+            toggle->set_icon(expanded ? FA_CHEVRON_DOWN : FA_CHEVRON_RIGHT);
+            body->set_visible(expanded);
+            updateLayout();
+            redraw();
+        });
+        if (out) *out = toggle;
+        return body;
+    };
+    mMeasurements = fold("Measurements", &mMeasurementsToggle);
 
     // Image selection
     {
-        auto spacer = new Widget{mSidebarLayout};
+        auto spacer = new Widget{mMeasurements};
         spacer->set_height(10);
         spacer->set_visible(!mSidebarOnRight);
 
         {
-            auto panel = new Widget{mSidebarLayout};
+            auto panel = new Widget{mMeasurements};
             panel->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, mSidebarOnRight ? 0 : 5});
+            if (mSidebarOnRight) panel->set_visible(false);
             Widget* label = mSidebarOnRight ? (Widget*)new SidebarSectionHeader{panel, "Histogram"} : (Widget*)new Label{panel, "Images", "sans-bold", 25};
             label->set_tooltip(
                 "Select images either by left-clicking on them or by pressing arrow/number keys on your keyboard.\n"
@@ -2129,11 +2170,11 @@ ImageViewer::ImageViewer(
 
         // Histogram of selected image
         {
-            auto controls = new Widget{mSidebarLayout};
+            auto controls = new Widget{mMeasurements};
             controls->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, mSidebarOnRight ? 0 : 5, mSidebarOnRight ? 8 : 0});
             const string highlightTooltip = "Temporarily overlay pixels in red whose selected channel value falls inside the selected range.";
             if (!mSidebarOnRight) {
-                auto* label = new Label{controls, "Highlight range", "sans", 14};
+                auto* label = new Label{controls, "Highlight range", "sans", 12};
                 label->set_tooltip(highlightTooltip);
             }
 
@@ -2141,10 +2182,10 @@ ImageViewer::ImageViewer(
             auto* modeRow = new Widget{controls};
             modeRow->set_layout(mSidebarOnRight ? (Layout*)new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8}
                                                 : (Layout*)new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 5, 0});
-            auto* modeLabel = mSidebarOnRight ? makeSidebarRowName(modeRow, "Channel") : new Label{modeRow, "Channel", "sans", 14};
+            auto* modeLabel = mSidebarOnRight ? makeSidebarRowName(modeRow, "Channel") : new Label{modeRow, "Channel", "sans", 12};
             modeLabel->set_tooltip("Choose which value the highlight range should test.");
             mHighlightModeComboBox = new ComboBox{modeRow, {"RGB", "R", "G", "B"}};
-            mHighlightModeComboBox->set_font_size(14);
+            mHighlightModeComboBox->set_font_size(12);
             mHighlightModeComboBox->set_selected_index(0);
             mHighlightModeSelection = 0;
             if (mSidebarOnRight) {
@@ -2172,7 +2213,7 @@ ImageViewer::ImageViewer(
                 row->set_layout(new GridLayout{Orientation::Horizontal, 4, Alignment::Fill, 5, 0});
             }
             mHighlightMinBox = new FloatBox<float>{row};
-            mHighlightMinBox->set_font_size(14);
+            mHighlightMinBox->set_font_size(12);
             mHighlightMinBox->set_editable(true);
             mHighlightMinBox->set_enabled(true);
             mHighlightMinBox->set_alignment(TextBox::Alignment::Right);
@@ -2181,7 +2222,7 @@ ImageViewer::ImageViewer(
             mHighlightMinBox->number_format("%.5g");
             mHighlightMinBox->set_tooltip("Minimum value");
             mHighlightMaxBox = new FloatBox<float>{row};
-            mHighlightMaxBox->set_font_size(14);
+            mHighlightMaxBox->set_font_size(12);
             mHighlightMaxBox->set_editable(true);
             mHighlightMaxBox->set_enabled(true);
             mHighlightMaxBox->set_alignment(TextBox::Alignment::Right);
@@ -2190,11 +2231,11 @@ ImageViewer::ImageViewer(
             mHighlightMaxBox->number_format("%.5g");
             mHighlightMaxBox->set_tooltip("Maximum value");
             mHighlightEnableButton = new Button{row, "Show"};
-            mHighlightEnableButton->set_font_size(14);
+            mHighlightEnableButton->set_font_size(12);
             mHighlightEnableButton->set_flags(Button::ToggleButton);
             mHighlightEnableButton->set_change_callback([this](bool) { applyHighlightRangeFromUi(); });
             auto* clear = new Button{row, "Clear"};
-            clear->set_font_size(14);
+            clear->set_font_size(12);
             mHighlightClearButton = clear;
             clear->set_callback([this]() {
                 if (mHighlightEnableButton) {
@@ -2219,7 +2260,7 @@ ImageViewer::ImageViewer(
                 return true;
             });
 
-            auto panel = new Widget{mSidebarLayout};
+            auto panel = new Widget{mMeasurements};
             panel->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, mSidebarOnRight ? 0 : 5, mSidebarOnRight ? 8 : 0});
 
             mHistogram = new MultiGraph{panel, ""};
@@ -2229,24 +2270,23 @@ ImageViewer::ImageViewer(
 
             if (mSidebarOnRight) {
                 auto* regionHeader = new SidebarSectionHeader{panel, "Region"};
-                regionHeader->setDetail("Right-drag on image");
                 regionHeader->set_tooltip("Right-drag in the viewer to define a histogram/statistics ROI.");
                 // A named row: "Image" or "ROI", the region, and Clear (widths in updateDockedSliderWidths).
                 auto* roiRow = new Widget{panel};
                 roiRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 8});
                 roiRow->set_fixed_height(kSidebarRowHeight);
                 mRoiRegionNameLabel = makeSidebarRowName(roiRow, "Image");
-                mRoiRegionValueLabel = new Label{roiRow, "--", "sans", 13};
+                mRoiRegionValueLabel = new Label{roiRow, "--", "sans", 12};
                 mRoiRegionValueLabel->set_color(Color(214, 217, 220, 230));
                 mRoiClearButton = new Button{roiRow, "Clear"};
-                mRoiClearButton->set_font_size(13);
+                mRoiClearButton->set_font_size(12);
             } else {
                 auto* roiHeader = new Widget{panel};
                 roiHeader->set_layout(new GridLayout{Orientation::Horizontal, 2, Alignment::Fill, 5, 0});
                 auto* roiLabel = new Label{roiHeader, "ROI", "sans-bold", 14};
                 roiLabel->set_tooltip("Right-drag in the viewer to define a histogram/statistics ROI.");
                 mRoiClearButton = new Button{roiHeader, "Clear"};
-                mRoiClearButton->set_font_size(14);
+                mRoiClearButton->set_font_size(12);
             }
             mRoiClearButton->set_callback([this]() {
                 mImageCanvas->setRoi(std::nullopt);
@@ -2277,7 +2317,7 @@ ImageViewer::ImageViewer(
             ));
 
             mRegexButton = new Button{panel, "", FA_SEARCH};
-            mRegexButton->set_font_size(14);
+            mRegexButton->set_font_size(12);
             mRegexButton->set_tooltip("Treat filter as regular expression");
             mRegexButton->set_pushed(false);
             mRegexButton->set_flags(Button::ToggleButton);
@@ -2297,7 +2337,7 @@ ImageViewer::ImageViewer(
                     auto button = new Button{playback, name, icon};
                     button->set_callback(callback);
                     button->set_tooltip(tooltip);
-                    button->set_font_size(14);
+                    button->set_font_size(12);
                     button->set_enabled(enabled);
                     button->set_padding({10, 10});
                     return button;
@@ -2345,7 +2385,7 @@ ImageViewer::ImageViewer(
                     auto button = new Button{tools, name, icon};
                     button->set_callback(callback);
                     button->set_tooltip(tooltip);
-                    button->set_font_size(14);
+                    button->set_font_size(12);
                     button->set_enabled(enabled);
                     button->set_padding({10, 10});
                     return button;
@@ -2404,10 +2444,7 @@ ImageViewer::ImageViewer(
 
         // List of open images
         {
-            if (mSidebarOnRight) {
-                new SidebarSectionHeader{mSidebarLayout, "Images"};
-            }
-            mImageScrollContainer = new VScrollPanel{mSidebarLayout};
+            mImageScrollContainer = new VScrollPanel{fold("Images", nullptr)};
             mImageScrollContainer->set_fixed_width(mSidebarLayout->fixed_width());
 
             mScrollContent = new Widget{mImageScrollContainer};
@@ -2868,7 +2905,7 @@ bool ImageViewer::keyboard_event(int key, int scancode, int action, int modifier
                 } catch (const runtime_error& e) { showErrorDialog(format("Failed to copy image name to clipboard: {}", e.what())); }
             } else {
                 try {
-                    if (mFalseColorBarPopupButton && mFalseColorBarPopupButton->pushed()) {
+                    if (mLegendTools && mLegendTools->visible_recursive()) {
                         copyFalseColorBarToClipboard();
                     } else {
                         copyImageCanvasToClipboard();
@@ -3354,7 +3391,7 @@ void ImageViewer::insertImage(shared_ptr<Image> image, size_t index, bool shallS
     }
 
     auto button = new ImageButton{nullptr, image->name(), true};
-    button->set_font_size(14);
+    button->set_font_size(12);
     button->setId(index + 1);
     button->set_tooltip(image->toString());
 
@@ -3689,7 +3726,7 @@ void ImageViewer::selectImage(const shared_ptr<Image>& image, bool stopPlayback)
     for (size_t i = 0; i < numGroups; ++i) {
         const std::string group = std::string{groupName(i)};
         const auto button = new ImageButton{mGroupButtonContainer, group, false};
-        button->set_font_size(14);
+        button->set_font_size(12);
         button->setId(i + 1);
 
         button->setSelectedCallback([this, group]() { selectGroup(group); });
@@ -4579,49 +4616,86 @@ void ImageViewer::applyHighlightRangeFromUi() {
     redraw();
 }
 
-void ImageViewer::applyFalseColorSettingsFromUi() {
-    if (!mFalseColorColormapComboBox || !mFalseColorScaleComboBox || !mFalseColorMinBox || !mFalseColorMaxBox) {
-        return;
+bool ImageViewer::commitScaleValue(int index, const string& input) {
+    auto limits = mScaleLimits;
+    float mid = mScaleMid;
+    auto reject = [&](const string& msg) {
+        mScaleWarning->set_caption(msg);
+        mScaleWarning->set_visible(true);
+        requestLayoutUpdate();
+        redraw();
+        return false;
+    };
+    if (input.empty() && index == 1) mid = 0.f;
+    else {
+        std::istringstream stream{input};
+        float x;
+        if (!(stream >> x) || !std::isfinite(x) || !(stream >> std::ws).eof())
+            return reject("Enter a finite number.");
+        if (index == 1 && !(x > limits.x() && x < limits.y()))
+            return reject("Mid must be between Min and Max.");
+        if (index == 1) mid = x;
+        else limits[index / 2] = x;
     }
-
-    float minValue = mFalseColorMinBox->value();
-    float maxValue = mFalseColorMaxBox->value();
-    if (maxValue < minValue) {
-        std::swap(minValue, maxValue);
-        mFalseColorMinBox->set_value(minValue);
-        mFalseColorMaxBox->set_value(maxValue);
+    if (mLogarithmic && limits.x() < 1e-6f) return reject("Log needs Min ≥ 0.000001.");
+    if (limits.x() < 0.f) return reject("Min must be zero or greater.");
+    if (!(limits.x() < limits.y()) || limits.y() < limits.x()+1e-6f)
+        return reject("Max must exceed Min by at least 0.000001.");
+    if (mid && !(mid > limits.x() && mid < limits.y()))
+        return reject("Keep Mid inside the range or reset it to Auto.");
+    if (mLogarithmic && std::log(double(limits.y())/limits.x()) < 2e-6)
+        return reject("Widen the log range.");
+    if (mid) {
+        const auto mode = static_cast<EFalseColorScaleMode>(mLogarithmic ? mLogBase->selected_index()+1 : 0);
+        const float pivot = falseColorCoordForUi(mid, mode, limits);
+        if (pivot <= 0.f || pivot >= 1.f) return reject("Move Mid farther from the endpoints.");
     }
+    mScaleWarning->set_visible(false);
+    if (index == 0 && limits.x() != mScaleLimits.x()) mLinearFloor.reset();
+    mScaleLimits = limits;
+    mScaleMid = mid;
+    applyFalseColorSettingsFromUi();
+    return true;
+}
 
+void ImageViewer::restoreViewerScale() {
+    if (!mScalePanel) return;
+    const auto mode = static_cast<EFalseColorScaleMode>(mLogarithmic ? mLogBase->selected_index()+1 : 0);
     mImageCanvas->setFalseColorMap(mFalseColorColormapComboBox->selected_index() == 1 ? EFalseColorMap::Viridis : EFalseColorMap::Turbo);
-    mImageCanvas->setFalseColorScaleMode(static_cast<EFalseColorScaleMode>(clamp(mFalseColorScaleComboBox->selected_index(), 0, 4)));
-    mImageCanvas->setFalseColorRange(Vector2f{minValue, maxValue});
+    mImageCanvas->setFalseColorScaleMode(mode);
+    mImageCanvas->setFalseColorRange(mScaleLimits);
+    mImageCanvas->setFalseColorPivot(mScaleMid ? falseColorCoordForUi(mScaleMid, mode, mScaleLimits) : 0.f);
+}
+
+void ImageViewer::applyFalseColorSettingsFromUi() {
+    restoreViewerScale();
     refreshFalseColorBarUi();
-    setTonemap(ETonemap::FalseColor);
+    requestLayoutUpdate();
     redraw();
 }
 
 void ImageViewer::refreshFalseColorBarUi() {
     auto* bar = dynamic_cast<FalseColorBarWidget*>(mFalseColorBarWidget);
-    if (!bar || !mFalseColorColormapComboBox || !mFalseColorScaleComboBox || !mFalseColorMinBox || !mFalseColorMaxBox) {
-        return;
-    }
-
-    const auto map = mFalseColorColormapComboBox->selected_index() == 1 ? EFalseColorMap::Viridis : EFalseColorMap::Turbo;
-    const auto scaleMode = static_cast<EFalseColorScaleMode>(clamp(mFalseColorScaleComboBox->selected_index(), 0, 4));
-    const Vector2f range{
-        std::min(mFalseColorMinBox->value(), mFalseColorMaxBox->value()),
-        std::max(mFalseColorMinBox->value(), mFalseColorMaxBox->value()),
-    };
-
-    const int tickMode = mFalseColorBarTicksComboBox ? mFalseColorBarTicksComboBox->selected_index() : 1;
-    const std::string manualValues = mFalseColorBarManualTicksBox ? mFalseColorBarManualTicksBox->value() : "";
-    std::vector<float> ticks = computeFalseColorBarTicks(tickMode, manualValues, scaleMode, range);
-
-    bar->setColorMap(map);
-    bar->setScaleMode(scaleMode);
-    bar->setRange(range);
-    bar->setTicks(std::move(ticks));
+    if (!bar) return;
+    const auto mode = static_cast<EFalseColorScaleMode>(mLogarithmic ? mLogBase->selected_index()+1 : 0);
+    mLinearButton->set_pushed(!mLogarithmic);
+    mLogButton->set_pushed(mLogarithmic);
+    mLogBase->set_enabled(mLogarithmic);
+    mMidButton->set_caption(mScaleMid ? "Mid · Reset" : "Mid · Auto");
+    const float mid = mScaleMid ? mScaleMid : scaleValue(0.5f, mode, mScaleLimits, 0.f);
+    mScaleBoxes[0]->set_value(std::format("{}", mScaleLimits.x()));
+    mScaleBoxes[1]->set_value(mScaleMid ? std::format("{}", mid) : "");
+    mScaleBoxes[1]->set_placeholder(std::format("{:.6g}", mid));
+    mScaleBoxes[2]->set_value(std::format("{}", mScaleLimits.y()));
+    bar->setColorMap(mFalseColorColormapComboBox->selected_index() == 1 ? EFalseColorMap::Viridis : EFalseColorMap::Turbo);
+    bar->setScaleMode(mode);
+    bar->setRange(mScaleLimits);
+    bar->setMid(mScaleMid);
+    bar->expand(mLegendTools->visible());
+    const int ticks = mFalseColorBarTicksComboBox->selected_index();
+    bar->setTicks(computeFalseColorBarTicks(ticks, mFalseColorBarManualTicksBox->value(), mode, mScaleLimits, mScaleMid));
 }
+
 
 void ImageViewer::updateHighlightModeUi() {
     if (!mHighlightModeComboBox) {
@@ -4954,7 +5028,7 @@ void ImageViewer::updateRoiStatsLabel(const std::shared_ptr<CanvasStatistics>& s
 
     if (!statistics) {
         if (mSidebarOnRight) {
-            // hdrspace: the heading says "Right-drag on image"; the row and the table wait.
+            // hdrspace: the header tooltip describes selection; the row and the table wait.
             if (mRoiRegionNameLabel) {
                 mRoiRegionNameLabel->set_caption("Image");
             }
@@ -5066,8 +5140,8 @@ void ImageViewer::updateRoiStatsLabel(const std::shared_ptr<CanvasStatistics>& s
 }
 
 void ImageViewer::updateDockedSliderWidths() {
-    // Docked inspector (hdrspace): 280 wide rows 12 px from the edge, as in every inspector:
-    // grey name (104), 8, then the 168 wide control; sliders end with their value; controls
+    // Docked inspector (hdrspace): 344 wide rows 12 px from the edge, as in every inspector:
+    // name (120), 8, then the 216 wide control; sliders end with their value; controls
     // that belong together are 6 apart; every control is 28 high.
     if (!mSidebarOnRight || !mSidebarLayout) {
         return;
@@ -5181,12 +5255,19 @@ void ImageViewer::setTonemap(ETonemap tonemap) {
         }
     }
 
-    if (mFalseColorPopupButton) {
-        mFalseColorPopupButton->set_pushed(tonemap == ETonemap::FalseColor);
-    }
-
-    if (mFalseColorBarPopupButton) {
-        mFalseColorBarPopupButton->set_pushed(tonemap == ETonemap::FalseColor);
+    if (mScalePanel) {
+        const bool show = tonemap == ETonemap::FalseColor;
+        if (!show) {
+            mLegendButton->set_pushed(false);
+            mLegendTools->set_visible(false);
+            static_cast<FalseColorBarWidget*>(mFalseColorBarWidget)->expand(false);
+            mScaleWarning->set_visible(false);
+        }
+        if (mScalePanel->visible() != show) {
+            mScalePanel->set_visible(show);
+            requestLayoutUpdate();
+            redraw();
+        }
     }
 
     if (mGammaSlider) {
@@ -5480,10 +5561,22 @@ void ImageViewer::setWorkspaceInsets(int left, int top, int right, int bottom) {
     redraw();
 }
 
+void ImageViewer::setCropInspector(bool crop) {
+    if (!mSidebarOnRight || !mCropGroup || mCropGroup->visible() == crop) return;
+    mDisplayGroup->set_visible(!crop);
+    mViewerDetails->set_visible(!crop);
+    mCropGroup->set_visible(crop);
+    if (mInspectorTitle) mInspectorTitle->set_caption(crop ? "Crop & Projection" : "Viewer");
+    if (auto* scroll = dynamic_cast<VScrollPanel*>(mSidebar)) scroll->set_scroll(0.f);
+    updateLayout();
+    redraw();
+}
+
 void ImageViewer::focusCropControls() {
     if (!mCropControlsPanel || !mSidebarRoot) {
         return;
     }
+    setCropInspector(true);
     setUiVisible(true);
     updateLayout();
     if (auto* scroll = dynamic_cast<VScrollPanel*>(mSidebar)) {
@@ -5499,6 +5592,11 @@ void ImageViewer::focusCropControls() {
 }
 
 void ImageViewer::scrollSidebarTo(float fraction) {
+    setCropInspector(false);
+    if (mMeasurementsToggle && mMeasurementsToggle->pushed() != (fraction > 0)) {
+        mMeasurementsToggle->set_pushed(fraction > 0);
+        mMeasurementsToggle->change_callback()(fraction > 0);
+    }
     setUiVisible(true);
     updateLayout();
     if (auto* scroll = dynamic_cast<VScrollPanel*>(mSidebar)) {
@@ -5535,7 +5633,7 @@ void ImageViewer::closeInspectionModeMenu() {
 
 void ImageViewer::closeSidebarPopups() {
     bool changed = false;
-    for (PopupButton* button : {mColorsPopupButton, mFalseColorPopupButton, mFalseColorBarPopupButton, mHdrPopupButton, mValueModePopupButton}) {
+    for (PopupButton* button : {mColorsPopupButton, mHdrPopupButton, mValueModePopupButton}) {
         if (!button || !button->pushed()) {
             continue;
         }
@@ -5571,13 +5669,31 @@ void ImageViewer::setSidebarOverlayReveal(float reveal) {
     requestLayoutUpdate();
 }
 
+ImageViewer::WorkflowDisplay ImageViewer::workflowDisplay() const {
+    auto item=[](const nanogui::ComboBox* box) -> std::string {
+        if (!box || size_t(box->selected_index()) >= box->items().size()) return {};
+        return box->items()[box->selected_index()];
+    };
+    return {mCurrentGroup, item(mFalseColorColormapComboBox), item(mFalseColorBarTicksComboBox),
+            item(mProjectionComboBox), item(mLogBase), mFalseColorBarManualTicksBox ? mFalseColorBarManualTicksBox->value() : "",
+            mScaleLimits.x(), mScaleMid, mScaleLimits.y(),
+            mLogarithmic, mLegendTools && mLegendTools->visible(),
+            mProjectionApplyButton && mProjectionApplyButton->enabled()};
+}
+
 void ImageViewer::toggleHelpWindow() {
+    if (!mHelpWindow && mWorkflowHelp) { mWorkflowHelp(); return; }
+    showHelpReference(0);
+}
+
+void ImageViewer::showHelpReference(int tab) {
     if (mHelpWindow) {
         mHelpWindow->dispose();
         mHelpWindow = nullptr;
         mHelpButton->set_pushed(false);
     } else {
         mHelpWindow = new HelpWindow{this, ipc(), [this] { toggleHelpWindow(); }};
+        mHelpWindow->selectTab(tab);
         mHelpWindow->center();
         mHelpWindow->request_focus();
         mHelpButton->set_pushed(true);
@@ -5934,8 +6050,9 @@ void ImageViewer::copyFalseColorBarToClipboard() const {
         writePixel(x1 - 1, y, 255, 255, 255, 255);
     }
 
+    int occupied[4] = {};
     for (float tick : bar->ticks()) {
-        const float t = falseColorCoordForUi(tick, bar->scaleMode(), bar->range());
+        const float t = bar->coord(tick);
         const int x = (int)std::lround((float)x0 + t * (float)(x1 - x0 - 1));
         for (int y = y1; y < y1 + 10; ++y) {
             writePixel(x, y, 255, 255, 255, 255);
@@ -5946,7 +6063,12 @@ void ImageViewer::copyFalseColorBarToClipboard() const {
         const std::string label = std::format("{:.5g}", tick);
         const int labelWidth = textWidth(label);
         const int labelX = clamp(x - labelWidth / 2, x0, x1 - labelWidth);
-        drawTextBitmap(labelX, y1 + 16, label, 235, 235, 235);
+        for (int line = 0; line < 4; ++line) {
+            if (occupied[line] > labelX) continue;
+            drawTextBitmap(labelX, y1 + 16 + 13*line, label, 235, 235, 235);
+            occupied[line] = labelX + labelWidth + 5;
+            break;
+        }
     }
 
 #if defined(__APPLE__) || defined(_WIN32)
@@ -6320,7 +6442,7 @@ void ImageViewer::perform_layout(NVGcontext* ctx) {
     if (mSidebarOnRight) {
         const int top = mWorkspaceInspectorTop >= 0 ? mWorkspaceInspectorTop : mWorkspaceInsets[1];
         const int width = std::max(1, mWorkspaceInsets[2]);
-        const int height = std::max(1, m_size.y() - top - 26);
+        const int height = std::max(1, m_size.y() - top);
         const int x = m_size.x() - static_cast<int>(std::lround(float(width) * std::clamp(mSidebarOverlayReveal, 0.0f, 1.0f)));
         mSidebar->set_position({x, top});
         mSidebar->set_fixed_size({width, height});
@@ -6342,7 +6464,7 @@ void ImageViewer::updateLayout() {
     mSidebar->set_fixed_height(m_size.y() - footerHeight);
 
     mVerticalScreenSplit->set_fixed_size(m_size);
-    mImageScrollContainer->set_fixed_height(m_size.y() - mImageScrollContainer->position().y() - footerHeight);
+    mImageScrollContainer->set_fixed_height(mSidebarOnRight ? 180 : m_size.y() - mImageScrollContainer->position().y() - footerHeight);
 
     if (mImageScrollContainer->fixed_height() < 100) {
         // Stop scrolling the image button container and instead scroll the entire sidebar
@@ -6397,7 +6519,7 @@ void ImageViewer::updateLayout() {
         const int overlayTop = mHasWorkspaceInsets
             ? (mWorkspaceInspectorTop >= 0 ? mWorkspaceInspectorTop : mWorkspaceInsets[1])
             : overlayMargin;
-        const int overlayHeight = mHasWorkspaceInsets ? std::max(1, m_size.y() - overlayTop - 26)
+        const int overlayHeight = mHasWorkspaceInsets ? std::max(1, m_size.y() - overlayTop)
             : std::max(420, contextStripY - overlayMargin - kContextGap);
         const int overlayWidth = mHasWorkspaceInsets ? std::max(1, mWorkspaceInsets[2])
             : std::max(SIDEBAR_MIN_WIDTH, mSidebar->fixed_width());
@@ -6974,13 +7096,13 @@ void ImageViewer::setFalseColorDisplay(bool enabled, bool logScale, float minVal
     if (maxValue < minValue) {
         std::swap(minValue, maxValue);
     }
-    if (mFalseColorScaleComboBox && mFalseColorMinBox && mFalseColorMaxBox && mFalseColorColormapComboBox) {
-        mFalseColorScaleComboBox->set_selected_index(logScale ? 1 : 0);
-        mFalseColorMinBox->set_value(minValue);
-        mFalseColorMaxBox->set_value(maxValue);
-        applyFalseColorSettingsFromUi();
-        return;
+    // Perceptual maps used five significant digits in the old display fields.
+    // Keep that rounding without replacing the user's scale in Viewer.
+    if (mScalePanel) {
+        minValue = float(std::stod(std::format("{:.5g}", minValue)));
+        maxValue = float(std::stod(std::format("{:.5g}", maxValue)));
     }
+    mImageCanvas->setFalseColorPivot(0.f);
     mImageCanvas->setFalseColorScaleMode(static_cast<EFalseColorScaleMode>(logScale ? 1 : 0));
     mImageCanvas->setFalseColorRange(Vector2f{minValue, maxValue});
     setTonemap(ETonemap::FalseColor);

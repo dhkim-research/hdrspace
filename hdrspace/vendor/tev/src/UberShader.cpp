@@ -142,7 +142,7 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
             uniform bool clipToLdr;
             uniform int tonemap;
             uniform int falseColorScaleMode;
-            uniform vec2 falseColorRange;
+            uniform vec4 falseColorRange;
             uniform int metric;
             uniform vec4 channelMask;
             uniform bool highlightEnabled;
@@ -174,12 +174,17 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 return max(dot(max(col, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722)), 0.0);
             }
 
+            float remapPivot(float t, float pivot) {
+                if (pivot <= 0.0 || pivot >= 1.0) return t;
+                return t <= pivot ? 0.5 * t / pivot : 0.5 + 0.5 * (t - pivot) / (1.0 - pivot);
+            }
+
             float falseColorCoord(float value) {
                 float minValue = max(falseColorRange.x, 0.0);
                 float maxValue = max(falseColorRange.y, minValue + 1e-6);
 
                 if (falseColorScaleMode == 0) {
-                    return clamp((value - minValue) / (maxValue - minValue), 0.0, 1.0);
+                    return remapPivot(clamp((value - minValue) / (maxValue - minValue), 0.0, 1.0), falseColorRange.z);
                 }
 
                 float safeMin = max(minValue, 1e-6);
@@ -189,7 +194,7 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 float minLog = log(safeMin) * invLogBase;
                 float maxLog = log(maxValue) * invLogBase;
                 float valueLog = log(safeValue) * invLogBase;
-                return clamp((valueLog - minLog) / max(maxLog - minLog, 1e-6), 0.0, 1.0);
+                return remapPivot(clamp((valueLog - minLog) / max(maxLog - minLog, 1e-6), 0.0, 1.0), falseColorRange.z);
             }
 
             vec3 falseColor(float v) {
@@ -391,6 +396,9 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                     }
                 }
 
+                // Only the canvas margin is matte. Keep transparency and comparison pixels intact.
+                if ((!hasImage || !imageInBounds) && (!hasReference || !referenceInBounds))
+                    result.rgb = vec3(0.047, 0.051, 0.055);
                 return result;
             }
 
@@ -469,12 +477,17 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 return max(dot(max(col, float3(0.0f)), float3(0.2126f, 0.7152f, 0.0722f)), 0.0f);
             }
 
-            float falseColorCoord(float value, int falseColorScaleMode, float2 falseColorRange) {
+            float remapPivot(float t, float pivot) {
+                if (pivot <= 0.0f || pivot >= 1.0f) return t;
+                return t <= pivot ? 0.5f * t / pivot : 0.5f + 0.5f * (t - pivot) / (1.0f - pivot);
+            }
+
+            float falseColorCoord(float value, int falseColorScaleMode, float4 falseColorRange) {
                 const float minValue = max(falseColorRange.x, 0.0f);
                 const float maxValue = max(falseColorRange.y, minValue + 1e-6f);
 
                 if (falseColorScaleMode == FALSE_COLOR_LINEAR) {
-                    return clamp((value - minValue) / (maxValue - minValue), 0.0f, 1.0f);
+                    return remapPivot(clamp((value - minValue) / (maxValue - minValue), 0.0f, 1.0f), falseColorRange.z);
                 }
 
                 const float safeMin = max(minValue, 1e-6f);
@@ -484,7 +497,7 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 const float minLog = log(safeMin) * invLogBase;
                 const float maxLog = log(maxValue) * invLogBase;
                 const float valueLog = log(safeValue) * invLogBase;
-                return clamp((valueLog - minLog) / max(maxLog - minLog, 1e-6f), 0.0f, 1.0f);
+                return remapPivot(clamp((valueLog - minLog) / max(maxLog - minLog, 1e-6f), 0.0f, 1.0f), falseColorRange.z);
             }
 
             float3 applyExposureAndOffset(float3 col, float exposure, float offset) {
@@ -540,7 +553,7 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 texture2d<float, access::sample> colormap,
                 sampler colormapSampler,
                 int falseColorScaleMode,
-                float2 falseColorRange
+                float4 falseColorRange
             ) {
                 switch (tonemap) {
                     case SRGB:
@@ -652,7 +665,7 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 const constant bool& clipToLdr,
                 const constant int& tonemap,
                 const constant int& falseColorScaleMode,
-                const constant float2& falseColorRange,
+                const constant float4& falseColorRange,
                 const constant int& metric,
                 const constant float4& channelMask,
                 const constant bool& highlightEnabled,
@@ -762,6 +775,9 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                     }
                     }
                 }
+                // Only the canvas margin is matte. Keep transparency and comparison pixels intact.
+                if ((!hasImage || !imageInBounds) && (!hasReference || !referenceInBounds))
+                    color.rgb = float3(0.047f, 0.051f, 0.055f);
                 color.rgb = clamp(color.rgb, clipToLdr ? 0.0f : -64.0f, clipToLdr ? 1.0f : 64.0f);
                 return dither(color, ditherMatrix, ditherMatrix_sampler, vert.ditherUv);
             })";
@@ -846,7 +862,7 @@ void UberShader::draw(
     ETonemap tonemap,
     int falseColorMap,
     int falseColorScaleMode,
-    Vector2f falseColorRange,
+    Vector4f falseColorRange,
     EMetric metric,
     EChannelMask channelMask,
     const optional<Vector2f>& highlightRange,
@@ -986,7 +1002,7 @@ void UberShader::bindImageData(
     ETonemap tonemap,
     int falseColorMap,
     int falseColorScaleMode,
-    Vector2f falseColorRange
+    Vector4f falseColorRange
 ) {
     mShader->set_texture("image", textureImage);
 

@@ -62,7 +62,7 @@ public:
         ETonemap tonemap,
         int falseColorMap,
         int falseColorScaleMode,
-        nanogui::Vector2f falseColorRange,
+        nanogui::Vector4f falseColorRange,
         EMetric metric,
         EChannelMask channelMask,
         const std::optional<nanogui::Vector2f>& highlightRange,
@@ -93,7 +93,7 @@ private:
         ETonemap tonemap,
         int falseColorMap,
         int falseColorScaleMode,
-        nanogui::Vector2f falseColorRange
+        nanogui::Vector4f falseColorRange
     );
 
     void bindReferenceData(nanogui::Texture* textureReference, const nanogui::Matrix3f& transformReference, EMetric metric);

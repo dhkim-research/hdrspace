@@ -43,9 +43,9 @@ void graphPreviewDebugLog(const std::string& message) {
 }
 
 std::string formatProfileNumber(float value) {
-    if (std::abs(value) < 0.05f) {
-        value = 0.0f;
-    }
+    if (value == 0) return "0";
+    if (std::abs(value) < 1.0f) return std::format("{:.3g}", value);
+    if (std::abs(value) < 10000.0f && std::floor(value) == value) return std::format("{:.0f}",value);
     const float absValue = std::abs(value);
     if (absValue >= 1000000000.0f) {
         return std::format("{:.1f}B", value / 1000000000.0f);
@@ -332,12 +332,12 @@ DerivedGraphColors deriveGraphColors(const ProfileGraphStyle& style) {
     out.panelBackground = style.backgroundColor;
     out.plotBackground = style.transparentBackground
         ? Color(0, 0)
-        : (lightBackground ? Color(255, 255, 255, 182) : Color(13, 17, 24, 188));
-    out.border = lightBackground ? Color(0, 0, 0, 42) : Color(255, 232, 238, 28);
-    out.gridMajor = lightBackground ? Color(0, 0, 0, 28) : Color(255, 220, 230, 24);
-    out.gridMinor = lightBackground ? Color(0, 0, 0, 14) : Color(255, 196, 214, 14);
+        : (lightBackground ? Color(255, 255, 255, 182) : Color(0, 0, 0, 12));
+    out.border = lightBackground ? Color(0, 0, 0, 42) : Color(255, 255, 255, 0);
+    out.gridMajor = lightBackground ? Color(0, 0, 0, 28) : Color(200, 209, 218, 42);
+    out.gridMinor = lightBackground ? Color(0, 0, 0, 14) : Color(200, 209, 218, 18);
     out.primaryText = lightBackground ? Color(28, 34, 44, 255) : Color(241, 243, 248, 255);
-    out.secondaryText = lightBackground ? Color(78, 88, 104, 220) : Color(217, 199, 213, 220);
+    out.secondaryText = lightBackground ? Color(78, 88, 104, 220) : Color(182, 190, 197, 238);
     return out;
 }
 
@@ -402,6 +402,17 @@ PlotGeometry buildPlotGeometry(
         xMaxOverride,
         false
     );
+    // Pixel profiles end on the last sample, even when the tick interval is larger.
+    if (!hasInteractiveView && !xMaxOverride && !xMinOverride && style.xTickStep == 0 &&
+        (xAxisLabel == "Row (px)" || xAxisLabel == "Column (px)") &&
+        geometry.bounds.maxX > geometry.bounds.minX) {
+        geometry.xAxis.minValue = geometry.bounds.minX;
+        geometry.xAxis.maxValue = geometry.bounds.maxX;
+        auto& ticks = geometry.xAxis.ticks;
+        while (!ticks.empty() && ticks.back() > geometry.xAxis.maxValue) ticks.pop_back();
+        if (ticks.empty() || geometry.xAxis.maxValue - ticks.back() > (geometry.xAxis.maxValue-geometry.xAxis.minValue)*0.12f)
+            ticks.push_back(geometry.xAxis.maxValue);
+    }
     geometry.yAxis = buildAxisLayout(
         geometry.bounds.minY,
         geometry.bounds.maxY,
@@ -414,13 +425,13 @@ PlotGeometry buildPlotGeometry(
         geometry.bounds.minPositiveY
     );
 
-    const float topMargin = 8.0f + style.titleFontSize + (!subtitle.empty() ? (style.subtitleFontSize + 6.0f) : 0.0f);
+    const float topMargin = 19.0f + style.titleFontSize + (!subtitle.empty() ? (style.subtitleFontSize + 6.0f) : 0.0f);
     const float maxYTickWidth = style.yLogScale ? 46.0f : 40.0f;
     const float yAxisLabelReserve = yAxisLabel.empty()
         ? 8.0f
         : (yAxisLabel.size() <= 10 ? (style.yAxisFontSize + 10.0f) : (style.yAxisFontSize + 16.0f));
     const float leftMargin = std::max(44.0f, maxYTickWidth + yAxisLabelReserve);
-    const float rightMargin = 10.0f;
+    const float rightMargin = 23.0f;
     const float bottomMargin = std::max(28.0f, style.xAxisFontSize * 1.9f + (!xAxisLabel.empty() ? 12.0f : 6.0f));
 
     geometry.x0 = pos.x() + leftMargin;
@@ -875,13 +886,13 @@ void ProfileGraph::draw(NVGcontext* ctx) {
 
     if (!mStyle.transparentBackground) {
         nvgBeginPath(ctx);
-        nvgRoundedRect(ctx, m_pos.x() + 1, m_pos.y() + 1, m_size.x() - 2, m_size.y() - 2, 8.0f);
+        nvgRoundedRect(ctx, m_pos.x() + 1, m_pos.y() + 1, m_size.x() - 2, m_size.y() - 2, 3.0f);
         nvgFillColor(ctx, colors.panelBackground);
         nvgFill(ctx);
     }
 
     nvgBeginPath(ctx);
-    nvgRoundedRect(ctx, m_pos.x() + 0.5f, m_pos.y() + 0.5f, m_size.x() - 1, m_size.y() - 1, 8.0f);
+    nvgRoundedRect(ctx, m_pos.x() + 0.5f, m_pos.y() + 0.5f, m_size.x() - 1, m_size.y() - 1, 3.0f);
     nvgStrokeColor(ctx, colors.border);
     nvgStroke(ctx);
 
@@ -946,7 +957,7 @@ void ProfileGraph::draw(NVGcontext* ctx) {
                     }
                 }
                 nvgStrokeColor(ctx, item.color);
-                nvgStrokeWidth(ctx, 1.75f);
+                nvgStrokeWidth(ctx, 1.35f);
                 nvgStroke(ctx);
             }
 
@@ -964,7 +975,7 @@ void ProfileGraph::draw(NVGcontext* ctx) {
                     const float px = mapPlotX(geometry, x);
                     const float py = mapPlotY(geometry, mStyle, y);
                     nvgBeginPath(ctx);
-                    nvgCircle(ctx, px, py, 2.3f);
+                    nvgCircle(ctx, px, py, count > 120 ? 1.05f : 2.1f);
                     nvgFillColor(ctx, item.color);
                     nvgFill(ctx);
                 }
@@ -980,7 +991,9 @@ void ProfileGraph::draw(NVGcontext* ctx) {
     // Title and subtitle start at the plot's left edge, clear of the y-axis tick labels
     // (the top label sits half above the plot and used to run into the title).
     const float titleX = std::max(m_pos.x() + 10.0f, x0);
+    nvgFontFace(ctx, "sans-bold");
     nvgText(ctx, titleX, m_pos.y() + 6.0f, mTitle.c_str(), nullptr);
+    nvgFontFace(ctx, "sans");
 
     if (!mSubtitle.empty()) {
         nvgFontSize(ctx, mStyle.subtitleFontSize);
@@ -1007,7 +1020,7 @@ void ProfileGraph::draw(NVGcontext* ctx) {
     }
 
     nvgFontSize(ctx, mStyle.xAxisFontSize);
-    nvgFillColor(ctx, colors.primaryText);
+    nvgFillColor(ctx, colors.secondaryText);
     nvgTextAlign(ctx, NVG_ALIGN_CENTER | NVG_ALIGN_TOP);
     for (float tick : geometry.xAxis.ticks) {
         nvgText(ctx, mapPlotX(geometry, tick), y1 + 3.0f, formatProfileNumber(tick).c_str(), nullptr);
@@ -1017,6 +1030,54 @@ void ProfileGraph::draw(NVGcontext* ctx) {
     nvgTextAlign(ctx, NVG_ALIGN_RIGHT | NVG_ALIGN_MIDDLE);
     for (float tick : geometry.yAxis.ticks) {
         nvgText(ctx, x0 - 4.0f, mapPlotY(geometry, mStyle, tick), formatProfileNumber(tick).c_str(), nullptr);
+    }
+
+    // On large profiles, identify a measured point rather than interpolating between samples.
+    if (geometry.valid && width() >= 580 && !mSeries.empty() && !mHasInteractiveView && screen()) {
+        const auto cursor = screen()->mouse_pos() - absolute_position() + m_pos;
+        const bool tracking = cursor.x() >= x0 && cursor.x() <= x1 && cursor.y() >= y0 && cursor.y() <= y1;
+        if (tracking || mSeries.size()==1) {
+            const ProfileGraphSeries* chosen = nullptr;
+            size_t sample = 0;
+            float best = std::numeric_limits<float>::max();
+            for (const auto& series : mSeries) {
+                for (size_t i=0; i<std::min(series.x.size(),series.y.size()); ++i) {
+                    if (!std::isfinite(series.x[i]) || !std::isfinite(series.y[i]) || (mStyle.yLogScale && series.y[i]<=0)) continue;
+                    const float px = mapPlotX(geometry,series.x[i]);
+                    const float py = mapPlotY(geometry,mStyle,series.y[i]);
+                    if (px<x0 || px>x1 || py<y0 || py>y1) continue;
+                    const float score = tracking ? std::abs(px-cursor.x()) + 0.001f*std::abs(py-cursor.y()) : -series.y[i];
+                    if (score < best) { best=score; sample=i; chosen=&series; }
+                }
+            }
+            if (chosen) {
+                const float px = mapPlotX(geometry,chosen->x[sample]);
+                const float py = mapPlotY(geometry,mStyle,chosen->y[sample]);
+                nvgSave(ctx);
+                nvgBeginPath(ctx);
+                nvgMoveTo(ctx,px,py);
+                nvgLineTo(ctx,px,y1);
+                nvgStrokeWidth(ctx,1);
+                nvgStrokeColor(ctx,colors.gridMajor);
+                nvgStroke(ctx);
+                nvgBeginPath(ctx);
+                nvgCircle(ctx,px,py,3.7f);
+                nvgFillColor(ctx,chosen->color);
+                nvgFill(ctx);
+                nvgStrokeColor(ctx,colors.panelBackground);
+                nvgStrokeWidth(ctx,1.5f);
+                nvgStroke(ctx);
+                nvgFontFace(ctx,"sans");
+                nvgFontSize(ctx,12);
+                nvgFillColor(ctx,colors.primaryText);
+                nvgTextAlign(ctx,NVG_ALIGN_TOP|NVG_ALIGN_RIGHT);
+                const auto value = std::format("{}  {:.5g}    /    {:.6g} {}", tracking ? chosen->label : "Peak at",
+                    chosen->x[sample], chosen->y[sample], mYAxisLabel);
+                nvgIntersectScissor(ctx,x0+plotWidth*.45f,m_pos.y(),plotWidth*.55f+1,23);
+                nvgText(ctx,x1,m_pos.y()+6,value.c_str(),nullptr);
+                nvgRestore(ctx);
+            }
+        }
     }
 
     if (mStyle.showInteractionHint && !mStyle.interactionHintText.empty()) {

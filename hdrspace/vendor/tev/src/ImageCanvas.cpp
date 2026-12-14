@@ -154,7 +154,7 @@ void ImageCanvas::draw_contents() {
         mTonemap,
         static_cast<int>(mFalseColorMap),
         static_cast<int>(mFalseColorScaleMode),
-        mFalseColorRange,
+        Vector4f{mFalseColorRange.x(), mFalseColorRange.y(), mFalseColorPivot, 0.f},
         mMetric,
         mChannelMask,
         mHighlightValueRange,
@@ -1212,7 +1212,8 @@ void ImageCanvas::drawComparisonAndMarker(NVGcontext* ctx) {
     const bool divider = split > 0.0f && split < 1.0f;
     const auto& overlay = mAnalysisOverlayCache;
     const bool marker = overlay.markerNumber >= 0 && overlay.image == mImage && !mReference;
-    if (!divider && !marker) return;
+    const bool guide = !mGuideSpans.empty() && mImage && mImage == mGuideImage.lock();
+    if (!divider && !marker && !guide) return;
 
     const float left = m_pos.x(), top = m_pos.y(), w = m_size.x(), h = m_size.y();
     const Color dark{24, 25, 28, 235}, light{255, 255, 255, 240}, accent{255, 199, 84, 255};
@@ -1248,7 +1249,17 @@ void ImageCanvas::drawComparisonAndMarker(NVGcontext* ctx) {
         }
         nvgStroke(ctx);
     }
-    if (marker) {
+    if (guide) {
+        const auto transform = textureToNanogui(mImage.get());
+        nvgBeginPath(ctx);
+        for (const auto& [start, end] : mGuideSpans) {
+            const auto a = transform * start, b = transform * end;
+            nvgMoveTo(ctx, left + a.x(), top + a.y());
+            nvgLineTo(ctx, left + b.x(), top + b.y());
+        }
+        outline(mGuideRows ? accent : Color(142,201,246,255));
+    }
+    if (marker && !guide) {
         const auto p = textureToNanogui(mImage.get()) * (overlay.markerPixel + Vector2f{0.5f});
         if (p.x() >= 0 && p.x() < w && p.y() >= 0 && p.y() < h && h >= 22) {
             const float x = left + p.x(), y = top + p.y();

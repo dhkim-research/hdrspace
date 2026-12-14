@@ -75,14 +75,16 @@ void Slider::draw(NVGcontext* ctx) {
             (m_range.second - m_range.first) * width_x,
             center.y() + 0.5f);
 
-    NVGpaint bg = nvgBoxGradient(
-        ctx, start_x, center.y() - 3 + 1, width_x, 6, 3, 3,
-        Color(0, m_enabled ? 32 : 10), Color(0, m_enabled ? 128 : 210));
-
     nvgBeginPath(ctx);
-    nvgRoundedRect(ctx, start_x, center.y() - 3 + 1, width_x, 6, 2);
-    nvgFillPaint(ctx, bg);
+    nvgRect(ctx, start_x, center.y() - 0.5f, width_x, 1.5f);
+    nvgFillColor(ctx, Color(255, m_enabled ? 63 : 24));
     nvgFill(ctx);
+    if (m_enabled) {
+        nvgBeginPath(ctx);
+        nvgRect(ctx, start_x, center.y() - 0.5f, knob_pos.x() - start_x, 1.5f);
+        nvgFillColor(ctx, Color(243, 195, 104, 245));
+        nvgFill(ctx);
+    }
 
     if (m_highlighted_range.second != m_highlighted_range.first) {
         nvgBeginPath(ctx);
@@ -95,37 +97,9 @@ void Slider::draw(NVGcontext* ctx) {
         nvgFill(ctx);
     }
 
-    NVGpaint knob_shadow =
-        nvgRadialGradient(ctx, knob_pos.x(), knob_pos.y(), kr - kshadow,
-                          kr + kshadow, Color(0, 64), m_theme->m_transparent);
-
     nvgBeginPath(ctx);
-    nvgRect(ctx, knob_pos.x() - kr - 5, knob_pos.y() - kr - 5, kr * 2 + 10,
-            kr * 2 + 10 + kshadow);
-    nvgCircle(ctx, knob_pos.x(), knob_pos.y(), kr);
-    nvgPathWinding(ctx, NVG_HOLE);
-    nvgFillPaint(ctx, knob_shadow);
-    nvgFill(ctx);
-
-    NVGpaint knob = nvgLinearGradient(ctx,
-        m_pos.x(), center.y() - kr, m_pos.x(), center.y() + kr,
-        m_theme->m_border_light, m_theme->m_border_medium);
-    NVGpaint knob_reverse = nvgLinearGradient(ctx,
-        m_pos.x(), center.y() - kr, m_pos.x(), center.y() + kr,
-        m_theme->m_border_medium,
-        m_theme->m_border_light);
-
-    nvgBeginPath(ctx);
-    nvgCircle(ctx, knob_pos.x(), knob_pos.y(), kr);
-    nvgStrokeColor(ctx, m_theme->m_border_dark);
-    nvgFillPaint(ctx, knob);
-    nvgStroke(ctx);
-    nvgFill(ctx);
-    nvgBeginPath(ctx);
-    nvgCircle(ctx, knob_pos.x(), knob_pos.y(), kr/2);
-    nvgFillColor(ctx, Color(150, m_enabled ? 255 : 100));
-    nvgStrokePaint(ctx, knob_reverse);
-    nvgStroke(ctx);
+    nvgCircle(ctx, knob_pos.x(), knob_pos.y(), m_mouse_focus && m_enabled ? 5.f : 4.f);
+    nvgFillColor(ctx, Color(238, m_enabled ? 255 : 95));
     nvgFill(ctx);
 }
 

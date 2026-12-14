@@ -205,6 +205,9 @@ public:
     void setFalseColorScaleMode(EFalseColorScaleMode mode);
     nanogui::Vector2f falseColorRange() const { return mFalseColorRange; }
     void setFalseColorRange(nanogui::Vector2f range);
+    // Normalized display coordinate. Zero leaves the original display curve intact.
+    float falseColorPivot() const { return mFalseColorPivot; }
+    void setFalseColorPivot(float pivot) { mFalseColorPivot = pivot; redrawWindow(); }
 
     const std::optional<nanogui::Vector2f>& highlightValueRange() const { return mHighlightValueRange; }
     void setHighlightValueRange(const std::optional<nanogui::Vector2f>& range);
@@ -221,6 +224,12 @@ public:
     }
     float sourceWipe() const { return mReference ? -1.0f : mSourceWipe.fraction; }
     void setGlareOverlaySelection(int selected);
+    // Screen-space cue only. No writes to the image, shader inputs or export buffers.
+    void setProfileGuide(std::vector<std::pair<nanogui::Vector2f, nanogui::Vector2f>> spans, bool rows) {
+        mGuideSpans = std::move(spans);
+        mGuideRows = rows;
+        mGuideImage = mImage;
+    }
     void setGlareMarker(int number, float imageX, float imageY);
     void setAiMaskPromptPoints(std::vector<nanogui::Vector2i> positivePoints, std::vector<nanogui::Vector2i> negativePoints);
     void clearAiMaskPromptPoints();
@@ -251,6 +260,9 @@ private:
     void drawPixelValuesAsText(NVGcontext* ctx);
     void drawCoordinateSystem(NVGcontext* ctx);
     void drawAiMaskPromptPoints(NVGcontext* ctx);
+    std::vector<std::pair<nanogui::Vector2f, nanogui::Vector2f>> mGuideSpans;
+    bool mGuideRows = false;
+    std::weak_ptr<Image> mGuideImage;
     void drawComparisonAndMarker(NVGcontext* ctx);
     void drawEdgeShadows(NVGcontext* ctx);
     nanogui::Matrix3f inspectionMatrix() const;
@@ -309,6 +321,7 @@ private:
     bool mDisplayInspectionInPreview = false;
     EFalseColorMap mFalseColorMap = EFalseColorMap::Turbo;
     EFalseColorScaleMode mFalseColorScaleMode = EFalseColorScaleMode::Log2;
+    float mFalseColorPivot = 0.f;
     nanogui::Vector2f mFalseColorRange = {0.03125f, 32.0f};
     std::optional<nanogui::Vector2f> mHighlightValueRange;
     EHighlightMode mHighlightMode = EHighlightMode::Rgb;

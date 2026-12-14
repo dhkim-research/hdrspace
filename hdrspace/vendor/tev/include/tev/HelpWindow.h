@@ -42,8 +42,9 @@ public:
     static std::string COMMAND;
     static std::string ALT;
 
-private:
     void selectTab(int tab);
+
+private:
     void applyShortcutFilter(const std::string& query);
 
     std::function<void()> mCloseCallback;

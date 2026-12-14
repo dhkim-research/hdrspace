@@ -114,64 +114,45 @@ bool Button::mouse_button_event(const Vector2i &p, int button, bool down, int mo
 void Button::draw(NVGcontext *ctx) {
     Widget::draw(ctx);
 
-    NVGcolor grad_top = m_theme->m_button_gradient_top_unfocused;
-    NVGcolor grad_bot = m_theme->m_button_gradient_bot_unfocused;
-
-    if (m_pushed || (m_mouse_focus && (m_flags & MenuButton))) {
-        grad_top = m_theme->m_button_gradient_top_pushed;
-        grad_bot = m_theme->m_button_gradient_bot_pushed;
-    } else if (m_mouse_focus && m_enabled) {
-        grad_top = m_theme->m_button_gradient_top_focused;
-        grad_bot = m_theme->m_button_gradient_bot_focused;
-    }
-
-    nvgBeginPath(ctx);
-
-    nvgRoundedRect(ctx, m_pos.x() + 1, m_pos.y() + 1.0f, m_size.x() - 2,
-                   m_size.y() - 2, m_theme->m_button_corner_radius - 1);
-
-    if (m_background_color.w() != 0) {
-        nvgFillColor(ctx, Color(m_background_color[0], m_background_color[1],
-                                m_background_color[2], 1.f));
-        nvgFill(ctx);
-        if (m_pushed) {
-            grad_top.a = grad_bot.a = 0.8f;
-        } else {
-            double v = 1 - m_background_color.w();
-            grad_top.a = grad_bot.a = m_enabled ? v : v * .5f + .5f;
+    // Distinguish a change of view from an action without a bevel on each control.
+    const bool choice = (m_flags & RadioButton) || ((m_flags & ToggleButton) && !(m_flags & PopupButton));
+    const bool hot = m_mouse_focus && m_enabled;
+    const bool primary = m_background_color.w() > .95f;
+    const bool active = choice && m_pushed && m_enabled;
+    const float x = m_pos.x(), y = m_pos.y(), w = m_size.x(), h = m_size.y();
+    const bool disclosure = m_icon && m_icon_position == IconPosition::Right && w > 250;
+    if (primary || hot || (!choice && h > 20) || active) {
+        nvgBeginPath(ctx);
+        nvgRoundedRect(ctx, x, y, w, h, 2.5f);
+        Color fill = primary ? m_background_color :
+                     hot ? Color(62,65,69,255) : choice ? Color(255,255,255,8) :
+                     Color(255,255,255, m_background_color.w() > .06f ? 22 : 14);
+        if (!m_enabled) fill.w() *= .48f;
+        if (primary && hot) {
+            for (int i = 0; i < 3; ++i) fill[i] *= m_pushed ? .84f : 1.05f;
         }
+        nvgFillColor(ctx, fill);
+        nvgFill(ctx);
     }
-
-    NVGpaint bg = nvgLinearGradient(ctx, m_pos.x(), m_pos.y(), m_pos.x(),
-                                    m_pos.y() + m_size.y(), grad_top, grad_bot);
-
-    nvgFillPaint(ctx, bg);
-    nvgFill(ctx);
-
-    nvgBeginPath(ctx);
-    nvgStrokeWidth(ctx, 1.0f);
-    nvgRoundedRect(ctx, m_pos.x() + 0.5f, m_pos.y() + (m_pushed ? 0.5f : 1.5f), m_size.x() - 1,
-                   m_size.y() - 1 - (m_pushed ? 0.0f : 1.0f), m_theme->m_button_corner_radius);
-    nvgStrokeColor(ctx, m_theme->m_border_light);
-    nvgStroke(ctx);
-
-    nvgBeginPath(ctx);
-    nvgRoundedRect(ctx, m_pos.x() + 0.5f, m_pos.y() + 0.5f, m_size.x() - 1,
-                   m_size.y() - 2, m_theme->m_button_corner_radius);
-    nvgStrokeColor(ctx, m_theme->m_border_dark);
-    nvgStroke(ctx);
+    if (choice) {
+        nvgBeginPath(ctx);
+        nvgRect(ctx,x,y+h-1,w,1);
+        nvgFillColor(ctx,active && !disclosure ? Color(250,198,101,255) : Color(255,255,255,30));
+        nvgFill(ctx);
+    }
 
     int font_size = m_font_size == -1 ? m_theme->m_button_font_size : m_font_size;
     nvgFontSize(ctx, font_size);
-    nvgFontFace(ctx, m_theme->m_button_font.c_str());
+    nvgFontFace(ctx, (primary || active) ? "sans-bold" : m_theme->m_button_font.c_str());
     float tw = nvgTextBounds(ctx, 0,0, m_caption.c_str(), nullptr, nullptr);
 
     Vector2f center = Vector2f(m_pos) + Vector2f(m_size) * 0.5f;
     Vector2f text_pos(center.x() - tw * 0.5f, center.y() - 1);
     NVGcolor text_color =
         m_text_color.w() == 0 ? m_theme->m_text_color : m_text_color;
-    if (!m_enabled)
-        text_color = m_theme->m_disabled_text_color;
+    if (active && !disclosure) text_color = Color(255,213,132,255);
+    if (!m_enabled) text_color = primary ? Color(24,25,27,255) : m_theme->m_disabled_text_color;
+    if (disclosure) text_pos.x() = x+1;
 
     if (m_icon) {
         auto icon = utf8(m_icon);
@@ -219,7 +200,7 @@ void Button::draw(NVGcontext *ctx) {
     }
 
     nvgFontSize(ctx, font_size);
-    nvgFontFace(ctx, m_theme->m_button_font.c_str());
+    nvgFontFace(ctx, (primary || active) ? "sans-bold" : m_theme->m_button_font.c_str());
     nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
     nvgFillColor(ctx, m_theme->m_text_color_shadow);
     nvgText(ctx, text_pos.x(), text_pos.y(), m_caption.c_str(), nullptr);
