@@ -31,6 +31,13 @@
 
 namespace tev {
 
+struct SourceWipe {
+    float fraction = -1.0f;
+    float exposure = 0.0f;
+    float offset = 0.0f;
+    ETonemap tonemap = ETonemap::SRGB;
+};
+
 class UberShader {
 public:
     UberShader(nanogui::RenderPass* renderPass, float ditherScale);
@@ -69,7 +76,9 @@ public:
         nanogui::Texture* inspectionImageTexture = nullptr,
         nanogui::Texture* inspectionReferenceTexture = nullptr,
         int inspectionTextureColorChannels = 0,
-        nanogui::Texture* highlightMaskTexture = nullptr
+        nanogui::Texture* highlightMaskTexture = nullptr,
+        const SourceWipe& wipe = {},
+        int glareSelection = -2
     );
 
 private:

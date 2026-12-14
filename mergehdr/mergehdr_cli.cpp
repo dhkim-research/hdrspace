@@ -1355,8 +1355,16 @@ HdrImage rotateHdrImageTopDown(const HdrImage &image, double angleDegrees) {
         return rotated;
 
     const double radians = angleDegrees * std::acos(-1.0) / 180.0;
-    const double cosine = std::cos(radians);
-    const double sine = std::sin(radians);
+    double cosine = std::cos(radians);
+    double sine = std::sin(radians);
+    const double turn = std::remainder(angleDegrees, 360.0);
+    if (turn == 0.0 || std::abs(turn) == 180.0) {
+        cosine = turn == 0.0 ? 1.0 : -1.0;
+        sine = 0.0;
+    } else if (std::abs(turn) == 90.0) {
+        cosine = 0.0;
+        sine = turn > 0.0 ? 1.0 : -1.0;
+    }
     const double centerX = 0.5 * static_cast<double>(image.width - 1);
     const double centerY = 0.5 * static_cast<double>(image.height - 1);
 

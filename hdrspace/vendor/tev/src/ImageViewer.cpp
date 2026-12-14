@@ -2467,7 +2467,37 @@ void ImageViewer::setAiMaskPickMode(EAiMaskPickMode mode) {
     redraw();
 }
 
+bool ImageViewer::canDragSourceWipeFrom(Vector2i p) {
+    const float split = mImageCanvas->sourceWipe();
+    if (!(split > 0.0f && split < 1.0f) || mAiMaskPickMode != EAiMaskPickMode::None ||
+        !mImageCanvas->contains(p) || glfwGetKey(screen()->glfw_window(), GLFW_KEY_C)) {
+        return false;
+    }
+    const auto local = p - mImageCanvas->position();
+    const float dx = local.x() - split * mImageCanvas->width();
+    const float dy = local.y() - 0.5f * mImageCanvas->height();
+    return std::abs(dx) <= 6.0f || dx * dx + dy * dy <= 12.0f * 12.0f;
+}
+
+void ImageViewer::dragSourceWipeTo(float x) {
+    const float width = mImageCanvas->width();
+    if (width > 0.0f) {
+        const float local = x - mImageCanvas->position().x() - mSourceWipeGrabOffset;
+        mImageCanvas->moveSourceWipe(clamp(local / width, 0.03f, 0.97f));
+    }
+}
+
 bool ImageViewer::mouse_button_event(const Vector2i& p, int button, bool down, int modifiers) {
+    // Finish even when the pointer has crossed onto a control outside the canvas.
+    if (mDragType == EMouseDragType::SourceWipeDrag) {
+        if (!down && button == GLFW_MOUSE_BUTTON_LEFT) {
+            dragSourceWipeTo(p.x());
+            mDragType = EMouseDragType::None;
+            mImageCanvas->set_cursor(canDragSourceWipeFrom(p) ? Cursor::HResize : Cursor::Arrow);
+        }
+        return true;
+    }
+
     // Check if the user performed mousedown on an imagebutton so we can mark it as being dragged. This has to occur before
     // Screen::mouse_button_event as the button would absorb the event.
     if (down) {
@@ -2518,6 +2548,11 @@ bool ImageViewer::mouse_button_event(const Vector2i& p, int button, bool down, i
             } else if (mImageCanvas->contains(p) && mCurrentImage) {
                 if (button == GLFW_MOUSE_BUTTON_RIGHT) {
                     mDragType = EMouseDragType::ImageRoi;
+                } else if (button == GLFW_MOUSE_BUTTON_LEFT && mDragType == EMouseDragType::None && canDragSourceWipeFrom(p)) {
+                    // Preserve where the handle was grabbed so a click never jumps the divider.
+                    mSourceWipeGrabOffset = p.x() - mImageCanvas->position().x() - mImageCanvas->sourceWipe() * mImageCanvas->width();
+                    mDragType = EMouseDragType::SourceWipeDrag;
+                    mImageCanvas->set_cursor(Cursor::HResize);
                 } else {
                     mDragType = glfwGetKey(glfwWindow, GLFW_KEY_C) ? EMouseDragType::ImageCrop : EMouseDragType::ImageDrag;
                 }
@@ -2555,9 +2590,19 @@ bool ImageViewer::mouse_motion_event_f(const Vector2f& p, const Vector2f& rel, i
         (mAiMaskPickMode != EAiMaskPickMode::None ? Cursor::Crosshair : Cursor::Arrow);
 
     mSidebarLayout->set_cursor(cursorType);
-    mImageCanvas->set_cursor(cursorType);
+    const bool wipeCursor = mDragType == EMouseDragType::SourceWipeDrag ||
+        (mDragType == EMouseDragType::None && canDragSourceWipeFrom(Vector2i{p}));
+    mImageCanvas->set_cursor(wipeCursor ? Cursor::HResize : cursorType);
 
     switch (mDragType) {
+        case EMouseDragType::SourceWipeDrag:
+            if ((button & (1 << GLFW_MOUSE_BUTTON_LEFT)) != 0) {
+                dragSourceWipeTo(p.x());
+            } else {
+                mDragType = EMouseDragType::None;
+            }
+            return true;
+
         case EMouseDragType::SidebarDrag:
             if (mSidebarOnRight) {
                 mSidebar->set_fixed_width(clamp((float)m_size.x() - p.x(), (float)SIDEBAR_MIN_WIDTH, (float)m_size.x() - 10.0f));
@@ -4147,11 +4192,12 @@ void ImageViewer::applyInspectionPreset(int presetIndex) {
     }
     syncHighlightChannelGroup();
     syncInspectionDisplayChannelSelection();
-    // Radiance pictures store Rad, sRGB and XYZ values in Radiance units (cd/m² / 179), so XYZ
+    // Radiance pictures store RGB and XYZ values in Radiance units (cd/m² / 179), so XYZ
     // and luminance read-outs are scaled by 179, unless the values are marked as cd/m².
     const std::string sourceLabel = sourceValueLabel();
     const bool useRadianceScale = currentFileIsRadiance() && !sourceValuesInCdm2() &&
-        (sourceLabel == "Rad" || sourceLabel == "sRGB" || sourceLabel == "XYZ") &&
+        (sourceLabel == "Rad" || sourceLabel == "sRGB" || sourceLabel == "XYZ" ||
+         (sourceLabel == "RGB" && sourceColorKind() == 5)) &&
         (presetIndex == InspectionXyz || presetIndex == InspectionLuminance);
     mImageCanvas->clearInspectionPreviewImage();
     mImageCanvas->setInspectionMatrixOverride(Matrix3f{1.0f});

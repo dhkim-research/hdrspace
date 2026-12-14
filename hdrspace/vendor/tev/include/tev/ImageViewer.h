@@ -389,6 +389,8 @@ private:
     std::shared_ptr<Image> nthVisibleImage(size_t n);
     std::shared_ptr<Image> imageByName(std::string_view imageName);
 
+    bool canDragSourceWipeFrom(nanogui::Vector2i p);
+    void dragSourceWipeTo(float x);
     bool canDragSidebarFrom(nanogui::Vector2i p) {
         if (!mSidebar->visible() || mHasWorkspaceInsets) {
             return false;
@@ -515,8 +517,10 @@ private:
         ImageRoi,
         ImageButtonDrag,
         SidebarDrag,
+        SourceWipeDrag,
     };
 
+    float mSourceWipeGrabOffset = 0.0f;
     nanogui::Vector2i mDraggingStartPosition;
     EMouseDragType mDragType = EMouseDragType::None;
     size_t mDraggedImageButtonId;

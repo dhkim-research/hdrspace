@@ -137,7 +137,8 @@ ParsedRadianceHeader parseRadianceHeader(const fs::path& path) {
 
         std::string key = std::string{trim(std::string_view{cleaned}.substr(0, eq))};
         std::string value = std::string{trim(std::string_view{cleaned}.substr(eq + 1))};
-        if (key.empty()) {
+        // Only a left-aligned EXPOSURE= assignment is active in a Radiance header.
+        if (key.empty() || (key == "EXPOSURE" && !line.starts_with("EXPOSURE="))) {
             continue;
         }
 
@@ -205,6 +206,22 @@ bool isRadianceExtension(const fs::path& path) {
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
     return e == ".hdr" || e == ".pic" || e == ".rgbe";
+}
+
+// Only hdrspace's explicit EXR unit tag establishes an absolute scale. A generic
+// EXR can be scene-relative even when it has chromaticities or whiteLuminance.
+bool isAbsoluteHdrspaceExr(std::span<const AttributeNode> attributes) {
+    for (const auto& header : attributes) {
+        if (header.name != "EXR header") continue;
+        for (const auto& group : header.children) {
+            for (const auto& item : group.children) {
+                if (item.name == "HDRSPACE_EXR_UNITS" && item.type == "string") {
+                    return item.value == "cd/m2" || item.value.starts_with("cd/m2 (");
+                }
+            }
+        }
+    }
+    return false;
 }
 
 // Information header of a Radiance picture, without the "#?" line; nullopt if the file is
@@ -1874,6 +1891,15 @@ Task<void> Image::save(
         throw ImageSaveError{"Can not save image with zero pixels."};
     }
 
+    // The Radiance writer reads the source header below. Opening that same
+    // file for output first would erase the header (including EXPOSURE and VIEW).
+    if (isRadianceExtension(path) && !mPath.empty()) {
+        std::error_code ec;
+        if (path == mPath || fs::equivalent(path, mPath, ec)) {
+            throw ImageSaveError{"Choose a different file name to preserve the source image and its Radiance header."};
+        }
+    }
+
     ofstream f{path, ios_base::binary};
     if (!f) {
         throw ImageSaveError{format("Could not open file {}", path)};
@@ -1883,7 +1909,7 @@ Task<void> Image::save(
     // PRIMARIES, VIEW, ...), so the values keep their meaning. VIEW only describes the
     // full, unchanged picture and is left out for a crop or a comparison.
     if (isRadianceExtension(path)) {
-        const auto rgbaHdrData =
+        auto rgbaHdrData =
             co_await getRgbaHdrImageData(reference, imageRegion, requestedChannelGroup, metric, mask, bg, false, priority);
         const bool fullPicture = !reference && imageRegion.min == Vector2i{0} && imageRegion.max == this->size();
         std::vector<std::string> lines;
@@ -1895,6 +1921,15 @@ Task<void> Image::save(
                 lines.push_back(line);
             }
         } else {
+            // EXR export already undid EXPOSURE. Convert absolute RGB into Radiance
+            // units exactly once, leaving comparison images and untagged data as-is.
+            if (!reference && isAbsoluteHdrspaceExr(attributes())) {
+                for (size_t i = 0; i + 3 < rgbaHdrData.size(); i += 4) {
+                    for (size_t c = 0; c < 3; ++c) {
+                        rgbaHdrData[i + c] /= static_cast<float>(colour::kWhiteEfficacy);
+                    }
+                }
+            }
             // Other formats are held in linear Rec. 709 (sRGB primaries) inside the viewer.
             lines.push_back("PRIMARIES= 0.6400 0.3300 0.3000 0.6000 0.1500 0.0600 0.3127 0.3290");
         }

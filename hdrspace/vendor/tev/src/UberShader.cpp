@@ -73,6 +73,7 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
 
             varying vec2 imageUv;
             varying vec2 referenceUv;
+            varying float canvasX;
 
             void main() {
                 // The offset of 0.25 is necessary to avoid sampling exact pixel borders. The offset is 0.25 rather than 0.5, because the
@@ -82,6 +83,7 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
 
                 imageUv = position * imageScale + imageOffset;
                 referenceUv = position * referenceScale + referenceOffset;
+                canvasX = position.x * 0.5 + 0.5;
 
                 gl_Position = vec4(position, 1.0, 1.0);
             })glsl";
@@ -113,6 +115,10 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
             #define SRGB_ALPHA 1.055
 
             uniform sampler2D image;
+            uniform sampler2D sourceImage;
+            uniform vec4 sourceWipe;
+            uniform int sourceConfig;
+            uniform int glareSelection;
             uniform sampler2D imageHighlight;
             uniform sampler2D highlightMaskImage;
             uniform bool hasImage;
@@ -158,6 +164,7 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
 
             varying vec2 imageUv;
             varying vec2 referenceUv;
+            varying float canvasX;
 
             float average(vec3 col) {
                 return (col.r + col.g + col.b) / 3.0;
@@ -183,10 +190,6 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 float maxLog = log(maxValue) * invLogBase;
                 float valueLog = log(safeValue) * invLogBase;
                 return clamp((valueLog - minLog) / max(maxLog - minLog, 1e-6), 0.0, 1.0);
-            }
-
-            vec3 applyExposureAndOffset(vec3 col) {
-                return pow(2.0, exposure) * col + offset;
             }
 
             vec3 falseColor(float v) {
@@ -220,7 +223,7 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 return sign(color) * linPow(abs(color), SRGB_POW, SRGB_CUT, SRGB_SCALE, SRGB_ALPHA);
             }
 
-            vec3 applyTonemap(vec3 col, vec4 background) {
+            vec3 applyTonemap(vec3 col, vec4 background, int tonemap, float offset) {
                 if (tonemap == SRGB) {
                     return srgb(col + (linear(background.rgb) - offset) * background.a);
                 } else if (tonemap == GAMMA) {
@@ -261,7 +264,7 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 return color;
             }
 
-            vec4 sample(sampler2D sampler, vec4 mask, vec2 uv) {
+            vec4 sample(sampler2D sampler, vec4 mask, vec2 uv, int channelConfig) {
                 if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
                     return vec4(0.0);
                 }
@@ -332,14 +335,16 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
 
                 float cropAlpha = imageUv.x < cropMin.x || imageUv.x > cropMax.x || imageUv.y < cropMin.y || imageUv.y > cropMax.y ? 0.3 : 1.0;
 
+                bool original = canvasX < sourceWipe.x;
                 vec4 val = vec4(0.0);
                 if (hasImage) {
-                    val = sample(image, channelMask, imageUv);
+                    val = original ? sample(sourceImage, channelMask, imageUv, sourceConfig)
+                                   : sample(image, channelMask, imageUv, channelConfig);
                     val.a *= cropAlpha;
                 }
 
                 if (hasReference) {
-                    vec4 referenceVal = sample(reference, channelMask, referenceUv);
+                    vec4 referenceVal = sample(reference, channelMask, referenceUv, channelConfig);
                     referenceVal.a *= cropAlpha;
 
                     vec3 difference = val.rgb - referenceVal.rgb;
@@ -347,11 +352,13 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 }
 
                 val += bgColor * (1.0 - val.a);
-                vec3 displaySource = displayUseInspection ? max(applyHighlightInspection(val.rgb), vec3(0.0)) : val.rgb;
-                vec3 tonemapped = applyTonemap(colorMultiplier * applyExposureAndOffset(displaySource), vec4(checker, 1.0 - val.a));
-                vec4 result = vec4(tonemapped, 1.0);
-                if (tonemap == FALSE_COLOR) {
-                    vec3 falseColorOnly = falseColor(falseColorCoord(falseColorScalar(colorMultiplier * applyExposureAndOffset(displaySource))));
+                vec3 displaySource = displayUseInspection && !original ? max(applyHighlightInspection(val.rgb), vec3(0.0)) : val.rgb;
+                int mode = original ? int(sourceWipe.w) : tonemap;
+                float bias = original ? sourceWipe.z : offset;
+                vec3 exposed = colorMultiplier * (pow(2.0, original ? sourceWipe.y : exposure) * displaySource + bias);
+                vec4 result = vec4(applyTonemap(exposed, vec4(checker, 1.0 - val.a), mode, bias), 1.0);
+                if (mode == FALSE_COLOR) {
+                    vec3 falseColorOnly = falseColor(falseColorCoord(falseColorScalar(exposed)));
                     result.rgb = mix(checker, falseColorOnly, val.a);
                 }
 
@@ -360,14 +367,19 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 if (highlightEnabled && hasImage && imageInBounds && (!hasReference || referenceInBounds)) {
                     if (useHighlightMaskTexture) {
                         vec4 maskValue = texture2D(highlightMaskImage, nearestUv(imageUv, imageResolution));
+                        if (glareSelection >= -1 && maskValue.a >= 2.0) {
+                            int sourceId = int(maskValue.a) - 2;
+                            maskValue.a = glareSelection == -1 ? 0.78 : (glareSelection == sourceId ? 1.0 : 0.12);
+                            if (original) maskValue.a *= 0.52;
+                        }
                         if (maskValue.a > 0.0) {
                             vec3 overlayColor = clamp(maskValue.rgb, 0.0, 1.0);
                             result.rgb = mix(result.rgb, overlayColor, clamp(maskValue.a, 0.0, 1.0));
                         }
                     } else {
-                    vec4 highlightVal = sample(imageHighlight, channelMask, nearestUv(imageUv, imageResolution));
+                    vec4 highlightVal = sample(imageHighlight, channelMask, nearestUv(imageUv, imageResolution), channelConfig);
                     if (hasReference) {
-                        vec4 referenceVal = sample(referenceHighlight, channelMask, nearestUv(referenceUv, referenceResolution));
+                        vec4 referenceVal = sample(referenceHighlight, channelMask, nearestUv(referenceUv, referenceResolution), channelConfig);
                         highlightVal = vec4(applyMetric(highlightVal.rgb - referenceVal.rgb, referenceVal.rgb), (highlightVal.a + referenceVal.a) * 0.5);
                     }
                     highlightVal += bgColor * (1.0 - highlightVal.a);
@@ -397,6 +409,7 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 float2 ditherUv;
                 float2 imageUv;
                 float2 referenceUv;
+                float canvasX;
             };
 
             vertex VertexOut vertex_main(
@@ -412,6 +425,7 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
             ) {
                 VertexOut vert;
                 vert.position = float4(position[id], 1.0f, 1.0f);
+                vert.canvasX = vert.position.x * 0.5f + 0.5f;
 
                 // The offset of 0.25 is necessary to avoid sampling exact pixel borders. The offset is 0.25 rather than 0.5, because the
                 // domain of the screen shader is [-1, 1] rather than [0, 1].
@@ -596,6 +610,7 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 float2 ditherUv;
                 float2 imageUv;
                 float2 referenceUv;
+                float canvasX;
             };
 
             float4 dither(float4 color, texture2d<float, access::sample> ditherMatrix, sampler ditherMatrixSampler, float2 ditherUv) {
@@ -607,6 +622,11 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 VertexOut vert [[stage_in]],
                 texture2d<float, access::sample> image,
                 sampler image_sampler,
+                texture2d<float, access::sample> sourceImage,
+                sampler sourceImage_sampler,
+                const constant float4& sourceWipe,
+                const constant int& sourceConfig,
+                const constant int& glareSelection,
                 texture2d<float, access::sample> imageHighlight,
                 sampler imageHighlight_sampler,
                 texture2d<float, access::sample> highlightMaskImage,
@@ -653,9 +673,11 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
 
                 float cropAlpha = vert.imageUv.x < cropMin.x || vert.imageUv.x > cropMax.x || vert.imageUv.y < cropMin.y || vert.imageUv.y > cropMax.y ? 0.3f : 1.0f;
 
+                const bool original = vert.canvasX < sourceWipe.x;
                 float4 val = float4(0.0f);
                 if (hasImage) {
-                    val = sample(image, image_sampler, channelMask, vert.imageUv, channelConfig);
+                    val = original ? sample(sourceImage, sourceImage_sampler, channelMask, vert.imageUv, sourceConfig)
+                                   : sample(image, image_sampler, channelMask, vert.imageUv, channelConfig);
                     val.a *= cropAlpha;
                 }
 
@@ -668,15 +690,18 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 }
 
                 val += bgColor * (1.0f - val.a);
-                const float3 displaySource = displayUseInspection
+                const float3 displaySource = displayUseInspection && !original
                     ? max(applyHighlightInspection(val.rgb, highlightMatrix, highlightScale, highlightTransfer, highlightValueMode), float3(0.0f))
                     : val.rgb;
+                const int mode = original ? int(sourceWipe.w) : tonemap;
+                const float bias = original ? sourceWipe.z : offset;
+                const float3 exposed = colorMultiplier * applyExposureAndOffset(displaySource, original ? sourceWipe.y : exposure, bias);
                 float4 color = float4(
                     applyTonemap(
-                        colorMultiplier * applyExposureAndOffset(displaySource, exposure, offset),
+                        exposed,
                         float4(checker, 1.0f - val.a),
-                        tonemap,
-                        offset,
+                        mode,
+                        bias,
                         gamma,
                         colormap,
                         colormap_sampler,
@@ -685,9 +710,9 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                     ),
                     1.0f
                 );
-                if (tonemap == FALSE_COLOR) {
+                if (mode == FALSE_COLOR) {
                     const float3 falseColorOnly = falseColor(
-                        falseColorCoord(falseColorScalar(colorMultiplier * applyExposureAndOffset(displaySource, exposure, offset)), falseColorScaleMode, falseColorRange),
+                        falseColorCoord(falseColorScalar(exposed), falseColorScaleMode, falseColorRange),
                         colormap,
                         colormap_sampler
                     );
@@ -699,6 +724,11 @@ UberShader::UberShader(RenderPass* renderPass, float ditherScale) {
                 if (highlightEnabled && hasImage && imageInBounds && (!hasReference || referenceInBounds)) {
                     if (useHighlightMaskTexture) {
                         float4 maskValue = highlightMaskImage.sample(highlightMaskImage_sampler, nearestUv(vert.imageUv, imageResolution));
+                        if (glareSelection >= -1 && maskValue.a >= 2.0f) {
+                            const int sourceId = int(maskValue.a) - 2;
+                            maskValue.a = glareSelection == -1 ? 0.78f : (glareSelection == sourceId ? 1.0f : 0.12f);
+                            if (original) maskValue.a *= 0.52f;
+                        }
                         if (maskValue.a > 0.0f) {
                             const float3 overlayColor = clamp(maskValue.rgb, 0.0f, 1.0f);
                             color.rgb = mix(color.rgb, overlayColor, clamp(maskValue.a, 0.0f, 1.0f));
@@ -830,7 +860,9 @@ void UberShader::draw(
     Texture* inspectionImageTexture,
     Texture* inspectionReferenceTexture,
     int inspectionTextureColorChannels,
-    Texture* highlightMaskTexture
+    Texture* highlightMaskTexture,
+    const SourceWipe& wipe,
+    int glareSelection
 ) {
     // We're passing the channels found in `mImage` such that, if some channels don't exist in `mReference`, they're filled with default
     // values (0 for colors, 1 for alpha).
@@ -846,20 +878,30 @@ void UberShader::draw(
         (reference ? reference->sourceTexture(channels, EInterpolationMode::Nearest, EInterpolationMode::Nearest) : nullptr);
 
     const bool usingInspectionTextures = inspectionTextureColorChannels > 0;
-    const bool hasAlpha =
-        !usingInspectionTextures && channels.size() > 1 && Channel::isAlpha(channels.back()); // Only count A as alpha if it isn't the only channel.
-    const int numColorChannels = usingInspectionTextures ? inspectionTextureColorChannels : (int)channels.size() - (hasAlpha ? 1 : 0);
+    const auto configFor = [](int count, bool alpha) {
+        switch (count) {
+            case 0: return EShaderChannelConfig::RGBA; // Checkerboard only.
+            case 1: return alpha ? EShaderChannelConfig::RA : EShaderChannelConfig::R;
+            case 2: return alpha ? EShaderChannelConfig::RGA : EShaderChannelConfig::RG;
+            case 3: return alpha ? EShaderChannelConfig::RGBA : EShaderChannelConfig::RGB;
+            default: throw runtime_error{"Invalid number of color channels."};
+        }
+    };
+    const bool hasAlpha = channels.size() > 1 && Channel::isAlpha(channels.back());
+    const auto sourceConfig = configFor(static_cast<int>(channels.size()) - (hasAlpha ? 1 : 0), hasAlpha);
+    const auto channelConfig = usingInspectionTextures ? configFor(inspectionTextureColorChannels, false) : sourceConfig;
 
-    EShaderChannelConfig channelConfig = EShaderChannelConfig::RGBA;
-    switch (numColorChannels) {
-        case 0: break; // Just rendering the checkerboard background. Value doesn't matter.
-        case 1: channelConfig = hasAlpha ? EShaderChannelConfig::RA : EShaderChannelConfig::R; break;
-        case 2: channelConfig = hasAlpha ? EShaderChannelConfig::RGA : EShaderChannelConfig::RG; break;
-        case 3: channelConfig = hasAlpha ? EShaderChannelConfig::RGBA : EShaderChannelConfig::RGB; break;
-        default: throw runtime_error{"Invalid number of color channels."};
+    // Use the same source and filters as the ordinary viewer. Moving the divider only changes a uniform.
+    Texture* source = nullptr;
+    if (wipe.fraction > 0 && image && !reference && !channels.empty()) {
+        source = inspectionImageTexture ? image->sourceTexture(channels, minFilter, magFilter) : textureImage;
     }
 
     auto* fallbackColorMap = mColorMaps[0].get();
+    mShader->set_texture("sourceImage", source ? source : fallbackColorMap);
+    mShader->set_uniform("sourceWipe", Vector4f{source ? wipe.fraction : -1.0f, wipe.exposure, wipe.offset, static_cast<float>(wipe.tonemap)});
+    mShader->set_uniform("sourceConfig", static_cast<int>(sourceConfig));
+    mShader->set_uniform("glareSelection", glareSelection);
     bindCheckerboardData(pixelSize, checkerSize, backgroundColor);
     bindImageData(
         textureImage ? textureImage : fallbackColorMap,

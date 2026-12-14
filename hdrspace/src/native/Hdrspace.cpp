@@ -25,6 +25,7 @@
 #include <tev/ImageViewer.h>
 #include <tev/ProfileGraph.h>
 #include <tev/ThreadPool.h>
+#include <tev/imageio/Colors.h>
 #include <tev/imageio/PngImageSaver.h>
 
 #include "../../vendor/tev/dependencies/nanogui/ext/nanovg/src/stb_image.h"
@@ -6399,6 +6400,152 @@ private:
         return future.get();
     }
 
+    static std::string guiTestPrimaries(const tev::chroma_t& primaries) {
+        std::string header = "PRIMARIES=";
+        for (const auto& xy : primaries) header += std::format(" {:.4f} {:.4f}", xy.x(), xy.y());
+        return header;
+    }
+
+    void checkGuiTestExports(const GuiTestOptions& options) {
+        std::ofstream exportResults(options.outputDir / "export-check.txt");
+        const fs::path dir = options.outputDir / "export-check";
+        requireGuiTest(fs::create_directory(dir), "Use a fresh output folder for the export test");
+        auto load = [&](const fs::path& path) {
+            auto files = tev::tryLoadImage(path, "", imagesLoader_->imageLoaderSettings(), true).get();
+            requireGuiTest(files.size() == 1 && !files.front()->channelGroups().empty(),
+                "Could not load synthetic " + path.string());
+            return files.front();
+        };
+        auto save = [&](const std::shared_ptr<tev::Image>& im, const fs::path& path) {
+            im->save(path, nullptr, tev::Box2i{im->size()}, im->channelGroups().front().name, tev::EMetric::Error,
+                tev::EChannelMask::Red | tev::EChannelMask::Green | tev::EChannelMask::Blue | tev::EChannelMask::Alpha,
+                nanogui::Color(0,0,0,0), tev::ETonemap::None, 2.2f, 0.f, 0.f, std::numeric_limits<int>::max()).get();
+        };
+        auto report = [&](const std::string& file) {
+            const auto im = load(dir / file);
+            const auto* r = im->channel("R");
+            const auto* g = im->channel("G");
+            const auto* b = im->channel("B");
+            requireGuiTest(r && g && b, "No RGB in " + file);
+            constexpr auto weights = colour::luminanceWeights(colour::kSrgb);
+            const double y = weights[0] * r->evalOrZero({3,3}) + weights[1] * g->evalOrZero({3,3}) + weights[2] * b->evalOrZero({3,3});
+            writeGuiTestValue(exportResults, file + ".green", g->evalOrZero({3,3}));
+            writeGuiTestValue(exportResults, file + ".linearY", y);
+            if (fs::path(file).extension() == ".hdr") {
+                const auto h = readRadianceHDR((dir / file).string(), false, false);
+                writeGuiTestValue(exportResults, file + ".exposure", hdrExposureProduct(h));
+                writeGuiTestValue(exportResults, file + ".view", h.header.contains("VIEW"));
+                writeGuiTestValue(exportResults, file + ".Y", y * colour::kWhiteEfficacy / hdrExposureProduct(h));
+            }
+            exportResults.flush();
+        };
+        HdrImage test;
+        test.width = test.height = 8;
+        test.rgb.assign(8*8*3, 1.0f);
+        const std::string srgb = guiTestPrimaries(tev::rec709Chroma());
+        writeRadianceHDR((dir / "in.hdr").string(), test, {srgb}, false, true);
+        report("in.hdr");
+        save(load(dir / "in.hdr"), dir / "out.exr");
+        report("out.exr");
+        save(load(dir / "out.exr"), dir / "back.hdr");
+        report("back.hdr");
+        writeNativeOpenExr((dir / "untagged.exr").string(), 8, 8, 3, test.rgb.data(), {}, false);
+        save(load(dir / "untagged.exr"), dir / "untagged.hdr");
+        report("untagged.hdr");
+        std::fill(test.rgb.begin(), test.rgb.end(), 179.f);
+        for (const auto& label : {std::string("native"), std::string("other")}) {
+            const std::string units = label == "native" ? "cd/m2 (Radiance values x 179)" : "relative";
+            writeNativeOpenExr((dir / (label + ".exr")).string(), 8, 8, 3, test.rgb.data(),
+                               {{"HDRSPACE_EXR_UNITS", units}}, false);
+            save(load(dir / (label + ".exr")), dir / (label + ".hdr"));
+            report(label + ".hdr");
+        }
+        std::fill(test.rgb.begin(), test.rgb.end(), 1.f);
+        const fs::path same = dir / "same.hdr";
+        writeRadianceHDR(same.string(), test, {srgb,"EXPOSURE=2","VIEW= -vta -vh 180 -vv 180"}, false, true);
+        const auto original = load(same);
+        save(original, dir / "copy.hdr");
+        report("copy.hdr");
+        try {
+            save(original, same);
+            exportResults << "same.blocked = 0\n";
+        } catch (const tev::ImageSaveError& error) {
+            exportResults << "same.blocked = 1\nsame.message = " << error.what() << "\n";
+        }
+        report("same.hdr");
+        save(original, dir / "half.exr");
+        report("half.exr");
+        save(load(dir / "half.exr"), dir / "half.hdr");
+        report("half.hdr");
+        writeRadianceHDR((dir / "absolute.hdr").string(), test,
+            {srgb, "HDRSPACE_COLOR= srgb cd/m2", "EXPOSURE=2"}, false, true);
+        save(load(dir / "absolute.hdr"), dir / "absolute.exr");
+        report("absolute.exr");
+        save(load(dir / "absolute.exr"), dir / "absolute-back.hdr");
+        report("absolute-back.hdr");
+    }
+
+    void checkGuiTestScale(const GuiTestOptions& options) {
+        const auto dir = options.outputDir;
+        bool scaleOk = true;
+        runOnUiThreadSync([this, dir, &scaleOk]() {
+            std::ofstream out(dir / "scale-check.txt");
+            try {
+                const auto folder = dir / "scale-check";
+                requireGuiTest(fs::create_directory(folder), "Use a fresh scale-check folder");
+                viewer_->setImageInsertedCallback({});
+                viewer_->setImageSelectedCallback({});
+                viewer_->selectReference(nullptr);
+                viewer_->setInspectionPresetIndex(0);
+                HdrImage img;
+                img.width = img.height = 8;
+                img.rgb.assign(8 * 8 * 3, 1.0f);
+                const std::string srgb = guiTestPrimaries(tev::rec709Chroma());
+                const std::string bt = guiTestPrimaries(tev::bt2020Chroma());
+                auto check = [&](std::string name, std::vector<std::string> lines, double expected) {
+                    const auto path = folder / (name + ".hdr");
+                    writeRadianceHDR(path.string(), img, lines, false, true);
+                    auto files = tev::tryLoadImage(path, "", imagesLoader_->imageLoaderSettings(), true).get();
+                    requireGuiTest(files.size() == 1, "Load failed for " + name);
+                    const auto im = files.front();
+                    viewer_->addImage(im, true);
+                    requireGuiTest(viewer_->currentImage() == im, "Selection failed for " + name);
+                    std::vector<float> pixels;
+                    for (const char* key : {"R", "G", "B"}) {
+                        const auto* c = im->channel(key);
+                        requireGuiTest(c != nullptr, "Channel missing in " + name);
+                        pixels.push_back(c->evalOrZero({3, 3}));
+                    }
+                    for (int preset : {4, 5}) {
+                        viewer_->setInspectionPresetIndex(preset);
+                        auto v = pixels;
+                        viewer_->imageCanvas()->applyInspectionParameters(v, false);
+                        requireGuiTest(viewer_->inspectionPresetIndex() == preset && v.size() == (preset == 4 ? 3u : 1u),
+                                       "Unexpected preset or channel count for " + name);
+                        const double y = v[preset == 4 ? 1 : 0];
+                        scaleOk &= std::abs(y - expected) < 0.001;
+                        out << name << (preset == 4 ? ".xyz_y" : ".luma") << " = " << y
+                            << " scale=" << viewer_->inspectionScale() << " expected=" << expected
+                            << (std::abs(y - expected) < 0.001 ? " PASS" : " FAIL") << std::endl;
+                    }
+                };
+                check("srgb", {srgb}, 179);
+                check("exposure", {srgb, "EXPOSURE=2"}, 89.5);
+                check("product", {srgb, "EXPOSURE=2", "EXPOSURE=4", "\tEXPOSURE=7"}, 22.375);
+                check("bt2020", {bt}, 179);
+                check("bt2020-exposure", {bt, "EXPOSURE=2"}, 89.5);
+                check("comment", {srgb, "# EXPOSURE=2"}, 179);
+                check("comment-active", {srgb, "# EXPOSURE=2", "EXPOSURE=4"}, 44.75);
+                check("cdm2", {srgb, "HDRSPACE_COLOR= srgb cd/m2"}, 1);
+                out << "done\n";
+            } catch (const std::exception& e) {
+                scaleOk = false;
+                out << "ERROR " << e.what() << std::endl;
+            }
+        });
+        requireGuiTest(scaleOk, "Inspect scale-check.txt for unit mismatches");
+    }
+
     void runGuiTestWorker(GuiTestOptions options) {
         int saved = 0;
         std::string failure;
@@ -6407,6 +6554,7 @@ private:
             fs::create_directories(options.outputDir);
             list.open(options.outputDir / "gui-test.txt");
             std::ofstream results(options.outputDir / "gui-test-results.txt");
+            if (std::getenv("HDRSPACE_GUI_TEST_EXPORT")) checkGuiTestExports(options);
 #ifdef HDRSPACE_VERSION
             list << "hdrspace " << HDRSPACE_VERSION << " gui-test, window " << options.windowSize.x() << " x " << options.windowSize.y() << "\n";
 #endif
@@ -6461,6 +6609,31 @@ private:
                         std::lock_guard<std::mutex> lock{perceptualTask_.mutex};
                         return !perceptualTask_.active && perceptualStats_.has_value();
                     }, [this, &results]() { recordPerceptualMap(results); }});
+                    if (std::getenv("HDRSPACE_GUI_TEST_COMPARE")) {
+                        steps.push_back({"split-compare", [this] {
+                            perceptualSplitButton_->callback()();
+                            auto* canvas = viewer_->imageCanvas();
+                            requireGuiTest(canvas->sourceWipe() == 0.5f && viewer_->perceptualMapShown(), "Split missing");
+                            const auto pos = canvas->position();
+                            const auto mid = pos + canvas->size() / 2;
+                            auto drag = [&](int start, int end) {
+                                const Vector2i a{start, mid.y()}, b{end, mid.y()};
+                                viewer_->mouse_button_event(a, GLFW_MOUSE_BUTTON_LEFT, true, 0);
+                                viewer_->mouse_motion_event_f(Vector2f{b}, Vector2f{b - a}, 1, 0);
+                                viewer_->mouse_button_event(b, GLFW_MOUSE_BUTTON_LEFT, false, 0);
+                            };
+                            drag(mid.x(), pos.x() - 30);
+                            requireGuiTest(canvas->sourceWipe() == 0.03f, "Left drag bound");
+                            drag(pos.x() + int(canvas->width() * .03f), pos.x() + canvas->width() + 30);
+                            requireGuiTest(canvas->sourceWipe() == 0.97f, "Right drag bound");
+                            drag(pos.x() + int(canvas->width() * .97f), mid.x());
+                            requireGuiTest(std::abs(canvas->sourceWipe() - .5f) < .01f, "Drag back to center");
+                        }});
+                        steps.push_back({"split-original", [this] {
+                            perceptualShowOriginalButton_->callback()();
+                            requireGuiTest(!viewer_->perceptualMapShown() && viewer_->imageCanvas()->sourceWipe() < 0, "Original missing");
+                        }});
+                    }
                 } else if (names[i] == "Create View") {
                     steps.push_back({"create-view-top", [this]() {
                         createViewCanvasTab_ = 1;
@@ -6548,6 +6721,7 @@ private:
                     runOnUiThreadSync([&]() { scrollInspectors(0.0f); });
                 }
             }
+            if (std::getenv("HDRSPACE_GUI_TEST_SCALE")) checkGuiTestScale(options);
         } catch (const std::exception& e) {
             failure = e.what();
             sGuiTestExitCode = 1;
@@ -6717,6 +6891,29 @@ private:
             std::lock_guard<std::mutex> lock{glareTask_.mutex};
             return !glareTask_.active;
         }, [this, &out, dir]() { recordGlare(out, dir); }});
+        if (std::getenv("HDRSPACE_GUI_TEST_COMPARE")) {
+            const auto checkSource = [this, dir](bool byLux) {
+                if (!glareResult_ || glareResult_->sources.empty()) return;
+                const auto old = glareSourceOverlay_;
+                (byLux ? glareMostLuxButton_ : glareBrightestButton_)->callback()();
+                requireGuiTest(glareSelectedSource_ >= 0 && viewer_->imageCanvas()->sourceWipe() == 1, "Source preview missing");
+                requireGuiTest(old && old == glareSourceOverlay_, "Source texture data rebuilt during selection");
+                const auto& selected = glareResult_->sources.at(glareSelectedSource_);
+                for (const auto& src : glareResult_->sources) {
+                    requireGuiTest(byLux ? selected.eGlare >= src.eGlare : selected.avgLum >= src.avgLum, "Wrong glare source");
+                }
+                std::ofstream log(dir / "selection-check.txt", std::ios::app);
+                log << (byLux ? "Most lux" : "Brightest") << std::format(" #{} {:.4f} cd/m² {:.5f} lx, buffer reused\n",
+                        selected.index, selected.avgLum, selected.eGlare);
+            };
+            steps.push_back({"glare-brightest", [checkSource] { checkSource(false); }});
+            steps.push_back({"glare-most-lux", [checkSource] { checkSource(true); }});
+            steps.push_back({"glare-return", [this] {
+                if (glareAllSourcesButton_) glareAllSourcesButton_->callback()();
+                glareLuminanceButton_->callback()();
+                requireGuiTest(viewer_->imageCanvas()->sourceWipe() < 0 && glareSelectedSource_ == -1, "Glare reset failed");
+            }});
+        }
         steps.push_back({"statistics-run", [this, i = rail("Statistics")]() {
             activateRailItem(i);
             runImageStatistics();
@@ -7108,19 +7305,19 @@ private:
 
     std::string glareIlluminanceMetricTitle() const {
         switch (glareIlluminanceMetricIndex_) {
-            case 0: return "E_v";
-            case 1: return "E_dir";
-            case 2: return "L_veil";
-            default: return "Lveil_cie";
+            case 0: return "E_v · lx";
+            case 1: return "E_dir · lx";
+            case 2: return "L_veil · cd/m²";
+            default: return "Lveil_cie · cd/m²";
         }
     }
 
     std::string glareBackgroundMetricTitle() const {
         switch (glareBackgroundMetricIndex_) {
-            case 0: return "L_bg";
-            case 1: return "L_src";
-            case 2: return "Ω_src";
-            default: return "L_avg";
+            case 0: return "L_bg · cd/m²";
+            case 1: return "L_src · cd/m²";
+            case 2: return "Ω_src · sr";
+            default: return "L_avg · cd/m²";
         }
     }
 
@@ -7238,17 +7435,62 @@ private:
         }
     }
 
+    void updateToneMappingProviderStrip(bool compact, const auto& setCard) {
+        const auto& spec =
+            native::pfsToneMappingProviderSpec(selectedToneMappingProvider());
+        const fs::path inputPath = currentToneMappingPfsInputPath();
+        setCard(
+            contextStripCardATitleLabel_,
+            contextStripCardAValueLabel_,
+            "Provider",
+            compact ? spec.shortName : spec.label, spec.label
+        );
+        setCard(
+            contextStripCardBTitleLabel_,
+            contextStripCardBValueLabel_,
+            "Engine",
+            compact && spec.executable.starts_with("pfstmo_") ? "pfstmo" : spec.executable, spec.executable
+        );
+        setCard(
+            contextStripCardCTitleLabel_,
+            contextStripCardCValueLabel_,
+            "Input",
+            inputPath.empty() ? "--" : compactFilenameLabel(inputPath, compact ? 10 : 18), inputPath.filename().string()
+        );
+        setCard(
+            contextStripCardDTitleLabel_,
+            contextStripCardDValueLabel_,
+            "Preview",
+            toneMappingPfsRunActive()
+                ? "Rendering"
+                : toneMappingPfsOutputPath_.empty()
+                    ? "Not rendered"
+                    : compactFilenameLabel(toneMappingPfsOutputPath_, compact ? 10 : 18),
+            toneMappingPfsOutputPath_.filename().string()
+        );
+        const auto presetKind = currentToneMappingPresetKind();
+        setCard(
+            contextStripCardETitleLabel_,
+            contextStripCardEValueLabel_,
+            "Preset",
+            presetKind == ToneMappingPresetKind::Example ? (compact ? "Example" : "Man-page example")
+                : presetKind == ToneMappingPresetKind::Default ? "Default" : "Custom"
+        );
+    }
+
     void updateContextStripUi() {
         if (!contextStripWindow_) {
             return;
         }
 
-        auto setCard = [](Label* title, Label* value, std::string_view label, std::string caption) {
+        const bool compact = contextStripWindow_->width() < 760;
+        auto setCard = [](Label* title, Label* value, std::string_view label, std::string caption, std::string detail = {}) {
             if (title) {
                 title->set_caption(std::string(label));
             }
             if (value) {
                 value->set_caption(caption.empty() ? "--" : caption);
+                value->set_tooltip(detail);
             }
         };
         auto compactFileLabel = [](const TextBox* box) -> std::string {
@@ -7273,45 +7515,7 @@ private:
         }
         case RightPlane::ToneMapping: {
             if (!usesNativeInteractiveToneMapping()) {
-                const auto& spec =
-                    native::pfsToneMappingProviderSpec(selectedToneMappingProvider());
-                const fs::path inputPath = currentToneMappingPfsInputPath();
-                setCard(
-                    contextStripCardATitleLabel_,
-                    contextStripCardAValueLabel_,
-                    "Provider",
-                    spec.label
-                );
-                setCard(
-                    contextStripCardBTitleLabel_,
-                    contextStripCardBValueLabel_,
-                    "Engine",
-                    spec.executable
-                );
-                setCard(
-                    contextStripCardCTitleLabel_,
-                    contextStripCardCValueLabel_,
-                    "Input",
-                    inputPath.empty() ? "--" : inputPath.filename().string()
-                );
-                setCard(
-                    contextStripCardDTitleLabel_,
-                    contextStripCardDValueLabel_,
-                    "Preview",
-                    toneMappingPfsRunActive()
-                        ? "Rendering"
-                        : toneMappingPfsOutputPath_.empty()
-                            ? "Not rendered"
-                            : toneMappingPfsOutputPath_.filename().string()
-                );
-                const auto presetKind = currentToneMappingPresetKind();
-                setCard(
-                    contextStripCardETitleLabel_,
-                    contextStripCardEValueLabel_,
-                    "Preset",
-                    presetKind == ToneMappingPresetKind::Example ? "Man-page example"
-                        : presetKind == ToneMappingPresetKind::Default ? "Default" : "Custom"
-                );
+                updateToneMappingProviderStrip(compact, setCard);
                 break;
             }
             setCard(
@@ -7386,23 +7590,35 @@ private:
                 glareHeadlineIlluminanceValueLabel_ ? std::string(glareHeadlineIlluminanceValueLabel_->caption()) : "--");
             setCard(contextStripCardCTitleLabel_, contextStripCardCValueLabel_, glareBackgroundMetricTitle(),
                 glareHeadlineBackgroundValueLabel_ ? std::string(glareHeadlineBackgroundValueLabel_->caption()) : "--");
-            setCard(contextStripCardDTitleLabel_, contextStripCardDValueLabel_, "Threshold", glareThresholdLabel());
-            setCard(contextStripCardETitleLabel_, contextStripCardEValueLabel_, "Mode", "Glare");
+            if (glareResult_ && glareSelectedSource_ >= 0 && glareSelectedSource_ < static_cast<int>(glareResult_->sources.size())) {
+                const auto& src = glareResult_->sources[glareSelectedSource_];
+                setCard(contextStripCardDTitleLabel_, contextStripCardDValueLabel_, std::format("#{} L · cd/m²", src.index), formatFloat(src.avgLum, 1));
+                setCard(contextStripCardETitleLabel_, contextStripCardEValueLabel_, std::format("#{} E_v · lx", src.index), formatFloat(src.eGlare, 2));
+            } else {
+                setCard(contextStripCardDTitleLabel_, contextStripCardDValueLabel_, "Threshold", glareThresholdLabel());
+                setCard(contextStripCardETitleLabel_, contextStripCardEValueLabel_, "Mode", "Glare");
+            }
             break;
         case RightPlane::Blur:
             {
                 double threshold = 0.0;
                 currentBlurThreshold(threshold, nullptr);
             setCard(contextStripCardATitleLabel_, contextStripCardAValueLabel_, "Projection",
-                blurImageInfo_.metricsAvailable ? blurImageInfo_.viewInfo.projectionLabel : "--");
+                compact && blurImageInfo_.viewInfo.projectionToken == "-vta" ? "Fisheye" :
+                blurImageInfo_.viewInfo.valid ? blurImageInfo_.viewInfo.projectionLabel : "--",
+                blurImageInfo_.viewInfo.projectionLabel);
             setCard(contextStripCardBTitleLabel_, contextStripCardBValueLabel_, "FoV",
                 blurImageInfo_.metricsAvailable ? std::format("{:.1f} x {:.1f}°", blurImageInfo_.viewInfo.vh, blurImageInfo_.viewInfo.vv) : "--");
             setCard(contextStripCardCTitleLabel_, contextStripCardCValueLabel_, "Source Ω",
-                blurLivePreview_.metrics.valid ? std::format("{:.5f} sr", blurLivePreview_.metrics.solidAngleSteradians) : std::string("--"));
+                blurLivePreview_.metrics.valid ? std::format("{:.5f} sr", blurLivePreview_.metrics.solidAngleSteradians)
+                    : blurNeedsPerspective() ? (compact ? "N/A" : "Perspective only") : "--",
+                blurNeedsPerspective() ? "Solid angle requires a perspective view." : "");
             setCard(contextStripCardDTitleLabel_, contextStripCardDValueLabel_, "Highlight",
                 blurHighlightCheck_ && blurHighlightCheck_->checked() ? std::string("On") : std::string("Off"));
             setCard(contextStripCardETitleLabel_, contextStripCardEValueLabel_, "Mode",
-                blurModeLabel(currentBlurMode()));
+                compact ? (currentBlurMode() == BlurRunMode::PhysicalSizeGaussian ? "Gaussian" :
+                    currentBlurMode() == BlurRunMode::HumanVisionDklColorExperimental ? "DKL color" : "Achromatic")
+                    : blurModeLabel(currentBlurMode()), blurModeLabel(currentBlurMode()));
             }
             break;
         case RightPlane::AiSegmentation:
@@ -7450,9 +7666,10 @@ private:
                 perceptualPpdBox_ && info.usesPpd ? trim(perceptualPpdBox_->value()) : std::string("--"));
             setCard(contextStripCardCTitleLabel_, contextStripCardCValueLabel_, "Colour",
                 viewer_ && viewer_->currentImage() ? viewer_->sourceColorCaption() : std::string("--"));
-            setCard(contextStripCardDTitleLabel_, contextStripCardDValueLabel_, "Median",
+            setCard(contextStripCardDTitleLabel_, contextStripCardDValueLabel_,
+                *info.unit ? std::string("Median · ") + info.unit : std::string("Median"),
                 perceptualStats_ ? formatPerceptualValue(perceptualStats_->median) : std::string("--"));
-            setCard(contextStripCardETitleLabel_, contextStripCardEValueLabel_, "Showing", shown ? "Map" : "Original");
+            setCard(contextStripCardETitleLabel_, contextStripCardEValueLabel_, "Showing", shown ? (perceptualSplit_ ? "Split" : "Map") : "Original");
             break;
         }
         case RightPlane::ImageStatistics:
@@ -8706,6 +8923,53 @@ private:
         applyInspectorTypography(content);
     }
 
+    void buildGlareSourceControls(Widget* metricsCard) {
+        constexpr int kGlareRowSpacing = 6;
+        constexpr int kGlareFullRowWidth = kInspectorContentWidth;
+        constexpr int kGlareHalfRowWidth = (kGlareFullRowWidth - kGlareRowSpacing) / 2;
+        auto sourceControls = [&] {
+            auto* row = new Widget(metricsCard);
+            row->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, kGlareRowSpacing});
+            row->set_fixed_width(kGlareFullRowWidth);
+            row->set_visible(false);
+            return row;
+        };
+        glarePreviewRow_ = sourceControls();
+        glareLuminanceButton_ = new InspectorSegmentButton(glarePreviewRow_, "Luminance");
+        glareSceneButton_ = new InspectorSegmentButton(glarePreviewRow_, "Scene + sources");
+        glareLuminanceButton_->set_callback([this] { setGlareScene(false); });
+        glareSceneButton_->set_callback([this] { setGlareScene(true); });
+        glareSceneButton_->set_tooltip("Show the source photo behind the detected regions. Analysis values stay unchanged.");
+        glareJumpRow_ = sourceControls();
+        glareBrightestButton_ = new InspectorSegmentButton(glareJumpRow_, "Brightest");
+        glareMostLuxButton_ = new InspectorSegmentButton(glareJumpRow_, "Most lux");
+        glareBrightestButton_->set_tooltip("Select the source with the highest average luminance (cd/m²).");
+        glareMostLuxButton_->set_tooltip("Select the largest contribution to vertical illuminance (lx).");
+        glareBrightestButton_->set_callback([this] { jumpToGlareSource(false); });
+        glareMostLuxButton_->set_callback([this] { jumpToGlareSource(true); });
+        for (auto* button : {glareLuminanceButton_, glareSceneButton_, glareBrightestButton_, glareMostLuxButton_}) {
+            button->set_fixed_width(kGlareHalfRowWidth);
+        }
+
+        auto* sourcesHeader = new Widget(metricsCard);
+        sourcesHeader->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 0});
+        sourcesHeader->set_fixed_width(kGlareFullRowWidth);
+        glareSourcesToggleButton_ = new InspectorDisclosureButton(sourcesHeader, "Glare sources");
+        glareSourcesToggleButton_->set_fixed_width(kGlareFullRowWidth);
+        glareSourcesToggleButton_->set_pushed(true);
+        glareSourcesToggleButton_->set_change_callback([this](bool expanded) {
+            glareSourcesCollapsed_ = !expanded;
+            updateGlareSourcesVisibility();
+        });
+        auto* sourcesHint = new Label(metricsCard, "Hide", "sans", 12);
+        sourcesHint->set_visible(false);
+        sourcesHint->set_color(Color(214, 217, 220, 160));
+        glareSourcesHintLabel_ = sourcesHint;
+        glareSourcesPanel_ = new Widget(metricsCard);
+        glareSourcesPanel_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 3});
+        glareSourcesPanel_->set_fixed_width(kGlareFullRowWidth);
+    }
+
     void buildGlareUi() {
         glareWindow_ = new DesktopPanelWindow(viewer_, "Evaluate Glare");
         glareWindow_->set_position({282, 14});
@@ -9179,37 +9443,21 @@ private:
             });
         glareDgpCombo_->set_side(Popup::Side::Left);
 
-        makeMetricRow(metricsCard, {"E_v", "E_dir", "L_veil", "Lveil_cie"}, glareEvCombo_, glareEvValueButton_,
+        makeMetricRow(metricsCard, {"E_v · lx", "E_dir · lx", "L_veil · cd/m²", "Lveil_cie · cd/m²"}, glareEvCombo_, glareEvValueButton_,
             [this](int index) {
                 glareIlluminanceMetricIndex_ = index;
                 refreshGlareUi();
             });
         glareEvCombo_->set_side(Popup::Side::Left);
 
-        makeMetricRow(metricsCard, {"L_bg", "L_src", "Ω_src", "L_avg"}, glareBackgroundCombo_, glareBackgroundValueButton_,
+        makeMetricRow(metricsCard, {"L_bg · cd/m²", "L_src · cd/m²", "Ω_src · sr", "L_avg · cd/m²"}, glareBackgroundCombo_, glareBackgroundValueButton_,
             [this](int index) {
                 glareBackgroundMetricIndex_ = index;
                 refreshGlareUi();
             });
         glareBackgroundCombo_->set_side(Popup::Side::Left);
 
-        auto* sourcesHeader = new Widget(metricsCard);
-        sourcesHeader->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 0});
-        sourcesHeader->set_fixed_width(kGlareFullRowWidth);
-        glareSourcesToggleButton_ = new InspectorDisclosureButton(sourcesHeader, "Glare sources");
-        glareSourcesToggleButton_->set_fixed_width(kGlareFullRowWidth);
-        glareSourcesToggleButton_->set_pushed(true);
-        glareSourcesToggleButton_->set_change_callback([this](bool expanded) {
-            glareSourcesCollapsed_ = !expanded;
-            updateGlareSourcesVisibility();
-        });
-        auto* sourcesHint = new Label(metricsCard, "Hide", "sans", 12);
-        sourcesHint->set_visible(false);
-        sourcesHint->set_color(Color(214, 217, 220, 160));
-        glareSourcesHintLabel_ = sourcesHint;
-        glareSourcesPanel_ = new Widget(metricsCard);
-        glareSourcesPanel_->set_layout(new BoxLayout{Orientation::Vertical, Alignment::Fill, 0, 3});
-        glareSourcesPanel_->set_fixed_width(kGlareFullRowWidth);
+        buildGlareSourceControls(metricsCard);
 
         makeSectionHeading(content, "Report", "");
         auto* reportCard = new Widget(content);
@@ -13493,6 +13741,11 @@ private:
         hdrspaceLastPlane_[static_cast<size_t>(hdrspaceWorkspace_)] = plane;
         if (viewer_ && plane != RightPlane::ImageViewer) viewer_->closeSidebarPopups();
         if (activeRightPlane_ == RightPlane::PerceptualMaps && plane != RightPlane::PerceptualMaps) leavePerceptualMaps();
+        if (activeRightPlane_ == RightPlane::EvaluateGlare && plane != RightPlane::EvaluateGlare) {
+            if (viewer_) viewer_->imageCanvas()->setSourceWipe(-1.0f, 0, 0, tev::ETonemap::SRGB);
+            glareScene_ = false;
+            glareSourceOverlay_.reset();
+        }
         activeRightPlane_ = plane;
         focusMode_ = false;
         rightInspectorCollapsed_ = false;
@@ -14285,6 +14538,22 @@ private:
         return kInfo[std::clamp(kind, 0, 6)];
     }
 
+    void buildPerceptualShowButtons(Widget* showRow) {
+        constexpr int kFieldWidth = kInspectorContentWidth - kInspectorRowLabelWidth - 8;
+        perceptualShowMapButton_ = new InspectorSegmentButton(showRow, "Map");
+        perceptualShowMapButton_->set_fixed_width(44);
+        perceptualShowMapButton_->set_callback([this] { setPerceptualShowOriginal(false); });
+        perceptualSplitButton_ = new InspectorSegmentButton(showRow, "Split");
+        perceptualSplitButton_->set_fixed_width(50);
+        perceptualSplitButton_->set_tooltip("Drag the divider. Original on the left, map on the right. Readouts and exports follow the map.");
+        perceptualSplitButton_->set_callback([this] { setPerceptualShowOriginal(false, true); });
+        perceptualShowOriginalButton_ = new InspectorSegmentButton(showRow, "Original");
+        perceptualShowOriginalButton_->set_fixed_width(kFieldWidth - 106);
+        perceptualShowOriginalButton_->set_callback([this] { setPerceptualShowOriginal(true); });
+        showRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
+        static_cast<Label*>(showRow->children().front())->set_fixed_width(kInspectorTightRowLabelWidth);
+    }
+
     void buildPerceptualMapsUi() {
         perceptualWindow_ = new DesktopPanelWindow(viewer_, "Perceptual maps");
         perceptualWindow_->set_position({282, 14});
@@ -14468,14 +14737,7 @@ private:
         heading("Display");
         {
             auto* showRow = row(content, "Show");
-            perceptualShowMapButton_ = new InspectorSegmentButton(showRow, "Map");
-            perceptualShowMapButton_->set_fixed_width((kFieldWidth - 6) / 2);
-            perceptualShowMapButton_->set_callback([this] { setPerceptualShowOriginal(false); });
-            perceptualShowOriginalButton_ = new InspectorSegmentButton(showRow, "Original");
-            perceptualShowOriginalButton_->set_fixed_width((kFieldWidth - 6) / 2);
-            perceptualShowOriginalButton_->set_callback([this] { setPerceptualShowOriginal(true); });
-            showRow->set_layout(new BoxLayout{Orientation::Horizontal, Alignment::Middle, 0, 6});
-            static_cast<Label*>(showRow->children().front())->set_fixed_width(kInspectorTightRowLabelWidth);
+            buildPerceptualShowButtons(showRow);
         }
         {
             auto* colourRow = row(content, "Colour");
@@ -14590,10 +14852,8 @@ private:
         const int id = image ? image->id() : -1;
         if (id != perceptualLastImageId_) {
             perceptualLastImageId_ = id;
-            if (viewer_->perceptualMapShown()) {
-                viewer_->showSourceValues();
-                restorePerceptualTonemap();
-            }
+            if (viewer_->perceptualMapShown()) viewer_->showSourceValues();
+            restorePerceptualTonemap();
             perceptualErrorText_.clear();
             perceptualPpdEdited_ = false;
             perceptualStats_.reset();
@@ -14661,7 +14921,8 @@ private:
             ? "Colour space unknown. Assign it above first."
             : "This colour space can't be used (raw or custom primaries)";
         else if (perceptualKind_ == 6 && viewer_->sourceColorKind() == 4) status = "Eqv. luminance needs a colour picture.";
-        else if (perceptualStats_ && perceptualComputedKey_ == perceptualSettingsKey()) status = std::string("Ready: ") + info.name + " shown.";
+        else if (perceptualStats_ && perceptualComputedKey_ == perceptualSettingsKey()) status = std::string("Ready: ") + info.name +
+            (viewer_->perceptualMapShown() ? (perceptualSplit_ ? " split view." : " shown.") : " computed.");
         else status = "Ready to compute";
         if (!perceptualErrorText_.empty()) status = perceptualErrorText_;
         bool computing = false;
@@ -14676,7 +14937,9 @@ private:
         perceptualSaveButton_->set_enabled(perceptualStats_.has_value() && perceptualComputedKey_ == perceptualSettingsKey());
 
         const bool mapShown = viewer_ && viewer_->perceptualMapShown();
-        perceptualShowMapButton_->setSelected(mapShown);
+        perceptualShowMapButton_->setSelected(mapShown && !perceptualSplit_);
+        perceptualSplitButton_->setSelected(mapShown && perceptualSplit_);
+        perceptualSplitButton_->set_enabled(computable && !computing && !viewer_->currentReference());
         perceptualShowOriginalButton_->setSelected(!mapShown);
         perceptualFalseColorButton_->setSelected(perceptualFalseColor_);
         perceptualGreyButton_->setSelected(!perceptualFalseColor_);
@@ -14802,6 +15065,7 @@ private:
                     again = perceptualRecomputePending_;
                     perceptualRecomputePending_ = false;
                 }
+                if (activeRightPlane_ != RightPlane::PerceptualMaps || !viewer_ || !viewer_->currentImage()) return;
                 if (again && settingsKey != perceptualSettingsKey()) {
                     computePerceptualMap();
                     return;
@@ -14809,6 +15073,10 @@ private:
                 if (!error.empty()) {
                     perceptualErrorText_ = std::string("Could not compute the map: ") + error;
                     perceptualStats_.reset();
+                    refreshPerceptualMapsUi();
+                    return;
+                }
+                if (settingsKey != perceptualSettingsKey()) {
                     refreshPerceptualMapsUi();
                     return;
                 }
@@ -14868,13 +15136,14 @@ private:
         applyPerceptualDisplay();
     }
 
-    void setPerceptualShowOriginal(bool original) {
+    void setPerceptualShowOriginal(bool original, bool split = false) {
         if (!viewer_) return;
+        perceptualSplit_ = !original && split;
         if (original) {
             viewer_->showSourceValues();
             restorePerceptualTonemap();
         } else if (perceptualStats_ && perceptualComputedKey_ == perceptualSettingsKey()) {
-            viewer_->showPerceptualMap(perceptualKind_);
+            if (!viewer_->perceptualMapShown()) viewer_->showPerceptualMap(perceptualKind_);
             applyPerceptualDisplay();
             return;
         } else {
@@ -14907,12 +15176,21 @@ private:
                 restorePerceptualExposure();
                 viewer_->setTonemap(*perceptualSavedTonemap_ == tev::ETonemap::FalseColor ? tev::ETonemap::SRGB : *perceptualSavedTonemap_);
             }
+            auto* canvas = viewer_->imageCanvas();
+            const auto [ev, offset] = perceptualSavedExposure_.value_or(std::pair{viewer_->exposure(), viewer_->offset()});
+            const float last = canvas->sourceWipe();
+            const float split = last > 0.0f && last < 1.0f ? last : 0.5f;
+            const auto mode = *perceptualSavedTonemap_ == tev::ETonemap::FalseColor ? tev::ETonemap::SRGB : *perceptualSavedTonemap_;
+            canvas->setSourceWipe(perceptualSplit_ ? split : -1.0f, ev, offset, mode);
         }
         refreshPerceptualMapsUi();
+        updateContextStripUi();
         if (viewer_) viewer_->redraw();
     }
 
     void restorePerceptualTonemap() {
+        perceptualSplit_ = false;
+        if (viewer_) viewer_->imageCanvas()->setSourceWipe(-1.0f, 0, 0, tev::ETonemap::SRGB);
         if (viewer_ && perceptualSavedTonemap_) {
             viewer_->setTonemap(*perceptualSavedTonemap_);
         }
@@ -15213,10 +15491,11 @@ private:
         if (!info.valid) {
             return "File: --\n" + (info.note.empty() ? std::string("Open a saved HDR image first.") : info.note);
         }
-        const std::string projection = info.metricsAvailable ? info.viewInfo.projectionLabel : "--";
+        const std::string projection = info.viewInfo.valid ? info.viewInfo.projectionLabel : "--";
         const std::string fov = info.metricsAvailable ? std::format("{:.1f} x {:.1f}°", info.viewInfo.vh, info.viewInfo.vv) : "--";
         const std::string ppd = info.metricsAvailable ? std::format("{:.2f} x {:.2f}", info.ppdX, info.ppdY) : "--";
-        const std::string solidAngle = info.metricsAvailable ? std::format("{:.5f} sr", info.fullViewSolidAngleSteradians) : "--";
+        const std::string solidAngle = info.metricsAvailable ? std::format("{:.5f} sr", info.fullViewSolidAngleSteradians)
+            : info.viewInfo.valid && !createViewIsPerspectiveProjection(info.viewInfo) ? "Perspective only" : "--";
         std::string note = info.note;
         if (note.rfind("Blur ready. ", 0) == 0) {
             note.erase(0, 12);
@@ -15277,9 +15556,13 @@ private:
         );
     }
 
-    static std::string formatBlurMetricHeadlineValue(const BlurThresholdMetrics& metrics) {
+    bool blurNeedsPerspective() const {
+        return blurImageInfo_.valid && blurImageInfo_.viewInfo.valid && !createViewIsPerspectiveProjection(blurImageInfo_.viewInfo);
+    }
+
+    std::string formatBlurMetricHeadlineValue(const BlurThresholdMetrics& metrics) const {
         if (!metrics.valid) {
-            return "--";
+            return blurNeedsPerspective() ? "N/A" : "--";
         }
         return std::format("{:.5f} sr", metrics.solidAngleSteradians);
     }
@@ -18924,7 +19207,7 @@ private:
         }
     }
 
-    std::shared_ptr<tev::PixelBuffer> buildGlareOverlayPixels(const EvalGlareAnalysisResult& result, int selectedSource) const {
+    std::shared_ptr<tev::PixelBuffer> buildGlareOverlayPixels(const EvalGlareAnalysisResult& result, int selectedSource, bool encodeIds) const {
         if (selectedSource == kGlareBandSelection) {
             auto buffer = buildBandOverlayPixels(result, glareLastBandAngle_);
             applyTaskOverlay(result, buffer->data<float>());
@@ -18968,7 +19251,7 @@ private:
             out[idx + 0] = color.r();
             out[idx + 1] = color.g();
             out[idx + 2] = color.b();
-            out[idx + 3] = alpha;
+            out[idx + 3] = encodeIds ? static_cast<float>(sourceId + 2) : alpha;
         }
 
         applyTaskOverlay(result, out);
@@ -19033,6 +19316,7 @@ private:
         }
 
         if (!glareResult_.has_value()) {
+            viewer_->imageCanvas()->setSourceWipe(-1.0f, 0, 0, tev::ETonemap::SRGB);
             viewer_->clearAnalysisOverlay();
             viewer_->setUiVisible(wasUiVisible);
             viewer_->redraw();
@@ -19055,11 +19339,69 @@ private:
             return;
         }
 
-        viewer_->setInspectionPresetIndex(5);
+        if (viewer_->inspectionPresetIndex() != 5) viewer_->setInspectionPresetIndex(5);
         viewer_->setDisplayInspectionInPreview(true);
-        viewer_->setAnalysisOverlay(viewer_->currentImage(), buildGlareOverlayPixels(*glareResult_, glareSelectedSource_));
+        auto* canvas = viewer_->imageCanvas();
+        const auto sceneMode = viewer_->tonemap() == tev::ETonemap::FalseColor ? tev::ETonemap::SRGB : viewer_->tonemap();
+        canvas->setSourceWipe(glareScene_ ? 1.0f : -1.0f, viewer_->exposure(), viewer_->offset(), sceneMode);
+        const bool plainSources = glareSelectedSource_ >= -1 &&
+            !(glareLastOptions_ && glareLastOptions_->taskActive && glareLastOptions_->taskColor);
+        if (plainSources) {
+            if (!glareSourceOverlay_) glareSourceOverlay_ = buildGlareOverlayPixels(*glareResult_, -1, true);
+            viewer_->setAnalysisOverlay(viewer_->currentImage(), glareSourceOverlay_);
+            canvas->setGlareOverlaySelection(glareSelectedSource_);
+        } else {
+            glareSourceOverlay_.reset();
+            viewer_->setAnalysisOverlay(viewer_->currentImage(), buildGlareOverlayPixels(*glareResult_, glareSelectedSource_, false));
+        }
+        if (glareSelectedSource_ >= 0 && glareSelectedSource_ < static_cast<int>(glareResult_->sources.size())) {
+            const auto& src = glareResult_->sources[glareSelectedSource_];
+            canvas->setGlareMarker(src.index, static_cast<float>(src.avgPosX), static_cast<float>(src.avgPosY - 1.0));
+        } else {
+            canvas->setGlareMarker(-1, 0, 0);
+        }
         viewer_->setUiVisible(wasUiVisible);
         viewer_->redraw();
+    }
+
+    void refreshGlarePreviewControls() {
+        if (!glarePreviewRow_) return;
+        glarePreviewRow_->set_visible(glareResult_.has_value());
+        glareJumpRow_->set_visible(glareResult_ && !glareResult_->sources.empty());
+        glareSceneButton_->set_enabled(viewer_ && !viewer_->currentReference());
+        glareSceneButton_->setSelected(glareScene_);
+        glareLuminanceButton_->setSelected(!glareScene_);
+    }
+
+    void setGlareScene(bool scene) {
+        glareScene_ = scene && viewer_ && !viewer_->currentReference();
+        refreshGlarePreviewControls();
+        updateGlareOverlay();
+    }
+
+    void selectGlareSource(int index) {
+        glareSelectedSource_ = index;
+        updateGlareSourceSelectionUi();
+        updateGlareOverlay();
+        refreshGlareSelectionProfileUi();
+        relayoutDesktopPanelsPreserveViewerUi();
+    }
+
+    int topGlareSource(bool byLux) const {
+        if (!glareResult_ || glareResult_->sources.empty()) return -1;
+        const auto& sources = glareResult_->sources;
+        const auto best = std::max_element(sources.begin(), sources.end(), [byLux](const auto& a, const auto& b) {
+            return byLux ? a.eGlare < b.eGlare : a.avgLum < b.avgLum;
+        });
+        return static_cast<int>(best - sources.begin());
+    }
+
+    void jumpToGlareSource(bool byLux) {
+        const int index = topGlareSource(byLux);
+        if (index < 0) return;
+        glareScene_ = viewer_ && !viewer_->currentReference();
+        refreshGlarePreviewControls();
+        selectGlareSource(index);
     }
 
     void rebuildGlareSourceList() {
@@ -19084,13 +19426,7 @@ private:
 
         glareAllSourcesButton_ = new InspectorTableRow(glareSourcesPanel_, hdrspaceInk(200), {},
             "All sources (" + std::to_string(glareResult_->sources.size()) + ")");
-        glareAllSourcesButton_->set_callback([this] {
-            glareSelectedSource_ = -1;
-            updateGlareSourceSelectionUi();
-            updateGlareOverlay();
-            refreshGlareSelectionProfileUi();
-            relayoutDesktopPanelsPreserveViewerUi();
-        });
+        glareAllSourcesButton_->set_callback([this] { selectGlareSource(-1); });
 
         if (glareResult_->hasBand && glareLastBandAngle_ > 0.0) {
             std::ostringstream caption;
@@ -19165,15 +19501,12 @@ private:
             button->set_tooltip(
                 "Pixels: " + std::to_string(source.pixelCount) +
                 "\nOmega: " + formatFloat(source.omega, 8) +
-                "\nAverage luminance: " + formatFloat(source.avgLum, 3) +
+                "\nAverage luminance: " + formatFloat(source.avgLum, 3) + " cd/m²" +
+                "\nVertical illuminance: " + formatFloat(source.eGlare, 2) + " lx" +
                 "\nPosition index: " + formatFloat(source.posIndex, 6)
             );
             button->set_callback([this, index = static_cast<int>(i)] {
-                glareSelectedSource_ = index;
-                updateGlareSourceSelectionUi();
-                updateGlareOverlay();
-                refreshGlareSelectionProfileUi();
-                relayoutDesktopPanelsPreserveViewerUi();
+                selectGlareSource(index);
             });
             glareSourceButtons_.push_back(button);
         }
@@ -19182,6 +19515,9 @@ private:
     }
 
     void updateGlareSourceSelectionUi() {
+        updateContextStripUi();
+        glareBrightestButton_->setSelected(glareSelectedSource_ >= 0 && glareSelectedSource_ == topGlareSource(false));
+        glareMostLuxButton_->setSelected(glareSelectedSource_ >= 0 && glareSelectedSource_ == topGlareSource(true));
         if (glareAllSourcesButton_) {
             const bool selected = glareSelectedSource_ == -1;
             glareAllSourcesButton_->set_pushed(selected);
@@ -19501,6 +19837,7 @@ private:
     }
 
     void refreshGlareUi() {
+        refreshGlarePreviewControls();
         const bool hasCurrentImage = viewer_ && viewer_->currentImage();
         if (glareMaskRectSaveButton_) glareMaskRectSaveButton_->set_enabled(hasCurrentImage);
         if (glareMaskCircleSaveButton_) glareMaskCircleSaveButton_->set_enabled(hasCurrentImage);
@@ -19571,6 +19908,7 @@ private:
             if (!glareResultPath_.empty()) {
                 stashGlareResult(glareResultPath_, std::move(*glareResult_), std::move(glareResultText_), glareLastOptions_, glareLastBandAngle_);
             }
+            glareSourceOverlay_.reset();
             glareResult_.reset();
             glareResultText_.clear();
             glareResultPath_.clear();
@@ -19580,6 +19918,7 @@ private:
             const auto it = std::find_if(stashedGlareResults_.begin(), stashedGlareResults_.end(),
                                          [&](const StashedGlareResult& entry) { return entry.key == currentKey; });
             if (it != stashedGlareResults_.end()) {
+                glareSourceOverlay_.reset();
                 glareResult_ = std::move(it->result);
                 glareResultText_ = std::move(it->text);
                 glareLastOptions_ = std::move(it->options);
@@ -23222,6 +23561,9 @@ private:
         }
 
         glareStatusLabel_->set_caption("Running native evalglare...");
+        viewer_->imageCanvas()->setSourceWipe(-1.0f, 0, 0, tev::ETonemap::SRGB);
+        glareScene_ = false;
+        glareSourceOverlay_.reset();
         glareResult_.reset();
         glareResultText_.clear();
         glareSelectedSource_ = -1;
@@ -23281,6 +23623,7 @@ private:
                         refreshGlareUi();
                         return;
                     }
+                    glareSourceOverlay_.reset();
                     glareResult_ = std::move(result);
                     glareResultText_ = std::move(text);
                     glareResultPath_ = inputPath;
@@ -24463,6 +24806,8 @@ private:
     ComboBox* perceptualPrimariesCombo_ = nullptr;
     ComboBox* perceptualXyzCombo_ = nullptr;
     InspectorSegmentButton* perceptualShowMapButton_ = nullptr;
+    InspectorSegmentButton* perceptualSplitButton_ = nullptr;
+    bool perceptualSplit_ = false;
     InspectorSegmentButton* perceptualShowOriginalButton_ = nullptr;
     InspectorSegmentButton* perceptualFalseColorButton_ = nullptr;
     InspectorSegmentButton* perceptualGreyButton_ = nullptr;
@@ -24982,6 +25327,14 @@ private:
     tev::ProfileGraph* imageStatsGraphA_ = nullptr;
     Widget* imageStatsGraphBHost_ = nullptr;
     tev::ProfileGraph* imageStatsGraphB_ = nullptr;
+    Widget* glarePreviewRow_ = nullptr;
+    Widget* glareJumpRow_ = nullptr;
+    InspectorSegmentButton* glareLuminanceButton_ = nullptr;
+    InspectorSegmentButton* glareSceneButton_ = nullptr;
+    InspectorSegmentButton* glareBrightestButton_ = nullptr;
+    InspectorSegmentButton* glareMostLuxButton_ = nullptr;
+    bool glareScene_ = false;
+    std::shared_ptr<tev::PixelBuffer> glareSourceOverlay_;
     std::vector<Button*> glareSourceButtons_;
     std::vector<Button*> glareAiCandidateButtons_;
     tev::ImageButton* glareReportButton_ = nullptr;

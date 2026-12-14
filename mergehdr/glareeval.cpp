@@ -330,6 +330,8 @@ EquivalentLuminanceInputInfo resolveEquivalentLuminanceInputInfo(const HdrImage 
     if (radianceTargetPrimaries(image.header, primaries) || radiancePrimaries(image.header, primaries)) {
         if (samePrimariesAndWhite(primaries, colour::kXyz)) {
             info.mode = EquivalentLuminanceInputInfo::Xyz;
+            if (radianceValuesInCdm2(image.header))
+                info.exposureScale /= kWhiteEfficacy;
             info.description = "XYZ input";
             return info;
         }
@@ -657,7 +659,7 @@ double equivalentLuminanceAt(
     return equivalentLuminanceFromXyzAndScotopic(xyz, Ls);
 }
 
-std::vector<double> computeEquivalentLuminanceMap(const HdrImage &image) {
+std::vector<double> computeEquivalentLuminanceMap(const HdrImage &image, double markScale = 1.0) {
     const EquivalentLuminanceInputInfo info = resolveEquivalentLuminanceInputInfo(image);
     if (info.mode == EquivalentLuminanceInputInfo::Unsupported)
         throw std::runtime_error(info.description.empty()
@@ -673,6 +675,10 @@ std::vector<double> computeEquivalentLuminanceMap(const HdrImage &image) {
         const size_t y = idx / image.width;
         const size_t x = idx - y * image.width;
         values[idx] = equivalentLuminanceAt(image, x, y, info);
+    }
+    if (markScale != 1.0 && info.mode != EquivalentLuminanceInputInfo::Xyz) {
+        for (double &value : values)
+            value /= markScale;
     }
     return values;
 }
@@ -5773,11 +5779,7 @@ void runMain(const EvalGlareOptions &o, EvalGlareAnalysisResult &res, Io &io) {
         // follows the mark like the viewer and Statistics. Other pictures are read as evalglare does.
         const double markScale = radianceValuesInCdm2(img.header) ? WHTEFFICACY : 1.0;
         if (o.equivLuminance) {
-            equivalentMap = std::make_shared<std::vector<double>>(computeEquivalentLuminanceMap(img));
-            if (markScale != 1.0) {
-                for (double &value : *equivalentMap)
-                    value /= markScale;
-            }
+            equivalentMap = std::make_shared<std::vector<double>>(computeEquivalentLuminanceMap(img, markScale));
         }
         std::vector<float> grey = greyValues(img, hdr.exposure * markScale, lw.w, equivalentMap.get());
         equivalentMap.reset();

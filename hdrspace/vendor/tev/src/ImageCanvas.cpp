@@ -142,7 +142,7 @@ void ImageCanvas::draw_contents() {
         inverse(transform(mImage.get())),
         reference,
         inverse(transform(mReference.get())),
-        mRequestedChannelGroup,
+        mInspectionPreviewImage && !mInspectionSourceGroup.empty() && useInspectionTextures ? mInspectionSourceGroup : mRequestedChannelGroup,
         mMinFilter,
         mMagFilter,
         mExposure,
@@ -168,7 +168,9 @@ void ImageCanvas::draw_contents() {
         inspectionImageTexture,
         inspectionReferenceTexture,
         useInspectionTextures ? 3 : 0,
-        cpuHighlightMaskTexture
+        cpuHighlightMaskTexture,
+        mReference ? SourceWipe{} : mSourceWipe,
+        analysisOverlay ? mAnalysisOverlayCache.glareSelection : -2
     );
 }
 
@@ -456,6 +458,7 @@ void ImageCanvas::draw(NVGcontext* ctx) {
     Canvas::draw(ctx);
 
     if (mImage) {
+        drawComparisonAndMarker(ctx);
         drawPixelValuesAsText(ctx);
 
         const auto displayWindowToNano = displayWindowToNanogui(mImage.get());
@@ -1120,6 +1123,8 @@ void ImageCanvas::setImage(shared_ptr<Image> image) {
         return;
     }
 
+    mSourceWipe = {};
+    mAnalysisOverlayCache.markerNumber = -1;
     mImage = std::move(image);
     mInspectionPreviewImage.reset();
     invalidateCanvasStatistics();
@@ -1151,6 +1156,10 @@ void ImageCanvas::setInspectionPreviewImage(const shared_ptr<Image>& image) {
         return;
     }
 
+    // The generated map has an RGB group of its own. Keep the original group for the comparison.
+    if (image && !mInspectionPreviewImage) {
+        mInspectionSourceGroup = mRequestedChannelGroup;
+    }
     mInspectionPreviewImage = image;
     invalidateCanvasStatistics();
 }
@@ -1167,6 +1176,104 @@ void ImageCanvas::setHighlightChannelGroup(string_view groupName) {
     mHighlightChannelGroup = string{groupName};
     invalidateHighlightMaskCache();
     redrawWindow();
+}
+
+void ImageCanvas::setSourceWipe(float fraction, float exposure, float offset, ETonemap tonemap) {
+    fraction = mImage && fraction >= 0.0f ? std::min(fraction, 1.0f) : -1.0f;
+    if (mSourceWipe.fraction == fraction && mSourceWipe.exposure == exposure &&
+        mSourceWipe.offset == offset && mSourceWipe.tonemap == tonemap) {
+        return;
+    }
+    mSourceWipe = {fraction, exposure, offset, tonemap};
+    redrawWindow();
+}
+
+void ImageCanvas::setGlareOverlaySelection(int selected) {
+    if (!mAnalysisOverlayCache.pixels || mAnalysisOverlayCache.glareSelection == selected) {
+        return;
+    }
+    mAnalysisOverlayCache.glareSelection = selected;
+    redrawWindow();
+}
+
+void ImageCanvas::setGlareMarker(int number, float imageX, float imageY) {
+    auto& overlay = mAnalysisOverlayCache;
+    const Vector2f pixel{imageX, imageY};
+    if (overlay.image != mImage || (overlay.markerNumber == number && overlay.markerPixel == pixel)) {
+        return;
+    }
+    overlay.markerNumber = number;
+    overlay.markerPixel = pixel;
+    redrawWindow();
+}
+
+void ImageCanvas::drawComparisonAndMarker(NVGcontext* ctx) {
+    const float split = sourceWipe();
+    const bool divider = split > 0.0f && split < 1.0f;
+    const auto& overlay = mAnalysisOverlayCache;
+    const bool marker = overlay.markerNumber >= 0 && overlay.image == mImage && !mReference;
+    if (!divider && !marker) return;
+
+    const float left = m_pos.x(), top = m_pos.y(), w = m_size.x(), h = m_size.y();
+    const Color dark{24, 25, 28, 235}, light{255, 255, 255, 240}, accent{255, 199, 84, 255};
+    nvgSave(ctx);
+    nvgIntersectScissor(ctx, left, top, w, h);
+
+    // Paired dark/light strokes remain visible over either end of the luminance range.
+    const auto outline = [&](Color ink) {
+        nvgStrokeWidth(ctx, 3.5f);
+        nvgStrokeColor(ctx, dark);
+        nvgStroke(ctx);
+        nvgStrokeWidth(ctx, 1.5f);
+        nvgStrokeColor(ctx, ink);
+        nvgStroke(ctx);
+    };
+    if (divider) {
+        const float x = left + w * split, y = top + h * 0.5f;
+        nvgBeginPath(ctx);
+        nvgMoveTo(ctx, x, top);
+        nvgLineTo(ctx, x, top + h);
+        outline(light);
+        nvgBeginPath(ctx);
+        nvgCircle(ctx, x, y, 11.0f);
+        nvgFillColor(ctx, dark);
+        nvgFill(ctx);
+        nvgStrokeColor(ctx, light);
+        nvgStroke(ctx);
+        nvgBeginPath(ctx);
+        for (float side : {-1.0f, 1.0f}) {
+            nvgMoveTo(ctx, x + side * 2.0f, y - 3.0f);
+            nvgLineTo(ctx, x + side * 5.0f, y);
+            nvgLineTo(ctx, x + side * 2.0f, y + 3.0f);
+        }
+        nvgStroke(ctx);
+    }
+    if (marker) {
+        const auto p = textureToNanogui(mImage.get()) * (overlay.markerPixel + Vector2f{0.5f});
+        if (p.x() >= 0 && p.x() < w && p.y() >= 0 && p.y() < h && h >= 22) {
+            const float x = left + p.x(), y = top + p.y();
+            nvgBeginPath(ctx);
+            nvgCircle(ctx, x, y, 9.0f);
+            outline(accent);
+            const auto label = to_string(overlay.markerNumber);
+            nvgFontFace(ctx, "sans-bold");
+            nvgFontSize(ctx, 12.0f);
+            nvgTextAlign(ctx, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+            const float width = std::max(20.0f, nvgTextBounds(ctx, 0, 0, label.c_str(), nullptr, nullptr) + 10.0f);
+            const float bx = p.x() + 15.0f + width <= w ? x + 13.0f : x - width - 13.0f;
+            const float by = top + std::clamp(p.y() - 9.0f, 2.0f, h - 20.0f);
+            nvgBeginPath(ctx);
+            nvgRoundedRect(ctx, bx, by, width, 18.0f, 5.0f);
+            nvgFillColor(ctx, accent);
+            nvgFill(ctx);
+            nvgStrokeWidth(ctx, 1.0f);
+            nvgStrokeColor(ctx, dark);
+            nvgStroke(ctx);
+            nvgFillColor(ctx, dark);
+            nvgText(ctx, bx + width * 0.5f, by + 9.0f, label.c_str(), nullptr);
+        }
+    }
+    nvgRestore(ctx);
 }
 
 void ImageCanvas::setAnalysisOverlay(shared_ptr<Image> image, shared_ptr<PixelBuffer> pixels) {

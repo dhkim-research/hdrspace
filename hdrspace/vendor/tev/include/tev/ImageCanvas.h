@@ -212,6 +212,16 @@ public:
     void setHighlightMode(EHighlightMode mode);
     void setAnalysisOverlay(std::shared_ptr<Image> image, std::shared_ptr<PixelBuffer> pixels);
     void clearAnalysisOverlay();
+    // Display-only comparison, independent of the inspected or exported data.
+    void setSourceWipe(float fraction, float exposure, float offset, ETonemap tonemap);
+    void moveSourceWipe(float fraction) {
+        if (sourceWipe() >= 0.0f) {
+            setSourceWipe(fraction, mSourceWipe.exposure, mSourceWipe.offset, mSourceWipe.tonemap);
+        }
+    }
+    float sourceWipe() const { return mReference ? -1.0f : mSourceWipe.fraction; }
+    void setGlareOverlaySelection(int selected);
+    void setGlareMarker(int number, float imageX, float imageY);
     void setAiMaskPromptPoints(std::vector<nanogui::Vector2i> positivePoints, std::vector<nanogui::Vector2i> negativePoints);
     void clearAiMaskPromptPoints();
 
@@ -241,6 +251,7 @@ private:
     void drawPixelValuesAsText(NVGcontext* ctx);
     void drawCoordinateSystem(NVGcontext* ctx);
     void drawAiMaskPromptPoints(NVGcontext* ctx);
+    void drawComparisonAndMarker(NVGcontext* ctx);
     void drawEdgeShadows(NVGcontext* ctx);
     nanogui::Matrix3f inspectionMatrix() const;
     nanogui::Texture* inspectionPreviewTexture(const std::shared_ptr<Image>& image);
@@ -337,7 +348,13 @@ private:
 
     HighlightMaskCache mHighlightMaskCache;
 
+    SourceWipe mSourceWipe;
+    std::string mInspectionSourceGroup;
+
     struct AnalysisOverlayCache {
+        int glareSelection = -2; // -2 = regular alpha, -1 = all sources, otherwise a zero-based ID.
+        int markerNumber = -1;
+        nanogui::Vector2f markerPixel = {0.0f, 0.0f};
         std::shared_ptr<Image> image;
         std::shared_ptr<PixelBuffer> pixels;
         nanogui::ref<nanogui::Texture> texture;
